@@ -102,19 +102,17 @@ final class ProfileControls {
                         "将释放当前 DHCP 地址，使用新配置重新连接。");
                 confirm.field("本机隧道 IP",item.v[3]);confirm.field("VXLAN VNI",item.v[5]);
                 confirm.field("公网分流",RoutingPanel.modeName(item));
-                if(item.hotspot||TunnelService.effective(current).hotspot){
-                    confirm.field("热点桥接",item.localBridge?"Root 专用热点 · 实验":item.hotspot?"系统共享 · 实验":"关闭");
-                    confirm.paragraph(item.localBridge?"请先断开终端，待隔离测试网桥接就绪后再接入。":
-                        TunnelService.effective(current).localBridge?"切换会停止本次桥接使用的专用热点。":"重连期间系统热点可能共享移动数据，请先断开热点终端。");
+                if(TunnelService.bridging()){
+                    confirm.field("新连接","仅本机隧道");
+                    confirm.paragraph(TunnelService.effective(current).localBridge?
+                            "切换会停止本次桥接使用的专用热点。":"切换后系统热点可能共享移动数据，请先断开热点终端。");
                 }
                 confirm.actions("取消",()->{},"应用并重连",()->{
                     if(TunnelService.busy&&!a.canApply(item))return;
-                    HotspotCheck.before(a,item,()->{
-                        if(!active.equals(Profile.selected(a))||TunnelService.restarting)return;
-                        Profile.publish(a,ids,id);
-                        if(TunnelService.busy&&!TunnelService.checking)a.service(TunnelService.RECONNECT);
-                        a.reloadProfile();
-                    });
+                    if(!active.equals(Profile.selected(a))||TunnelService.restarting)return;
+                    Profile.publish(a,ids,id);
+                    if(TunnelService.busy&&!TunnelService.checking)a.service(TunnelService.RECONNECT);
+                    a.reloadProfile();
                 },false);
                 confirm.show();
             });

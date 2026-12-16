@@ -1,4 +1,4 @@
-<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="net.droidlan" android:versionCode="24" android:versionName="0.9.10-experimental">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="net.droidlan" android:versionCode="26" android:versionName="0.9.12-experimental">
     <uses-sdk android:minSdkVersion="33" android:targetSdkVersion="35"/>
     <uses-feature android:name="android.hardware.wifi" android:required="false"/>
     <uses-permission android:name="android.permission.INTERNET"/>
@@ -10,7 +10,9 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE"/>
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES"/>
     <application android:allowBackup="false" android:extractNativeLibs="true" android:label="Droid LAN" android:icon="@drawable/logo" android:theme="@style/AppTheme" android:usesCleartextTraffic="false">
+        <provider android:name=".UpdateProvider" android:authorities="net.droidlan.updates" android:exported="false" android:grantUriPermissions="true"/>
         <activity android:name=".MainActivity" android:exported="true" android:windowSoftInputMode="adjustResize">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN"/>

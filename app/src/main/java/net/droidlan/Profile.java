@@ -61,6 +61,7 @@ final class Profile {
         return ROUTE_HOME.equals(mode)||ROUTE_WHITE.equals(mode)||ROUTE_BLACK.equals(mode)||ROUTE_GLOBAL.equals(mode);
     }
 
+    boolean sharedBridge(){return hotspot&&!localBridge;}
     void readBridge(){
         hotspot=prefs.getBoolean("hotspot",false);
         localBridge=hotspot&&prefs.getBoolean("localBridge",false);

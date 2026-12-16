@@ -12,7 +12,8 @@ import java.text.SimpleDateFormat;
 import java.util.*;
 
 public final class TunnelService extends Service {
-    static final String CHECK="check", START="start", STOP="stop";
+    private boolean repairing;
+    static final String CHECK="check", REPAIR="repair", START="start", STOP="stop";
     static final String APPLY="apply", RELOAD="reload", RULES_CHANGED="rules-changed", RECONNECT="reconnect",FLUSH="flush";
     static volatile boolean busy, checking, waiting;
     static boolean applying,restarting,policyUnknown;
@@ -20,6 +21,7 @@ public final class TunnelService extends Service {
     private static Profile active;
     private static String activeOwner="";
     private static String requestedOwner="";
+    private String sharedProfile;
     private LocalApService.Session takeover;
     private Profile phone;
     private String phoneWG;
@@ -88,12 +90,20 @@ public final class TunnelService extends Service {
     }
     static void send(Context context,String action){
         Intent i=new Intent(context,TunnelService.class).setAction(action);
-        if(START.equals(action)||RECONNECT.equals(action)){
+        // START is always for the handset. Only an existing live bridge can
+        // follow an edit to the same tunnel. New bridges originate in the AP UI.
+        if(RECONNECT.equals(action)){
             Profile target=new Profile(context);
-            if(target.localBridge)i.putExtra("apOwner",LocalApService.ownerId()).putExtra("apProfile",target.id);
+            if(localSelected(target))i.putExtra("apOwner",LocalApService.ownerId()).putExtra("apProfile",target.id);
+            else if(active!=null&&active.id.equals(target.id)&&active.sharedBridge()&&target.sharedBridge())
+                i.putExtra("sharedProfile",target.id);
         }
-        if(START.equals(action)||CHECK.equals(action))context.startForegroundService(i);
+        if(START.equals(action)||CHECK.equals(action)||REPAIR.equals(action))context.startForegroundService(i);
         else context.startService(i);
+    }
+    static void applyShared(Context context,Profile target){
+        context.startService(new Intent(context,TunnelService.class).setAction(RECONNECT)
+                .putExtra("sharedProfile",target.id));
     }
     private void foreground(String status){
         NotificationManager manager=getSystemService(NotificationManager.class);
@@ -125,8 +135,10 @@ public final class TunnelService extends Service {
             boolean auto=ticket!=0;
             boolean claimed=auto&&s!=null&&s.claim(ticket);
             Profile p=new Profile(this);
-            boolean valid=target==null||target.equals(p.id)&&LocalApService.ownerId().equals(owner)
-                    &&(p.localBridge||claimed&&!p.hotspot);
+            String shared=intent.getStringExtra("sharedProfile");
+            boolean valid=shared!=null?replace&&p.id.equals(shared)&&p.sharedBridge()&&s==null:
+                    target==null||target.equals(p.id)&&LocalApService.ownerId().equals(owner)
+                    &&(claimed&&!p.sharedBridge()||replace&&localSelected(p));
             if(!valid||auto&&(!claimed||replace!=busy||checking||restarting||replace&&cancelled)){
                 if(claimed)s.result("连接条件已变化，请重试桥接。");
                 log("专用热点或隧道配置已变化，已取消本次连接");
@@ -139,6 +151,7 @@ public final class TunnelService extends Service {
             if(start&&busy)return START_NOT_STICKY;
             endTakeover();
             requestedOwner=owner==null?"":owner;
+            sharedProfile=shared;
             if(auto){
                 takeover=s;
                 if(replace&&active!=null&&!active.hotspot&&active.id.equals(target)){
@@ -173,10 +186,11 @@ public final class TunnelService extends Service {
             return START_NOT_STICKY;
         }
         if(busy) return START_NOT_STICKY;
-        checking=CHECK.equals(intent.getAction());
+        repairing=REPAIR.equals(intent.getAction());
+        checking=repairing||CHECK.equals(intent.getAction());
         cancelled=false;busy=true;waiting=false;pauseAfter=false;
         fault="";address="";subnet="";rx=tx=last=since=0;
-        phase=checking?"正在检测环境":"准备连接";
+        phase=repairing?"正在清理残留":checking?"正在检测环境":"准备连接";
         if(checking) checkResult="";
         if(checking)foreground(phase);
         log(phase);
@@ -200,21 +214,22 @@ public final class TunnelService extends Service {
     static boolean usesOwner(String owner){
         return boundTo(owner)||!owner.isEmpty()&&owner.equals(requestedOwner);
     }
-    static boolean ownerChanged(Profile p){
-        return active!=null&&active.localBridge&&p.localBridge&&!boundTo(LocalApService.ownerId());
+    static boolean localSelected(Profile p){
+        LocalApService.Session s=LocalApService.session();
+        return s!=null&&active!=null&&active.localBridge&&active.id.equals(p.id)
+                &&boundTo(LocalApService.ownerId())&&(p.localBridge||s.awaitingReady(p.id));
+    }
+    static boolean bridging(){
+        return active!=null&&active.hotspot&&(!active.localBridge||boundTo(LocalApService.ownerId()));
     }
     static boolean transportChanged(Context ctx,Profile p){
-        LocalApService.Session s=LocalApService.session();
-        boolean temporary=s!=null&&s.awaitingReady(p.id);
-        return active!=null&&(!active.id.equals(p.id)||active.hotspot!=(p.hotspot||temporary)||active.localBridge!=(p.localBridge||temporary)
-                ||ownerChanged(p)||!Arrays.equals(active.v,p.v)
-                ||!activeWG.equals(RouteRules.network(p,ctx)));
+        if(active==null)return false;
+        boolean disabling=bridging()&&(active.localBridge?!localSelected(p):!p.sharedBridge());
+        return disabling||!active.id.equals(p.id)||!Arrays.equals(active.v,p.v)
+                ||!activeWG.equals(RouteRules.network(p,ctx));
     }
     private void reconnect(){
         Profile target=new Profile(this);
-        if(target.localBridge&&(requestedOwner.isEmpty()||!requestedOwner.equals(LocalApService.ownerId()))){
-            log("专用热点已变化，请重新检查后应用");return;
-        }
         if(!target.valid()||target.publicKey().isEmpty()){
             endTakeover();log("配置不完整，无法应用");return;
         }
@@ -331,9 +346,11 @@ public final class TunnelService extends Service {
                 }else{
                     log("专用热点已停止，已取消自动桥接");finishService();return;
                 }
-            }
-            if(selected.localBridge&&(requestedOwner.isEmpty()||!requestedOwner.equals(LocalApService.ownerId()))){
-                fault="请创建 Root 专用热点并重新检查，再连接隧道";log(fault);finishService();return;
+            }else{
+                // Saved consent alone is never a request to operate a radio.
+                boolean shared=selected.id.equals(sharedProfile)&&selected.sharedBridge()&&LocalApService.session()==null;
+                selected.localBridge=!requestedOwner.isEmpty()&&requestedOwner.equals(LocalApService.ownerId());
+                selected.hotspot=selected.localBridge||shared;
             }
             activeOwner=selected.localBridge?requestedOwner:"";
             active=selected;
@@ -410,7 +427,7 @@ public final class TunnelService extends Service {
         if(watch!=null){watch.remove(networkChanged);watch=null;}
     }
     private void finishService(){
-        endTakeover();
+        endTakeover();sharedProfile=null;
         if(checking)finishedChecks++;
         detachWatch();clearPolicyUpdate();restarting=false;active=null;activeWG=activeOwner=requestedOwner="";
         lease=LeaseInfo.EMPTY;hotspotReport="";dns6=ipv6=dnsWarning="";
@@ -478,6 +495,7 @@ public final class TunnelService extends Service {
             OutputStream input=p.getOutputStream();
             String fields=getApplicationInfo().nativeLibraryDir+"\n"+(checking?"check":config.localBridge?
                     "start-bridge-local\n"+owner:config.hotspot?"start-bridge":"start")+"\n";
+            if(repairing)fields=getApplicationInfo().nativeLibraryDir+"\nrepair\n"+config.mac()+"\n";
             if(!checking) fields+=args+"\n"+key+"\n";
             input.write(fields.getBytes("UTF-8"));
             input.flush();
@@ -539,6 +557,9 @@ public final class TunnelService extends Service {
                     if(line.startsWith("LOG ")) log(line.substring(4));
                     if(line.startsWith("ERROR ")) fault=line.substring(6);
                     if(line.startsWith("STEP ")){error="隧道意外结束";step(line.substring(5));}
+                    if(line.equals("REPAIRED")){
+                        checkResult="残留检查完成，隧道接口可用";completed=true;step(checkResult);
+                    }
                     if(line.equals("CHECKED")){
                         checkResult="设备环境正常";completed=true;step(checkResult);
                     }

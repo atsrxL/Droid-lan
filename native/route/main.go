@@ -229,6 +229,12 @@ func (k *kernel) dynamic(ip netip.Addr, add bool) error {
 	return k.nl.RouteDel(&r)
 }
 func run() error {
+	if len(os.Args) == 3 && os.Args[1] == "--claim-session" {
+		return claimSession(os.Args[2])
+	}
+	if len(os.Args) == 2 && os.Args[1] == "--drain-session" {
+		return drainHelpers()
+	}
 	if len(os.Args) == 2 && os.Args[1] == "--local-clients" {
 		return hotspot.LocalClients()
 	}

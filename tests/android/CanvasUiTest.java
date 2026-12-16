@@ -243,6 +243,13 @@ public final class CanvasUiTest {
             assertFalse(busy);settle();
             assertNotNull(TrafficUiTest.find(d.getWindow().getDecorView(),"设备环境正常"));
             picture(d.getWindow(),"diagnostics");
+            view(a,"检查更新");
+            control(d.getWindow().getDecorView(),"清理隧道残留").performClick();
+            d=ShadowAlertDialog.getLatestAlertDialog();
+            service.get().onStartCommand(new android.content.Intent(REPAIR),0,2);
+            for(int i=0;i<100&&busy;i++){settle();Thread.sleep(20);}
+            assertFalse(busy);settle();
+            assertNotNull(TrafficUiTest.find(d.getWindow().getDecorView(),"残留检查完成，隧道接口可用"));
             control(d.getWindow().getDecorView(),"查看日志").performClick();
             view(a,"运行日志");
         }finally{service.destroy();}

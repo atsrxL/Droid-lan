@@ -29,6 +29,7 @@ fi
 bridge=0
 owner=
 case "$mode" in
+    repair) read -r mac ;;
     start) ;;
     start-bridge) bridge=1 ;;
     start-bridge-local)
@@ -36,8 +37,10 @@ case "$mode" in
         case "$owner" in ''|*[!0-9:]*|:*|*:|*:*:*) fail "专用热点身份无效";; *:*) bridge=1;; *) fail "未取得专用热点预约";; esac ;;
     *) fail "未知连接模式" ;;
 esac
-read -r local peer host port pub vni udp mtu mac policyMode lan mdns ssdp broadcast multicast wgnet resolver uplink dnsMode customDns
-read -r secret
+if [ "$mode" != repair ]; then
+    read -r local peer host port pub vni udp mtu mac policyMode lan mdns ssdp broadcast multicast wgnet resolver uplink dnsMode customDns
+    read -r secret
+fi
 W=dlwg0
 T=dltap0
 D=$("$B" mktemp -d /data/adb/droidlan.XXXXXXXX) || fail "无法创建会话目录"
@@ -221,7 +224,7 @@ dns_protect() {
     fi
 }
 dns_unprotect() {
-    chain="DLAN$1_$$"
+    chain="DLAN$1_${sessionPid:-$$}"
     [ -f "$chain" ] || return 0
     if [ -f "$chain-jump" ]; then
         dns_filter "$1" -D OUTPUT ! -o lo -m owner ! --uid-owner 0 -j "$chain" 2>/dev/null ||
@@ -282,7 +285,7 @@ retire() {
             failed=1
         fi
     fi
-    if [ -f "$1/pid" ]; then
+    if [ -f "$1/pid" ] && [ -z "${recovering:-}" ]; then
         read -r oldPid < "$1/pid"
         kill "$oldPid" 2>/dev/null || :
         wait "$oldPid" 2>/dev/null || :
@@ -313,10 +316,7 @@ isolate_hotspot() {
         "$B" usleep 40000
     done
 }
-cleanup() {
-    trap - EXIT
-    trap '' HUP INT TERM PIPE
-    set +e
+release_network() {
     isolate_hotspot
     transparent_stop 6
     dns_unprotect 6
@@ -329,7 +329,12 @@ cleanup() {
     if [ -n "${dh:-}" ]; then kill "$dh" 2>/dev/null; wait "$dh" 2>/dev/null; fi
     for ownedRule in requested next-requested; do
         if [ -f "$ownedRule" ]; then
-            ip -4 rule del pref 8842 iif lo to "$(cat "$ownedRule")" lookup 41980 2>/dev/null || echo "CLEANUP_ERROR 未能移除 DHCP 网段路由规则"
+            if ip -4 rule del pref 8842 iif lo to "$(cat "$ownedRule")" lookup 41980 2>/dev/null ||
+               { rules4=$(ip -4 rule show) && ! printf '%s\n' "$rules4" | grep '^8842:' | grep -q 'lookup 41980'; }; then
+                rm -f "$ownedRule"
+            else
+                echo "CLEANUP_ERROR 未能移除 DHCP 网段路由规则"
+            fi
         fi
     done
     if [ -n "${vp:-}" ]; then kill "$vp" 2>/dev/null; wait "$vp" 2>/dev/null; fi
@@ -352,19 +357,78 @@ cleanup() {
         fi
         kill "$hp" 2>/dev/null
         wait "$hp" 2>/dev/null
+    fi
+    if [ -f hotspot-guard ] || [ -f hotspot-owner ]; then
         "$routebin" --hotspot-clean </dev/null 2>/dev/null || echo "CLEANUP_ERROR 未能完整撤销热点隔离，请关闭热点并检查接口"
     fi
     if [ -n "${watcher:-}" ]; then kill "$watcher" 2>/dev/null || :; fi
+}
+cleanup() {
+    trap - EXIT
+    trap '' HUP INT TERM PIPE
+    set +e
+    release_network
     cd /
-    rm -rf "$D"
+    if [ ! -f "$D/hotspot-guard" ] && [ ! -f "$D/hotspot-owner" ] &&
+       [ ! -d "$D/41981" ] && [ ! -d "$D/41982" ] &&
+       [ ! -f "$D/guard6-rules" ] && [ ! -f "$D/smart4-rule" ] && [ ! -f "$D/smart4" ] &&
+       [ ! -f "$D/requested" ] && [ ! -f "$D/next-requested" ] &&
+       { [ ! -f "$D/wg-index" ] || [ ! -e "/sys/class/net/$W" ]; }; then
+        rm -rf "$D"
+    fi
     echo CLOSED
 }
+recover_session() (
+    cd "$1" || exit 1
+    read -r sessionPid boot < supervisor || exit 1
+    recovering=1
+    # Reap only our pinned helpers. Never signal PIDs read from stale files.
+    "$routebin" --drain-session </dev/null || exit 1
+    if [ -s wg-index ] && [ -e "/sys/class/net/$W" ]; then
+        [ "$(cat wg-index)" = "$(cat "/sys/class/net/$W/ifindex")" ] && "$wg" show "$W" public-key >/dev/null || exit 1
+        owned=1
+    fi
+    if [ -f wg-rule ]; then read -r wgnet < wgnet || exit 1; wrule=1; fi
+    if [ -f dns4-udp ] || [ -f dns4-tcp ]; then read -r dnsPort < dns4-ready || exit 1; fi
+    set +e
+    release_network > recovery-log
+    if grep -q '^CLEANUP_ERROR' recovery-log; then cat recovery-log; exit 1; fi
+    cd /
+    rm -rf "$1"
+)
+
 trap cleanup EXIT
 trap 'exit 0' HUP INT TERM PIPE
-[ ! -e /sys/class/net/$W ] && [ ! -e /sys/class/net/$T ] || fail "接口已占用，请先断开旧连接"
+# Wait briefly for a normal disconnect. A live supervisor is never evicted.
+attempt=0
+until "$routebin" --claim-session "$$" > stale 2> claim-error; do
+    attempt=$((attempt+1))
+    [ "$attempt" -lt 9 ] || fail "无法接管接口 · $(head -n 1 claim-error)"
+    "$B" usleep 250000
+done
+while read -r previous; do
+    echo "STEP 正在清理上次中断的连接"
+    recover_session "$previous" || fail "旧连接未能清理，请关闭热点并查看日志"
+    echo "LOG 已清理 Droid LAN 中断会话"
+done < stale
+# 0.9.11 and earlier could lose the APK path before --hotspot-clean.
+# Require our random alias, the selected handset MAC and an empty bridge.
+if [ -d "/sys/class/net/$T/bridge" ] && aliasTag=$(cat "/sys/class/net/$T/ifalias") && [ ! -e "/sys/class/net/$W" ] &&
+   [ ! -e /sys/class/net/dlvx0 ] && [ ! -e /sys/class/net/dlap0 ] &&
+   [ "$(cat "/sys/class/net/$T/address")" = "$mac" ] &&
+   echo "$aliasTag" | grep -Eq '^droidlan-[0-9a-f]{24}$' &&
+   members=$(ls -A "/sys/class/net/$T/brif") && [ -z "$members" ]; then
+    printf '%s' "$aliasTag" > hotspot-owner
+    "$routebin" --hotspot-clean </dev/null || fail "无法清理旧版热点网桥"
+    echo "LOG 已清理旧版 Droid LAN 空网桥"
+fi
+for dev in "$W" "$T"; do
+    [ ! -e "/sys/class/net/$dev" ] || fail "接口 $dev 已占用，无法确认归属。请先断开旧连接，仍未恢复可重启设备"
+done
 [ -z "$(ip -4 route show table 41980 2>/dev/null)" ] || fail "路由表 41980 已被占用"
 [ -z "$(ip -4 route show table 41981 2>/dev/null)" ] || fail "路由表 41981 已被占用"
 if ip -4 rule show | grep -Eq '^884[1234]:|lookup 4198[01]([[:space:]]|$)'; then fail "路由规则冲突"; fi
+if [ "$mode" = repair ]; then echo REPAIRED; exit 0; fi
 echo "$host" > endpoint
 echo "$wgnet" > wgnet
 echo "$B" > busybox-path
@@ -398,13 +462,15 @@ echo "STEP 正在建立 WireGuard"
 [ "$host" != "$peer" ] && [ "$host" != "$local" ] || fail "端点与隧道地址冲突"
 ip link add "$W" type wireguard || fail "无法创建 WireGuard"
 owned=1
+cat "/sys/class/net/$W/ifindex" > wg-index || fail "无法记录隧道接口身份"
 # Only numeric IPv4 endpoints reach the statically linked wg binary.
 printf '%s\n' "$secret" | "$wg" set "$W" private-key /dev/stdin peer "$pub" endpoint "$host:$port" allowed-ips "$wgnet" persistent-keepalive 25 2>/dev/null || fail "WireGuard 配置失败，请检查密钥"
 unset secret
 ip addr add "$local/32" dev "$W" || fail "无法配置隧道地址"
 ip link set "$W" mtu 1420 up || fail "无法启用隧道"
 ip -4 route add "$wgnet" dev "$W" src "$local" table 41980 || fail "隧道路由失败"
-ip -4 rule add pref 8841 to "$wgnet" lookup 41980 || fail "无法配置对端路由"
+: > wg-rule
+ip -4 rule add pref 8841 to "$wgnet" lookup 41980 || { rm -f wg-rule; fail "无法配置对端路由"; }
 wrule=1
 portName=$T
 portMtu=$mtu

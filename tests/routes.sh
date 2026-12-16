@@ -20,7 +20,7 @@ cleanup_test() {
 trap cleanup_test EXIT
 # Reuse production shell glue, with a disposable underlay and TAP.
 src=$BASE/app/src/main/assets/session.sh
-eval "$(sed -n '/^dns_rule() {/,/^trap cleanup EXIT/{ /^trap cleanup EXIT/!p; }; /^start_routes() {/,/^}/p; /^report_dns() {/,/^}/p' "$src" | sed 's@^    cd /$@    :@;s@^    rm -rf "$D"$@    :@;s@^    echo CLOSED$@    :@;/^    trap /d')"
+eval "$(sed -n '/^dns_rule() {/,/^trap cleanup EXIT/{ /^trap cleanup EXIT/!p; }; /^start_routes() {/,/^}/p; /^report_dns() {/,/^}/p' "$src" | sed 's@^    cd /$@    :@;s@^        rm -rf "$D"$@        :@;s@^    echo CLOSED$@    :@;/^    trap /d')"
 fail(){ echo "$*" >&2; exit 1; }
 B=$(command -v busybox)
 routebin=$BASE/build/policy-test
@@ -77,7 +77,7 @@ wgnet=10.20.20.0/24
 ip -4 route add "$wgnet" dev dlwg0 table 41980
 ip -4 rule add pref 8841 to "$wgnet" lookup 41980
 ip -4 rule add pref 8842 iif lo to 192.168.125.0/24 lookup 41980
-wrule=0;owned=0;active=
+D=$d;W=dlwg0;wrule=0;owned=0;active=
 echo '192.168.125.88/24 192.168.125.0/24' > lease
 echo '192.168.125.1 172.25.1.53 255.255.255.0 house.example.cn' > dhcp-options
 resolver=192.168.1.53;uplink=physical;dnsMode=follow

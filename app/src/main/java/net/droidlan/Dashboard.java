@@ -43,7 +43,7 @@ final class Dashboard {
         valid=p.valid();encrypted=up&&RouteRules.privateDnsActive(a);
         String key=HotspotPanel.summary()+"|"+watch.state+"|"+watch.address+"|"+watch.network+"|"+busy+"|"+checking+"|"+waiting
                 +"|"+address+"|"+phase+"|"+fault+"|"+valid+"|"+p.publicKey().isEmpty()
-                +"|"+effective(p).routingArgs()+"|"+RoutingPanel.activeDns(effective(p))+"|"+ipv6+"|"+dns6+"|"+dnsWarning+"|"+encrypted+"|"+applying+"|"+policyUnknown+"|"+applyError+"|"+transportChanged(a,p);
+                +"|"+effective(p).routingArgs()+"|"+RoutingPanel.activeDns(effective(p))+"|"+ipv6+"|"+dns6+"|"+dnsWarning+"|"+encrypted+"|"+applying+"|"+policyUnknown+"|"+applyError+"|"+transportChanged(a,p)+"|"+bridging()+"|"+HotspotPanel.summary();
         // Elapsed time and byte counters change every second. Preserve focus and scroll position.
         if(!key.equals(rendered)||observed!=watch.observed||displayed!=lease){
             displayed=lease;
@@ -323,7 +323,7 @@ final class Dashboard {
             a.line(box);a.gap(box,6);
             leaseRow(box,"DNS 策略",policyUnknown?"待确认":RoutingPanel.activeDns(effective(p)));
             leaseRow(box,"IPv6",RoutingPanel.ipv6Status());
-            if(effective(p).hotspot)leaseRow(box,"热点桥接",HotspotPanel.summary());
+            if(bridging())leaseRow(box,"热点桥接",HotspotPanel.summary());
             if(encrypted||!dnsWarning.isEmpty()){
                 String warning=dnsWarning;
                 if(encrypted)warning+=(warning.isEmpty()?"":"\n")+"系统私人 DNS 已启用，可能绕过普通 DNS 分流。";

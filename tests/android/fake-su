@@ -66,6 +66,12 @@ case "${2:-}" in
         exit 0;;
 esac
 read -r mode
+if [ "$mode" = repair ]; then
+    read -r mac
+    echo REPAIRED
+    echo CLOSED
+    exit 0
+fi
 if [ "$mode" = check ]; then
     echo "CHECKED"
     exit 0

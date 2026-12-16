@@ -240,6 +240,12 @@ public final class MainActivity extends Activity {
         });
         glyph(diagnose,"check",ui.action,17,false);title.addView(diagnose);block(body,title);gap(body,gapSize());
         routing=new RoutingPanel(this,profile,body,wide);
+        gap(body,gapSize());
+        LinearLayout about=panel();
+        LinearLayout release=row();
+        grow(release,text("Droid LAN  "+AppUpdate.version(this),14,ui.ink,true));
+        release.addView(button("检查更新",ui.action,ui.soft,()->UpdatePanel.open(this)));
+        block(about,release);block(body,about);
     }
     private void checkSheet(int completed){
         checkNumber=completed;
@@ -254,6 +260,10 @@ public final class MainActivity extends Activity {
         Sheet result=diagnostics;diagnostics=null;result.body.removeAllViews();
         if(!checkResult.isEmpty()&&fault.isEmpty()){
             result.note("check",checkResult,ui.positive,ui.mint);
+            if(checkResult.startsWith("残留")){
+                result.actions("查看日志",()->navigate(2),"完成",()->{},false);
+                return;
+            }
             result.field("Root 权限","已授权");
             result.field("WireGuard","模块可用");
             result.field("TUN/TAP","设备节点存在");
@@ -262,6 +272,12 @@ public final class MainActivity extends Activity {
         }else{
             result.note("info",fault.isEmpty()?"检测已取消":fault,ui.caution,ui.amber);
         }
+        gap(result.body,14);
+        block(result.body,button("清理隧道残留",ui.action,ui.soft,()->{
+            if(busy){toast("请先断开当前连接");return;}
+            checkSheet(finishedChecks);service(REPAIR);
+        }));
+        result.paragraph("仅清理可确认归属的异常退出残留，不会启动隧道或热点。");
         result.actions("查看日志",()->navigate(2),"完成",()->{},false);
     }
     void show(int tab){
@@ -498,17 +514,21 @@ public final class MainActivity extends Activity {
         if(problem.isEmpty())return true;
         toast(problem);return false;
     }
-    void confirmApply(){
+    void confirmApply(){confirmApply(false);}
+    void confirmApply(boolean enableShared){
         Sheet dialog=sheet("应用隧道配置？");
         dialog.paragraph("修改已保存。立即应用会短暂断网，重新建立 WireGuard、VXLAN 并获取 DHCP 地址。稍后应用可保留当前连接。");
-        if(profile.localBridge)dialog.paragraph("请先断开专用热点终端。重连时系统可能临时分配本地地址，待桥接就绪后再让终端接入隔离测试网。");
-        else if(effective(profile).localBridge)dialog.paragraph("应用时会停止本次桥接使用的专用热点。");
-        else if(effective(profile).hotspot||profile.hotspot)dialog.paragraph("重连期间热点可能恢复移动网络共享。请先断开热点终端，待桥接通过检查后再接入。");
+        if(localSelected(profile))dialog.paragraph("请先断开专用热点终端。重连时系统可能临时分配本地地址，待桥接就绪后再让终端接入隔离测试网。");
+        else if(bridging()&&effective(profile).localBridge)dialog.paragraph("应用时会停止本次桥接使用的专用热点。");
+        else if(enableShared||bridging())dialog.paragraph("重连期间热点可能恢复移动网络共享。请先断开热点终端，待桥接通过检查后再接入。");
         dialog.actions("稍后应用",()->{},"应用并重连",()->{
             Profile target=new Profile(this);
-            if(live()&&canApply(target))HotspotCheck.before(this,target,()->{
-                if(live()&&!restarting)service(RECONNECT);
-            });
+            if(!live()||!canApply(target)||restarting)return;
+            if(enableShared&&target.sharedBridge()){
+                HotspotCheck.checkShared(this,()->{
+                    if(live()&&!restarting)TunnelService.applyShared(this,target);
+                });
+            }else service(RECONNECT);
         },false);
         dialog.show();
     }
@@ -533,7 +553,7 @@ public final class MainActivity extends Activity {
             confirm("结束热点隔离？","请先关闭系统热点。解除隔离后，仍连接的终端可能通过手机使用移动数据。","继续隔离","结束隔离",()->{if(busy)service(STOP);});
             return;
         }
-        confirm("断开连接？","将释放家庭 DHCP 地址并撤销分流规则。手动断开后，本次离家不再自动恢复。"+(effective(profile).localBridge?" 将停止本次桥接使用的专用热点。":effective(profile).hotspot?" 热点将恢复系统共享，可能消耗移动流量。":""),"保持连接","断开连接",()->{if(busy)service(STOP);});
+        confirm("断开连接？","将释放家庭 DHCP 地址并撤销分流规则。手动断开后，本次离家不再自动恢复。"+(!bridging()?"":effective(profile).localBridge?" 将停止本次桥接使用的专用热点。":" 热点将恢复系统共享，可能消耗移动流量。"),"保持连接","断开连接",()->{if(busy)service(STOP);});
     }
     void confirm(String title,String message,String cancel,String ok,Runnable yes){
         Sheet modal=sheet(title);
@@ -556,7 +576,7 @@ public final class MainActivity extends Activity {
         checkedStart();
     }
     private void checkedStart(){
-        HotspotCheck.before(this,new Profile(this),()->{if(!busy)service(START);});
+        if(!busy)service(START);
     }
     boolean atHome(){
         return profile.homeEnabled&&homeWatch.state==HomeNetwork.State.HOME&&(!busy||waiting);

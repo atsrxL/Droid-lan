@@ -187,18 +187,21 @@ public final class LiveSettingsTest {
             other.v[0]="203.0.113.25";other.v[1]=p.v[1];other.hotspot=true;other.save();
             Profile.publish(a,Arrays.asList(p.id,other.id),p.id);
             a.showProfiles();sheet("工作室");sheet("应用并重连");
-            waitFor(()->hasSheet("暂不能桥接"));sheet("关闭");
-            assertEquals(p.id,Profile.selected(a));
-            // An earlier APK could already have saved consent. Do not tear
-            // down a healthy session if a new preflight finds a blocker.
-            Profile old=new Profile(a);old.hotspot=true;old.save();
-            a.confirmApply();sheet("应用并重连");waitFor(()->hasSheet("暂不能桥接"));
+            // Even a profile with shared-hotspot consent is a phone-only switch.
+            deliver(RECONNECT);
+            waitFor(()->!restarting&&logs().contains("fixture 203.0.113.25")&&!address.isEmpty());
+            assertEquals(other.id,Profile.selected(a));
+            assertFalse(effective(other).hotspot);
+            assertFalse(transportChanged(a,other));
+            view(a,"热点桥接").performClick();
+            view(a,"应用并重连").performClick();sheet("应用并重连");
+            waitFor(()->hasSheet("暂不能桥接"));
             java.nio.file.Files.write(file,new byte[0]);
             sheet("重新检查");waitFor(()->hasSheet("暂不能桥接"));
             assertFalse(hasSheet("当前未启动"));sheet("关闭");
             assertEquals(before,address);assertTrue(busy);assertFalse(restarting);
-            assertNull(shadowOf(a.getApplication()).getNextStartedService());
-            assertTrue(new Profile(a).hotspot);
+            assertNull(shadowOf(a.getApplication()).peekNextStartedService());
+            assertTrue(new Profile(a).sharedBridge());
             assertFalse(logs().contains("BPF 配置开启"));
         }finally{java.nio.file.Files.deleteIfExists(file);}
     }
@@ -235,7 +238,7 @@ public final class LiveSettingsTest {
         assertTrue(view(a,"连接二维码").isEnabled());
         assertTrue(effective(p).localBridge);
         assertTrue(new Profile(a).localBridge);
-        assertFalse(ownerChanged(new Profile(a)));
+        assertTrue(localSelected(new Profile(a)));
         assertFalse(logs().contains("1234:56789"));
     }
     @Test public void dedicatedAutoConnectsFromIdleAfterRotation()throws Exception{
@@ -323,13 +326,14 @@ public final class LiveSettingsTest {
         assertEquals("black",effective(p).routeMode);
         assertTrue(effective(p).localBridge);
         LocalApService.stop(a);
-        assertTrue(ownerChanged(updated));
-        assertTrue(transportChanged(a,updated));
+        assertFalse(localSelected(updated));
+        assertFalse(transportChanged(a,updated));
         assertEquals(lease,address);
         assertTrue(busy);
-        call(RECONNECT);
-        assertFalse(restarting);
-        assertTrue(logs().contains("专用热点已变化"));
+        a.service(RECONNECT);deliver(RECONNECT);
+        waitFor(()->!restarting&&!address.isEmpty());
+        assertFalse(effective(updated).hotspot);
+        assertNull(LocalApService.session());
         call(STOP);waitFor(()->!busy);
     }
     @Test public void dedicatedStopsOnDisconnect()throws Exception{
@@ -337,8 +341,10 @@ public final class LiveSettingsTest {
         call(STOP);waitFor(()->!busy);
         assertNull(LocalApService.session());assertTrue(hotspotReport.isEmpty());
         assertTrue(new Profile(a).localBridge);
-        call(START);waitFor(()->!busy);
-        assertTrue(fault.contains("Root 专用热点"));
+        startPhoneFromHome();
+        assertNull(LocalApService.session());
+        assertFalse(((android.widget.Switch)view(a,"启用热点桥接")).isChecked());
+        assertFalse(view(a,"应用并重连").isShown());
     }
     @Test public void dedicatedRadioRebuildRequiresRecheck()throws Exception{
         connectDedicated(22);
@@ -399,7 +405,7 @@ public final class LiveSettingsTest {
         assertTrue(view(a,"应用并重连").isShown());
         view(a,"配置").performClick();
         select("黑名单模式");waitFor(()->!applying);
-        assertFalse(effective(p).hotspot);assertTrue(transportChanged(a,new Profile(a)));
+        assertFalse(effective(p).hotspot);assertFalse(transportChanged(a,new Profile(a)));
         view(a,"热点桥接").performClick();
         view(a,"应用并重连").performClick();sheet("应用并重连");waitFor(()->shadowOf(a.getApplication()).peekNextStartedService()!=null);deliver(RECONNECT);
         waitFor(()->!restarting&&hotspotReport.contains("ap-test")&&!address.isEmpty());
@@ -565,10 +571,12 @@ public final class LiveSettingsTest {
             rootAp(true);waitFor(()->!LocalApService.session().pending);
             assertEquals("临时故障",LocalApService.session().bridgeError);
         }finally{java.nio.file.Files.deleteIfExists(probe);}
-        HotspotCheck.before(a,new Profile(a),()->a.service(START));
+        startPhoneFromHome();
+        assertFalse(view(a,"连接二维码").isEnabled());
+        view(a,"重试桥接").performClick();
         waitFor(()->shadowOf(a.getApplication()).peekNextStartedService()!=null);
-        deliver(START);
-        waitFor(()->hotspotReport.contains("root-test")&&!address.isEmpty()&&new Profile(a).localBridge);
+        deliver(RECONNECT);
+        waitFor(()->!restarting&&hotspotReport.contains("root-test")&&!address.isEmpty()&&new Profile(a).localBridge);
         a.refresh();view(a,"192.168.123.66");
         assertTrue("confirmed bridge still has a disabled QR",view(a,"连接二维码").isEnabled());
     }
@@ -783,5 +791,66 @@ public final class LiveSettingsTest {
             java.nio.file.Files.deleteIfExists(probe);
             java.nio.file.Files.deleteIfExists(second);
         }
+    }
+    private void startPhoneFromHome()throws Exception{
+        a.getPreferences(0).edit().putBoolean("asked",true).commit();
+        a.requestStart();
+        Intent start=shadowOf(a.getApplication()).getNextStartedService();
+        assertNotNull("phone connection must not wait for a hotspot",start);
+        assertEquals(START,start.getAction());
+        assertNull(start.getExtras());
+        service.get().onStartCommand(start,0,++seq);
+        waitFor(()->!address.isEmpty()&&phase.startsWith("已连接"));
+        assertFalse(effective(p).hotspot);
+        assertTrue(hotspotReport.isEmpty());
+        assertFalse(transportChanged(a,new Profile(a)));
+        assertNull(shadowOf(a.getApplication()).peekNextStartedService());
+        a.refresh();
+    }
+    @Test public void rememberedDedicatedDoesNotRequireAnApOnColdStart()throws Exception{
+        start(22);call(STOP);waitFor(()->!busy);
+        assertTrue(p.saveBridge(true,true));a.reloadProfile();
+        java.nio.file.Files.deleteIfExists(fixture("local-count"));
+        startPhoneFromHome();
+        assertNull(LocalApService.session());
+        assertFalse(java.nio.file.Files.exists(fixture("local-count")));
+        assertTrue(new Profile(a).localBridge);
+        view(a,"热点桥接").performClick();
+        assertFalse(((android.widget.Switch)view(a,"启用热点桥接")).isChecked());
+        rootAp(true);
+        waitFor(()->shadowOf(a.getApplication()).peekNextStartedService()!=null);
+        deliver(RECONNECT);
+        waitFor(()->!restarting&&hotspotReport.contains("root-test"));
+        assertTrue(boundTo(LocalApService.ownerId()));
+    }
+    @Test public void coldStartIgnoresBlockedSharedHotspot()throws Exception{
+        start(22);call(STOP);waitFor(()->!busy);
+        p.saveBridge(true,false);a.reloadProfile();
+        java.nio.file.Path blocker=fixture("probe");
+        try{
+            java.nio.file.Files.write(blocker,new org.json.JSONObject().put("Status","blocked").toString().getBytes("UTF-8"));
+            startPhoneFromHome();
+            assertNull(LocalApService.session());
+            assertTrue(new Profile(a).sharedBridge());
+        }finally{java.nio.file.Files.deleteIfExists(blocker);}
+    }
+    @Test public void localOnlyRadioStaysLocalWhenPhoneConnects()throws Exception{
+        start(22);call(STOP);waitFor(()->!busy);
+        rootAp(false);String owner=LocalApService.ownerId();
+        startPhoneFromHome();
+        assertEquals(owner,LocalApService.ownerId());
+        assertFalse(boundTo(owner));
+        assertFalse(java.nio.file.Files.exists(fixture("local-count")));
+    }
+    @Test public void switchingToOldDedicatedProfileDoesNotRequestRadio()throws Exception{
+        start(22);
+        Profile other=Profile.fresh(a);other.generate();other.name("旧专用配置");
+        other.v[0]="203.0.113.25";other.v[1]=p.v[1];other.hotspot=other.localBridge=true;other.save();
+        Profile.publish(a,Arrays.asList(p.id,other.id),p.id);
+        a.showProfiles();sheet("旧专用配置");sheet("应用并重连");deliver(RECONNECT);
+        waitFor(()->!restarting&&logs().contains("fixture 203.0.113.25")&&!address.isEmpty());
+        assertFalse(effective(other).hotspot);
+        assertNull(LocalApService.session());
+        assertFalse(transportChanged(a,other));
     }
 }

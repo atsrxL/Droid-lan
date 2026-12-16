@@ -62,7 +62,7 @@ final class HotspotCheck {
         Sheet sheet=a.sheet("热点桥接预检");
         sheet.note("wifi","暂不能桥接",a.ui.caution,a.ui.amber);
         sheet.paragraph(reason);
-        sheet.paragraph("当前连接和配置保持不变。如只需要手机隧道，请关闭本配置的热点桥接。");
+        sheet.paragraph("预检仅用于桥接。你仍可在首页单独连接手机隧道。");
         sheet.actions("关闭",()->{},"重新检查",retry,false);
         sheet.show();
     }
@@ -121,7 +121,7 @@ final class HotspotCheck {
                     sheet.paragraph("开发者选项中的网络共享硬件加速只控制硬件。软件 BPF 取决于系统共享模块。计数覆盖全系统，未增长也不能证明没有旁路。");
                     if(!hotspotReport.isEmpty())sheet.paragraph("已连接时，过滤器可能包含本会话的隔离规则。");
                 }
-                if(blocked)sheet.paragraph("当前连接和配置保持不变。如只需要手机隧道，请关闭本配置的热点桥接。");
+                if(blocked)sheet.paragraph("预检仅用于桥接。你仍可在首页单独连接手机隧道。");
                 sheet.actions("关闭",()->{},"重新检查",retry,false);
             });
         },"hotspot-check").start();
@@ -133,7 +133,7 @@ final class HotspotCheck {
         String owner=LocalApService.ownerId();
         Runnable retry=()->inspectMode(a,local,proceed);
         if(local&&owner.isEmpty()){
-            refuse(a,session==null?"请先创建 Root 专用热点，再连接隧道。":"请等待 Root 专用热点启动后再试。",retry);
+            refuse(a,session==null?"请先创建 Root 专用热点，再检查桥接。":"请等待 Root 专用热点启动后再试。",retry);
         }else if(!local&&session!=null){
             refuse(a,"当前配置使用系统共享热点。请先停止专用热点，或关闭桥接后重新启用专用模式。",retry);
         }else{
@@ -142,11 +142,10 @@ final class HotspotCheck {
     }
 
     static void inspect(MainActivity a,Runnable proceed){
-        inspectMode(a,LocalApService.session()!=null||new Profile(a).localBridge,proceed);
+        inspectMode(a,LocalApService.session()!=null,proceed);
     }
 
-    static void before(MainActivity a,Profile target,Runnable next){
-        if(!target.hotspot){next.run();return;}
-        inspectMode(a,target.localBridge,next);
+    static void checkShared(MainActivity a,Runnable next){
+        inspectMode(a,false,next);
     }
 }

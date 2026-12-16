@@ -22,4 +22,4 @@ DROIDLAN_TEST_SSID_FILE=$(mktemp "$work/ssid.XXXXXX")
 export DROIDLAN_TEST_SSID_FILE
 trap 'rm -f "$DROIDLAN_TEST_SSID_FILE" "$DROIDLAN_TEST_SSID_FILE.probe" "$DROIDLAN_TEST_SSID_FILE.local-probe" "$DROIDLAN_TEST_SSID_FILE.local-count"' EXIT
 java -Xmx700m -Drobolectric.dependency.repo.url=https://repo.maven.apache.org/maven2 \
-    -cp "$work/testclasses:build/classes:build/tools/zxing-core.jar:$work/jars/*:$SDK_PLATFORM" org.junit.runner.JUnitCore net.droidlan.HomeUiTest net.droidlan.TrafficUiTest net.droidlan.CanvasUiTest net.droidlan.LiveSettingsTest net.droidlan.LocalApTest
+    -cp "$work/testclasses:build/classes:build/tools/zxing-core.jar:$work/jars/*:$SDK_PLATFORM" org.junit.runner.JUnitCore net.droidlan.AppUpdateTest net.droidlan.HomeUiTest net.droidlan.TrafficUiTest net.droidlan.CanvasUiTest net.droidlan.LiveSettingsTest net.droidlan.LocalApTest

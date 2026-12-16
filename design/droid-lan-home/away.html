@@ -720,6 +720,10 @@
   <input class="switch" type="checkbox" role="switch" data-dc-id="switch-multicast" aria-label="其他多播"  data-edit>
 </label>
   </section>
+  <section class="card mini row page-heading" data-dc-id="update-card">
+    <b class="grow" data-dc-id="installed-version">Droid LAN · 0.9.12 实验版</b>
+    <button type="button" class="soft" data-dc-id="check-updates" data-act="updates">检查更新</button>
+  </section>
 </section>
 <section class="stack" data-page="bridge" data-dc-id="hotspot-page" hidden>
   <div class="row page-heading" data-dc-id="hotspot-heading">
@@ -728,7 +732,7 @@
   </div>
   <section class="card stack" data-dc-id="local-ap-panel">
     <div class="row"><h2 class="grow" data-dc-id="local-ap-title">专用热点</h2><span class="small" data-dc-id="local-ap-state">已关闭</span></div>
-    <span class="small" data-dc-id="local-ap-detail">通过 Root 创建，默认自动桥接。请等桥接就绪后再连接终端。</span>
+    <span class="small" data-dc-id="local-ap-detail">首页只连接手机隧道。通过 Root 启动专用热点时默认自动桥接，就绪后再接入终端。</span>
     <button class="button solid" data-dc-id="local-ap-action" type="button" data-act="createap">创建专用热点</button>
     <button class="button pale" data-dc-id="local-ap-qr" type="button" data-act="shareap" hidden>连接二维码</button>
   </section>
@@ -914,12 +918,24 @@
     <button type="button" class="row option" data-dc-id="choose-cell" data-act="cell"><span class="tile"><svg class="i" aria-hidden="true" width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="9" r="1.5"/><path d="m8 21 4-10.5L16 21M7.6 5a6 6 0 0 0 0 8m8.8-8a6 6 0 0 1 0 8M4.6 2a10 10 0 0 0 0 14m14.8-14a10 10 0 0 1 0 14"/></svg></span><span class="grow"><b data-dc-id="option-cell">使用移动数据</b><span class="small" data-dc-id="desc-cell">5G · 关闭本次 Wi-Fi 连接</span></span><svg class="i" aria-hidden="true" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><path d="m9.5 5.5 6.5 6.5-6.5 6.5"/></svg></button><button type="button" class="row option" data-dc-id="choose-other" data-act="other"><span class="tile"><svg class="i" aria-hidden="true" width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><path d="M2 8c5.4-5 14.6-5 20 0M5.5 12a9.9 9.9 0 0 1 13 0M9 16a4.6 4.6 0 0 1 6 0"/><circle cx="12" cy="19.5" r="1" fill="currentColor" stroke="none"/></svg></span><span class="grow"><b data-dc-id="option-other">切换到 Studio Wi-Fi</b><span class="small" data-dc-id="desc-other">192.168.50.0/24 · 无网段冲突</span></span><svg class="i" aria-hidden="true" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><path d="m9.5 5.5 6.5 6.5-6.5 6.5"/></svg></button>
     <div class="buttons"><button type="button" class="button neutral" data-dc-id="switch-cancel" data-act="close">取消</button></div>
 </section>
+  <section class="sheet-body" data-dc-id="sheet-updates" data-sheet="updates" hidden>
+    <dl class="fields" data-dc-id="release-fields"><dt>当前版本</dt><dd>0.9.12-experimental</dd><dt>更新来源</dt><dd>atsrxL/Droid-lan · GitHub Releases</dd></dl>
+    <div class="banner success" data-dc-id="latest-result">未发现更高版本的安装包</div>
+    <p class="note" data-dc-id="release-scope">此处为演示。应用会检查正式版和实验预览版，安装前验证摘要和签名。</p>
+    <div class="buttons"><button type="button" class="button solid" data-dc-id="update-close" data-act="close">完成</button></div>
+  </section>
+  <section class="sheet-body" data-dc-id="sheet-repair" data-sheet="repair" hidden>
+    <div class="banner success" data-dc-id="repair-result">残留检查完成，隧道接口可用</div>
+    <p class="note" data-dc-id="repair-scope">此处为演示。仅清理可确认归属的异常退出残留，不会启动隧道或热点。</p>
+    <div class="buttons"><button type="button" class="button solid" data-dc-id="repair-close" data-act="close">完成</button></div>
+  </section>
   <section class="sheet-body" data-dc-id="sheet-diagnostic" data-sheet="diagnostic" hidden>
 <div class="banner success" data-dc-id="environment-summary"><svg class="i" aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2 3.8 5.2v6.1c0 4.7 3.2 8.2 8.2 10.7 5-2.5 8.2-6 8.2-10.7V5.2Z"/><path d="m8.5 12 2.4 2.4 4.8-5.2"/></svg>示例设备环境正常</div>
     <dl data-dc-id="details-environment" class="fields"><dt data-dc-id="environment-root-label">Root 权限</dt><dd data-dc-id="environment-root">已授权</dd>
 <dt data-dc-id="environment-wg-label">WireGuard 内核模块</dt><dd data-dc-id="environment-wg">可用</dd>
 <dt data-dc-id="environment-tap-label">TAP 虚拟网卡</dt><dd data-dc-id="environment-tap">可用</dd>
 <dt data-dc-id="environment-dhcp-label">DHCP 客户端</dt><dd data-dc-id="environment-dhcp">可用</dd></dl>
+    <button type="button" class="button pale" data-dc-id="repair-tunnel" data-act="repair">清理隧道残留</button>
     <p class="note" data-dc-id="diagnostic-scope">这里展示检测结果的样式。预览不会申请系统权限。</p>
     <div class="buttons"><button type="button" class="button solid" data-dc-id="environment-close" data-act="close">完成</button></div>
 </section>
@@ -987,7 +1003,7 @@
   const form = part('tunnel-form')
   const drawer = one('dialog')
   const settings = {remembered:true,armed:home,connected:scene==='away',uplink:''}
-  const titles = {createap:'创建专用热点',shareap:'连接专用热点',stopap:'停止专用热点？',precheck:'热点桥接预检 · 演示',hotspot:'允许热点接入家庭网络？',routing:'选择分流方式',apply:'应用隧道配置？',request:'请求详情',erase:'清空分流记录？',details:'家庭网络识别',profile:'当前配置',editor:'网络连接配置',network:'切换网络',diagnostic:'环境检测',remember:'设为家庭 Wi-Fi？',forget:'忘记家庭 Wi-Fi？',disconnect:'断开家庭网络？',clear:'清空运行日志？'}
+  const titles = {createap:'创建专用热点',shareap:'连接专用热点',stopap:'停止专用热点？',precheck:'热点桥接预检 · 演示',hotspot:'允许热点接入家庭网络？',routing:'选择分流方式',apply:'应用隧道配置？',request:'请求详情',erase:'清空分流记录？',details:'家庭网络识别',profile:'当前配置',editor:'网络连接配置',network:'切换网络',diagnostic:'环境检测',updates:'应用更新',repair:'清理隧道残留',remember:'设为家庭 Wi-Fi？',forget:'忘记家庭 Wi-Fi？',disconnect:'断开家庭网络？',clear:'清空运行日志？'}
   const descriptions = {local:'公网使用当前网络，家庭网段走 VXLAN。',white:'chnroutes2 内的中国大陆 IPv4 直连，其他公网 IPv4 走 VXLAN。',black:'GFWList 命中的域名走 VXLAN，其他公网流量直连。',global:'全部公网 IPv4 通过家庭网关。'}
   const shell=part('app-shell')
   const rail=part('bottom-bar')
@@ -1090,7 +1106,7 @@
   part('local-ap-show').addEventListener('change',e=>{localKey.type=e.target.checked?'text':'password'})
   function renderLocalAp(){
     label('local-ap-state',localAp?'运行中 · 演示':'已关闭')
-    label('local-ap-detail',localAp?localName.value+' · '+part('local-ap-band').value+' · WPA2 · Root'+(bridgeIssue?' · 未桥接 · '+bridgeIssue:localRun&&!bindingLost?' · 专用桥接':' · 仅本地通信'):'通过 Root 创建，默认自动桥接。请等桥接就绪后再连接终端。')
+    label('local-ap-detail',localAp?localName.value+' · '+part('local-ap-band').value+' · WPA2 · Root'+(bridgeIssue?' · 未桥接 · '+bridgeIssue:localRun&&!bindingLost?' · 专用桥接':' · 仅本地通信'):'首页只连接手机隧道。通过 Root 启动专用热点时默认自动桥接，就绪后再接入终端。')
     const button=part('local-ap-action')
     button.dataset.act=localAp?'stopap':'createap'
     button.disabled=!localAp&&((hotspot&&!dedicated)||(runningHotspot&&!localRun))
@@ -1112,7 +1128,7 @@
     bridgeIssue=bridgeBlock()
     if(bridgeIssue){updateSettings();return}
     hotspot=dedicated=true
-    tunnel(true)
+    tunnel(true,true)
     eventLine('Root 专用热点桥接已就绪')
     notify('桥接已就绪，可以连接终端')
   }
@@ -1286,11 +1302,12 @@
     }
     policy()
   }
-  function tunnel(up){
+  function tunnel(up,bridge=false){
     settings.connected=up
     runningTunnel=savedTunnel()
     if(localRun&&!bindingLost&&(!up||!dedicated)){localAp=false;localName.value='';localKey.value=''}
-    runningHotspot=up&&hotspot
+    if(!up&&dedicated)dedicated=hotspot=false
+    runningHotspot=up&&bridge&&hotspot
     localRun=runningHotspot&&dedicated
     bindingLost=localRun&&!localAp
     document.body.classList.toggle('offline',!up)
@@ -1545,7 +1562,7 @@
       localAp=act==='startap'
       drawer.close()
       bridgeIssue=''
-      if(!localAp){localName.value='';localKey.value='';bindingLost=localRun}
+      if(!localAp){localName.value='';localKey.value='';if(dedicated)dedicated=hotspot=runningHotspot=localRun=bindingLost=false}
       else if(autoBridge.checked){bridgeDedicated();return}
       else if(dedicated){dedicated=hotspot=false}
       updateSettings();return
@@ -1558,12 +1575,12 @@
     }
     if(act==='allow-hotspot'){drawer.close();saveHotspot(true);return}
     if(act==='defer'){drawer.close();notify('已保存，当前连接保持不变');return}
-    if((act==='reconnect'||act==='start')&&hotspot&&bridgeBlock()){
+    if(act==='reconnect'&&hotspot&&bridgeBlock()){
       label('precheck-status',bridgeBlock());open('precheck');return
     }
     if(act==='reconnect'){
       drawer.close()
-      tunnel(true)
+      tunnel(true,true)
       eventLine('已应用隧道配置，重新获取 DHCP 地址')
       notify('已应用并重新连接')
       return

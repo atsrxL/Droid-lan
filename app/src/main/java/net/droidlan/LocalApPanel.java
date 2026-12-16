@@ -80,7 +80,7 @@ final class LocalApPanel {
         }else if(Build.VERSION.SDK_INT<37)note="自定义名称和密码需要 Android 17 或更高版本。";
         else if(!wifi)note="此设备没有可用的 Wi-Fi 功能。";
         else if(systemBridge)note="请先停用家庭桥接并完成待应用的重连。";
-        else note="通过 Root 创建，默认自动桥接。请等桥接就绪后再连接终端。";
+        else note="连接手机隧道不会开启热点。通过 Root 启动专用热点时默认自动桥接，待就绪后再连接终端。";
         boolean failed=session==null&&!LocalApService.failure.isEmpty();
         detail.setText(failed?LocalApService.failure+"\n"+note:note);
         detail.setTextColor(failed||blocked?a.ui.caution:a.ui.sub);

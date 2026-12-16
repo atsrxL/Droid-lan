@@ -150,6 +150,62 @@ if [ "$launch" = start-bridge ];then
     for dev in dlwg0 dlvx0 dltap0 dlap0;do test ! -e "/sys/class/net/$dev";done
     echo 'Dedicated session rejects unmatched owner and cleans up without shared fallback OK'
 fi
+# The session supervisor may disappear during package replacement. Never
+# reclaim another owner's link, a live supervisor, or an unmarked bridge.
+scenario=recovery
+start_fixture(){
+    echo "$BIN"
+    echo "$launch"
+    echo "10.20.20.210 10.20.20.1 198.51.100.1 12121 $("$wg" pubkey <home.key) 210 4789 1360 02:16:44:56:67:88 home 1 1 1 1 1 10.20.20.0/24 192.0.2.53 wan0 follow -"
+    cat client.key
+}
+ip link add dlwg0 type dummy
+foreign=$(cat /sys/class/net/dlwg0/ifindex)
+start_fixture | sh session > rejected 2>&1 && exit 1
+grep -q '^ERROR .*dlwg0' rejected
+test "$(cat /sys/class/net/dlwg0/ifindex)" = "$foreign"
+ip link del dlwg0
+ip link add dltap0 address 02:16:44:56:67:88 type bridge
+start_fixture | sh session > rejected 2>&1 && exit 1
+grep -q '^ERROR .*dltap0' rejected
+test -d /sys/class/net/dltap0/bridge
+ip link set dltap0 alias droidlan-0123456789abcdef01234567
+ip link add external type dummy
+ip link set external master dltap0
+start_fixture | sh session > rejected 2>&1 && exit 1
+grep -q '^ERROR .*dltap0' rejected
+test -d /sys/class/net/dltap0/brif/external
+ip link del external
+sh session <pipe > crashed 2>&1 &
+client=$!
+exec 8>pipe
+start_fixture >&8
+for i in $(seq 1 120);do grep -q '^LEASE ' crashed && break;sleep .1;done
+grep -q '^LOG .*旧版' crashed && grep -q '^LEASE ' crashed || { tail -10 crashed;exit 1; }
+old=$(cat /sys/class/net/dlwg0/ifindex)
+start_fixture | sh session > rejected 2>&1 && exit 1
+grep -q '^ERROR .*仍在运行' rejected || { tail -5 rejected; exit 1; }
+test "$old" = "$(cat /sys/class/net/dlwg0/ifindex)"
+kill -KILL "$client"
+wait "$client" 2>/dev/null || :
+exec 8>&-
+unset client
+test -d /sys/class/net/dlwg0
+sh session <pipe > recovered 2>&1 &
+client=$!
+exec 8>pipe
+start_fixture >&8
+for i in $(seq 1 140);do grep -q '^LEASE ' recovered && break; kill -0 "$client" 2>/dev/null || break;sleep .1;done
+grep -q '^LOG .*中断会话' recovered && grep -q '^LEASE ' recovered || { tail -18 recovered;exit 1; }
+test "$old" != "$(cat /sys/class/net/dlwg0/ifindex)"
+exec 8>&-
+wait "$client" || :
+unset client
+grep -q '^CLOSED' recovered
+! grep -q '^CLEANUP_ERROR' recovered || exit 1
+test ! -d /sys/class/net/dlwg0 && test ! -d /sys/class/net/dltap0
+if ip -4 rule show |grep -qE 'lookup 4198[01235]';then exit 1;fi
+echo 'Foreign links and live tunnel preserved, legacy bridge and killed session recovered OK'
 for scenario in cancel home white black global;do
     mode=$scenario
     if [ "$scenario" = cancel ];then
