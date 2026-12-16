@@ -114,6 +114,7 @@ echo "DNS6 1"
 echo "IPV6 open"
 echo "DNSWARN -"
 echo "LEASE 192.168.123.210/24 192.168.123.0/24 192.168.123.254 198.18.0.2,192.168.123.20 255.255.255.0"
+if [ "$host" = 203.0.113.87 ];then echo 'STATS 111 222 1 1000 2000';fi
 if [ "$mode" = start-bridge-local ] && [ -e "$DROIDLAN_TEST_SSID_FILE.expire-before-ready" ];then
     echo 'HOTSPOT {"State":"expired","Detail":"预约过期"}'
 elif [ "$mode" = start-bridge-local ] && [ "$host" = 203.0.113.91 ];then
@@ -138,6 +139,7 @@ while read -r verb target lan mdns ssdp broadcast multicast resolver uplink stra
     echo "LOG upstream $resolver $uplink"
     echo "LOG command $target $lan $mdns $ssdp $broadcast $multicast"
     echo "LOG dns-applied $strategy $custom $fresh"
+    if [ "$host" = 203.0.113.87 ];then echo 'STATS 112 223 2 4001000 502000';fi
     if [ "$host" = 203.0.113.99 ] && [ "$result" = 0 ];then
         echo "REJECT 测试规则安装失败"
     elif [ "$host" != 203.0.113.98 ];then

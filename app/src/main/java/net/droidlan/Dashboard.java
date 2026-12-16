@@ -1,5 +1,7 @@
 package net.droidlan;
 
+import android.app.NotificationChannel;
+import android.app.NotificationManager;
 import android.content.ActivityNotFoundException;
 import android.content.Intent;
 import android.graphics.*;
@@ -27,6 +29,7 @@ final class Dashboard {
     private String rendered;
     private HomeNetwork observed;
     private LeaseInfo displayed;
+    private Intent notificationSettings;
     private boolean home,conflict,up,valid,encrypted;
     private final String[] names={"WireGuard","VXLAN","DHCP"};
     private final String[] icons={"wg","vx","dhcp"};
@@ -46,6 +49,7 @@ final class Dashboard {
                 +"|"+effective(p).routingArgs()+"|"+RoutingPanel.activeDns(effective(p))+"|"+ipv6+"|"+dns6+"|"+dnsWarning+"|"+encrypted+"|"+applying+"|"+policyUnknown+"|"+applyError+"|"+transportChanged(a,p)+"|"+bridging()+"|"+HotspotPanel.summary();
         // Elapsed time and byte counters change every second. Preserve focus and scroll position.
         if(!key.equals(rendered)||observed!=watch.observed||displayed!=lease){
+            if(up&&displayed!=lease)checkNotificationSettings();
             displayed=lease;
             rendered=key;observed=watch.observed;body.removeAllViews();
             hero();
@@ -54,6 +58,14 @@ final class Dashboard {
             else if(conflict)conflictReason();
             else if(waiting)waitingCard();
             else metrics();
+            if(up&&notificationSettings!=null){
+                a.gap(body,gap);
+                TextView tip=a.button("状态栏图标不可见 · 设置隧道通知 ›",ui.caution,ui.amber,()->{
+                    try{a.startActivity(notificationSettings);}
+                    catch(ActivityNotFoundException missing){a.toast("请在系统设置中允许 Droid LAN 通知");}
+                });
+                a.block(body,tip);
+            }
             a.gap(body,gap);
             if(conflict)comparison();else path();
             a.gap(body,gap);
@@ -69,6 +81,20 @@ final class Dashboard {
             readings[0].setText(up?String.format(Locale.US,"%02d:%02d:%02d",seconds/3600,seconds/60%60,seconds%60):"—");
             readings[1].setText(up?bytes(rx):"—");readings[2].setText(up?bytes(tx):"—");
         }
+    }
+    void checkNotificationSettings(){
+        NotificationManager manager=a.getSystemService(NotificationManager.class);
+        notificationSettings=null;
+        if(!manager.areNotificationsEnabled()){
+            notificationSettings=new Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS);
+        }else{
+            NotificationChannel channel=manager.getNotificationChannel(CHANNEL);
+            if(channel!=null&&channel.getImportance()<NotificationManager.IMPORTANCE_LOW)
+                notificationSettings=new Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS)
+                        .putExtra(Settings.EXTRA_CHANNEL_ID,CHANNEL);
+        }
+        if(notificationSettings!=null)notificationSettings.putExtra(Settings.EXTRA_APP_PACKAGE,a.getPackageName());
+        rendered=null;
     }
     private CharSequence bytes(long count){
         int unit=0;

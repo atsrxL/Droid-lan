@@ -141,6 +141,7 @@ public final class MainActivity extends Activity {
     }
     @Override protected void onStart(){
         super.onStart();listener=repaint;LocalApService.listener=apChanged;homeWatch.listen(repaint);
+        if(dashboard!=null&&!address.isEmpty())dashboard.checkNotificationSettings();
         if(traffic!=null)traffic.attach();
         apChanged.run();
     }

@@ -711,7 +711,13 @@ while :; do
         kill -0 "$dns4pid" 2>/dev/null || fail "本机 DNS 转发已停止，请重新连接"
         report_dns
         kill -0 "$rp" 2>/dev/null || fail "分流服务已停止，请重新连接"
-        echo "STATS $(cat /sys/class/net/$T/statistics/rx_bytes) $(cat /sys/class/net/$T/statistics/tx_bytes) $last"
+        # The bridge's own counters omit forwarded hotspot traffic. Measure
+        # tunnel speed on the VXLAN TAP, preserving the handset totals.
+        transport=
+        if [ "$bridge" = 1 ]; then
+            transport="$(cat /sys/class/net/$portName/statistics/rx_bytes) $(cat /sys/class/net/$portName/statistics/tx_bytes)"
+        fi
+        echo "STATS $(cat /sys/class/net/$T/statistics/rx_bytes) $(cat /sys/class/net/$T/statistics/tx_bytes) $last${transport:+ $transport}"
     elif [ $((now-start)) -ge 24 ] || ! kill -0 "$dh" 2>/dev/null; then
         [ "$handshake" = 1 ] || fail "握手超时，请核对端点、公钥和路由器 Peer"
         fail "未获得 DHCP 地址，请检查 VTEP、VNI 和网桥"

@@ -48,6 +48,7 @@ public final class TunnelService extends Service {
     private final Runnable networkChanged=this::reconcile;
     private final Runnable resume=this::resumeIfReady;
     private static final int ID=81;
+    static final String CHANNEL="tunnel";
     static void update(){
         main.post(()->{ Runnable task=listener; if(task!=null) task.run(); });
     }
@@ -63,22 +64,35 @@ public final class TunnelService extends Service {
     }
     static synchronized void clear(){ history.clear(); update(); }
     @Override public IBinder onBind(Intent intent){return null;}
-    private Notification notification(String msg){
+    private Notification notification(String msg,String rates){
         PendingIntent open=PendingIntent.getActivity(this,0,new Intent(this,MainActivity.class)
                 .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),PendingIntent.FLAG_IMMUTABLE);
         PendingIntent stop=PendingIntent.getService(this,1,new Intent(this,TunnelService.class)
                 .setAction(STOP),PendingIntent.FLAG_IMMUTABLE);
-        return new Notification.Builder(this,"tunnel").setContentTitle("Droid LAN")
-                .setContentText(msg).setOngoing(true).setOnlyAlertOnce(true)
-                .setSmallIcon(R.drawable.notify).setContentIntent(open)
-                .addAction(new Notification.Action.Builder(null,waiting?"取消恢复":"断开",stop).build()).build();
+        Notification.Builder builder=new Notification.Builder(this,CHANNEL)
+                .setCategory(Notification.CATEGORY_SERVICE).setShowWhen(false)
+                .setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE)
+                .setOngoing(true).setOnlyAlertOnce(true).setContentIntent(open)
+                .addAction(new Notification.Action.Builder(null,waiting?"取消恢复":"断开",stop).build());
+        if(rates==null)return builder.setSmallIcon(R.drawable.notify)
+                .setContentTitle("Droid LAN").setContentText(msg).build();
+        return builder.setSmallIcon(R.drawable.tunnel_connected)
+                .setContentTitle("Droid LAN · 隧道已连接").setContentText(rates)
+                .setStyle(new Notification.BigTextStyle().bigText(rates+"\n隧道地址  "+address)).build();
     }
     void step(String msg){
         if(!cancelled)announce(msg);
     }
     private void announce(String msg){
         phase=msg; log(msg);
-        getSystemService(NotificationManager.class).notify(ID,notification(msg));
+        getSystemService(NotificationManager.class).notify(ID,notification(msg,null));
+    }
+    private void showSpeed(Process session,TunnelRate meter){
+        String rates=meter.text(),status=phase;
+        main.post(()->{
+            if(child!=session||cancelled||address.isEmpty()||!phase.equals(status))return;
+            getSystemService(NotificationManager.class).notify(ID,notification(status,rates));
+        });
     }
     static String connectionProblem(Context context,Profile target){
         if(!target.valid()||target.publicKey().isEmpty())return "请先补全隧道配置。";
@@ -107,8 +121,8 @@ public final class TunnelService extends Service {
     }
     private void foreground(String status){
         NotificationManager manager=getSystemService(NotificationManager.class);
-        manager.createNotificationChannel(new NotificationChannel("tunnel","隧道状态",NotificationManager.IMPORTANCE_LOW));
-        startForeground(ID,notification(status));
+        manager.createNotificationChannel(new NotificationChannel(CHANNEL,"隧道状态",NotificationManager.IMPORTANCE_LOW));
+        startForeground(ID,notification(status,null));
     }
     private void endTakeover(){
         if(takeover!=null&&takeover==LocalApService.session()&&takeover.pending)
@@ -120,7 +134,7 @@ public final class TunnelService extends Service {
             LocalApService.cancelPendingBridge();
             endTakeover();
             pauseAfter=false;restarting=false;
-            if(running){phase="正在断开";cancel();update();}
+            if(running){cancel();announce("正在断开");}
             else{if(waiting)log("已取消离家恢复");finishService();}
             return START_NOT_STICKY;
         }
@@ -391,8 +405,7 @@ public final class TunnelService extends Service {
                 // Wi-Fi conflict must not mask recovery or become a persistent fault.
                 if(!home)log(HomeWatch.warning(watch.state));
                 if(running){
-                    phase=home?"已回家，正在断开隧道":"网段重叠，正在断开隧道";
-                    log(phase);cancel();
+                    cancel();announce(home?"已回家，正在断开隧道":"网段重叠，正在断开隧道");
                 }else if(pauseAfter){
                     waiting=true;
                     if(!phase.equals("已在家庭网络，离家后恢复连接"))step("已在家庭网络，离家后恢复连接");
@@ -500,6 +513,7 @@ public final class TunnelService extends Service {
             input.write(fields.getBytes("UTF-8"));
             input.flush();
             fields=null; key=null;
+            TunnelRate meter=new TunnelRate();
             try(BufferedReader in=new BufferedReader(new InputStreamReader(p.getInputStream()))){
                 String line;
                 while((line=in.readLine())!=null){
@@ -576,24 +590,30 @@ public final class TunnelService extends Service {
                             if(child==p&&!cancelled)ResolverFlush.request(this,"Droid LAN 已按当前租约刷新");
                         });
                         config.prefs.edit().putString("lastSubnet",subnet).apply();
-                        if(line.startsWith("RENEW ")){
-                            step("已连接 · "+address);
+                        if(cancelled)continue;
+                        boolean renew=line.startsWith("RENEW ");
+                        if(!renew)since=SystemClock.elapsedRealtime();
+                        phase="已连接 · "+address;
+                        log(phase);
+                        showSpeed(p,meter);
+                        if(renew){
                             log("DHCP 租约已更新");
                             main.post(()->{if(child==p&&watch!=null&&!cancelled)watch.refresh();});
                             continue;
                         }
-                        since=SystemClock.elapsedRealtime();
                         main.post(()->{
                             if(child!=p||watch==null||cancelled)return;
                             watch.refresh();
                             sendPolicy();
                         });
                         if(setup.isHeld()) setup.release();
-                        step("已连接 · "+address);
                     }
                     if(line.startsWith("STATS ")){
                         String[] s=line.split(" ");
                         rx=Long.parseLong(s[1]);tx=Long.parseLong(s[2]);last=Long.parseLong(s[3]);update();
+                        long received=s.length==6?Long.parseLong(s[4]):rx;
+                        long sent=s.length==6?Long.parseLong(s[5]):tx;
+                        if(meter.sample(SystemClock.elapsedRealtime(),received,sent))showSpeed(p,meter);
                     }
                 }
             }

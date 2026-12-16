@@ -1,6 +1,8 @@
 package net.droidlan;
 
 import android.app.AlertDialog;
+import android.app.Notification;
+import android.app.NotificationManager;
 import android.content.Context;
 import android.content.Intent;
 import android.os.Looper;
@@ -62,6 +64,59 @@ public final class LiveSettingsTest {
         if(host==94){waitFor(()->phase.contains("正在获取 DHCP 地址"));return;}
         waitFor(()->phase.startsWith("已连接"));
         a.show(3);
+    }
+    @Test public void rateUsesElapsedTimeAndResetsOnCounterChange(){
+        TunnelRate meter=new TunnelRate();
+        assertFalse(meter.sample(0,30000,200));
+        assertFalse(meter.sample(250,36000,400));
+        assertTrue(meter.sample(2000,3030000,600));
+        assertEquals("↓ 下载 1.5 MB/s    ↑ 上传 200 B/s",meter.text());
+        assertTrue(meter.sample(3000,3030000,600));
+        assertEquals("↓ 下载 0 B/s    ↑ 上传 0 B/s",meter.text());
+        assertFalse(meter.sample(4000,3030000,600));
+        assertTrue(meter.sample(5000,4,3));
+        assertTrue(meter.text().contains("测量"));
+        assertTrue(meter.sample(6000,1004,2000000003L));
+        assertEquals("↓ 下载 1.0 KB/s    ↑ 上传 2.0 GB/s",meter.text());
+    }
+    private Notification tunnelNotification(){
+        return shadowOf(a.getSystemService(NotificationManager.class)).getNotification(81);
+    }
+    @Test public void notificationTracksTransportEvenWithUiStopped()throws Exception{
+        start(87);waitFor(()->rx==111);
+        Notification n=tunnelNotification();
+        assertEquals(R.drawable.tunnel_connected,n.getSmallIcon().getResId());
+        assertEquals("tunnel",n.getChannelId());
+        assertTrue((n.flags&Notification.FLAG_ONGOING_EVENT)!=0);
+        assertTrue((n.flags&Notification.FLAG_ONLY_ALERT_ONCE)!=0);
+        assertEquals("断开",n.actions[0].title);
+        assertTrue(n.extras.getString(Notification.EXTRA_BIG_TEXT).contains(address));
+        ui.pause().stop();
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(2));
+        call(RELOAD);
+        waitFor(()->!applying&&rx==112&&tunnelNotification().extras.getString(Notification.EXTRA_TEXT).contains("MB/s"));
+        n=tunnelNotification();
+        assertEquals("↓ 下载 2.0 MB/s    ↑ 上传 250 KB/s",n.extras.getString(Notification.EXTRA_TEXT));
+        assertEquals(223,tx);
+        assertFalse(logs().contains("MB/s"));
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(1));
+        call(RELOAD);
+        waitFor(()->!applying&&tunnelNotification().extras.getString(Notification.EXTRA_TEXT).contains("0 B/s"));
+        call(STOP);waitFor(()->!busy);
+        assertNull(tunnelNotification());
+        ui.restart().start().resume();
+        call(START);waitFor(()->rx==111);
+        assertTrue(tunnelNotification().extras.getString(Notification.EXTRA_TEXT).contains("测量"));
+    }
+    @Test public void hiddenNotificationsLinkToAppSettings()throws Exception{
+        start(22);
+        shadowOf(a.getSystemService(NotificationManager.class)).setNotificationsEnabled(false);
+        a.show(0);
+        view(a,"状态栏图标不可见 · 设置隧道通知 ›").performClick();
+        Intent intent=shadowOf(a).getNextStartedActivity();
+        assertEquals(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS,intent.getAction());
+        assertEquals("net.droidlan",intent.getStringExtra(android.provider.Settings.EXTRA_APP_PACKAGE));
+        assertTrue(busy);
     }
     @Test public void networkChangePreservesRejectedDraft()throws Exception{
         start(99);

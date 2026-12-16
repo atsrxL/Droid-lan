@@ -444,7 +444,12 @@ PY
             ! grep -q '^CLOSED' output || exit 1
             echo "Lease failure holds isolation until STOP OK"
         fi
-        echo "$mode $(grep '^LEASE ' output) bidirectional ICMP OK"
+        if [ "$launch" = start-bridge ];then
+            grep -Eq '^STATS [0-9]+ [0-9]+ [0-9]+ [1-9][0-9]* [1-9][0-9]*$' output
+        else
+            grep -Eq '^STATS [1-9][0-9]* [1-9][0-9]* [0-9]+$' output
+        fi
+        echo "$mode $(grep '^LEASE ' output) bidirectional ICMP + TAP counters OK"
     fi
     exec 8>&-
     for i in $(seq 1 75);do if ! kill -0 "$client" 2>/dev/null;then break;fi;sleep .1;done

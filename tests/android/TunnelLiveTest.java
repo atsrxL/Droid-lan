@@ -1,6 +1,8 @@
 package net.droidlan;
 
 import android.app.AlertDialog;
+import android.app.Notification;
+import android.app.NotificationManager;
 import android.content.Context;
 import android.content.Intent;
 import android.net.ConnectivityManager;
@@ -121,6 +123,17 @@ public class TunnelLiveTest {
             until(()->phase.startsWith("已连接"));
             String lease=address;
             assertTrue(lease.startsWith("192.168.125."));
+            NotificationManager notifications=a.getSystemService(NotificationManager.class);
+            until(()->rx>0&&tx>0&&shadowOf(notifications).getNotification(81)!=null);
+            assertEquals(R.drawable.tunnel_connected,shadowOf(notifications).getNotification(81).getSmallIcon().getResId());
+            // The network runs in real time while the Android test clock is paused.
+            Process ping=new ProcessBuilder("busybox","ping","-I","dltap0","-c","1","-W","2","-s","1000","192.168.125.1").start();
+            assertEquals(0,ping.waitFor());
+            shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofSeconds(1));
+            until(()->{
+                String rates=shadowOf(notifications).getNotification(81).extras.getString(Notification.EXTRA_TEXT);
+                return rates.matches("↓ 下载 [1-9].*B/s +↑ 上传 [1-9].*B/s");
+            });
             assertEquals("198.18.0.2",TunnelService.lease.dns);
             assertEquals("255.255.255.0",TunnelService.lease.mask);
             assertEquals("192.168.125.1",TunnelService.lease.gateway);
@@ -167,6 +180,7 @@ public class TunnelLiveTest {
             assertNotEquals(link,NetworkInterface.getByName("dltap0").getIndex());
             assertEquals(1320,NetworkInterface.getByName("dltap0").getMTU());
             session.onStartCommand(new Intent(STOP),0,++seq);until(()->!busy);
+            assertNull(shadowOf(notifications).getNotification(81));
             assertEquals("",fault);assertNull(NetworkInterface.getByName("dlwg0"));
             assertTrue(ipv6.isEmpty()&&dns6.isEmpty()&&dnsWarning.isEmpty());
             assertSame(LeaseInfo.EMPTY,TunnelService.lease);
