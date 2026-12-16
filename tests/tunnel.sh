@@ -127,6 +127,29 @@ SH
 chmod 700 bin/iptables
 mkfifo pipe
 export scenario
+if [ "$launch" = start-bridge ];then
+    # Real session protocol and helper. The fixture has no matching Android owner.
+    scenario=expired-owner
+    sh session <pipe > output 2>&1 &
+    client=$!
+    exec 8>pipe
+    {
+        echo "$BIN"
+        echo start-bridge-local
+        echo 2:1
+        echo "10.20.20.210 10.20.20.1 198.51.100.1 12121 $("$wg" pubkey <home.key) 210 4789 1360 02:16:44:56:67:88 home 1 1 1 1 1 10.20.20.0/24 192.0.2.53 wan0 follow -"
+        cat client.key
+    } >&8
+    for i in $(seq 1 100);do grep -q '^CLOSED' output && break;sleep .1;done
+    exec 8>&-
+    wait "$client" || :
+    unset client
+    grep -q '^ERROR .*Root 专用热点预约' output || { tail -10 output;exit 1; }
+    grep -q '^CLOSED' output
+    ! grep -qE '^(LEASE|CLEANUP_ERROR|HOTSPOT )' output || exit 1
+    for dev in dlwg0 dlvx0 dltap0 dlap0;do test ! -e "/sys/class/net/$dev";done
+    echo 'Dedicated session rejects unmatched owner and cleans up without shared fallback OK'
+fi
 for scenario in cancel home white black global;do
     mode=$scenario
     if [ "$scenario" = cancel ];then

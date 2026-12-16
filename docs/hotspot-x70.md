@@ -1,6 +1,6 @@
-# X70 热点桥接预检 · 0.9.6 实验版
+# X70 热点桥接预检 · 0.9.7 实验预览
 
-**按已有证据，X70 目前不能安全启用桥接。** 0.9.4 沿用原有的桥接拒绝机制。首次只读检查时热点未开，Android 17 报告 `enableBpfOffload: true`、`mIsBpfEnabled: true` 和 `Offload HALs not started`。这说明系统允许软件卸载，观察时硬件 HAL 未启动。缺少开启热点后的实际挂载、转发计数和厂商路径证据，不能认定流量已经经过 BPF，也不能确认不存在旁路。
+**X70 的普通共享热点仍拒绝接桥。新版本允许本应用持有的 Root 专用热点进入隔离网测试，尚未完成 X70 实机接桥验收。** 0.9.4 沿用原有的桥接拒绝机制。首次只读检查时热点未开，Android 17 报告 `enableBpfOffload: true`、`mIsBpfEnabled: true` 和 `Offload HALs not started`。这说明系统允许软件卸载，观察时硬件 HAL 未启动。缺少开启热点后的实际挂载、转发计数和厂商路径证据，不能认定流量已经经过 BPF，也不能确认不存在旁路。
 
 再次只读检查时，X70 已开启普通系统共享热点。`wlan0` 为 TetheredState，蜂窝上行为 `rmnet_data2`，硬件 HAL 已启动。两端分别挂有 IPv4、IPv6 的上行和下行共享 TC 程序，观察到一条关联热点的 IPv6 上行规则。挂载和规则无法证明具体终端有多少流量经过卸载。
 
@@ -36,11 +36,15 @@ Root 进程不显式调用通用停止接口。[AOSP 的停止逻辑](https://an
 | BPF 规则、流量 | 分别查看 IPv4 和 IPv6 的上行、下行规则。两次可比采样中同一行的收发字节数增长，表示观察到全系统共享计数增长，不能据此归因到某台终端。计数器重置、行变动或格式不可识别时保留未知。没有增长或空表不证明永远没有转发。[共享模块输出](https://android.googlesource.com/platform/packages/modules/Connectivity/+/refs/heads/main/Tethering/src/com/android/networkstack/tethering/BpfCoordinator.java#1299) |
 | 接口过滤 | 只读检查经典 TC 过滤器、XDP 及 Linux 6.6 的 TCX 双向挂载数量。TC 上挂载 BPF 不能直接说明其用途。内核不支持查询或权限不足时会拒绝。程序没有装载、替换、删除系统 BPF 的操作。[Linux TCX 查询](https://github.com/torvalds/linux/blob/v6.6/kernel/bpf/tcx.c#L114-L131) |
 
-适配的前提是设备管理者能在隔离环境中，通过设备厂商支持的方式让共享模块配置及协调器均报告关闭，排除冲突的覆盖项，并核实硬件禁用、四张 BPF 转发表为空以及目标接口未被占用。硬件加速开关单独无法做到这些。AOSP 的资源名和覆盖项不能保证适用于 X70 的厂商模块。此版本不写入 DeviceConfig，不重启系统服务，不尝试移除系统 TC/BPF。
+普通共享热点适配的前提是设备管理者能在隔离环境中，通过设备厂商支持的方式让共享模块配置及协调器均报告关闭，排除冲突的覆盖项，并核实硬件禁用、四张 BPF 转发表为空以及目标接口未被占用。硬件加速开关单独无法做到这些。AOSP 的资源名和覆盖项不能保证适用于 X70 的厂商模块。此版本不写入 DeviceConfig，不重启系统服务，不尝试移除系统 TC/BPF。
 
-## 为什么暂不放行仅本地热点
+## 为何单独检查 Root 预约
 
-Android 的 [LocalOnlyHotspot](https://developer.android.com/develop/connectivity/wifi/localonlyhotspot) 不向终端提供系统互联网共享，但一个热点可能由多个应用共同持有。AOSP 的 [LocalHotspotState](https://android.googlesource.com/platform/packages/modules/Connectivity/+/b873e25ab4/Tethering/src/android/net/ip/IpServer.java#1261) 忽略共享上行切换，仍进入 [BaseServingState](https://android.googlesource.com/platform/packages/modules/Connectivity/+/b873e25ab4/Tethering/src/android/net/ip/IpServer.java#1170)，启动连接跟踪、IPv4 地址服务和 IPv6 初始化。识别到这种角色不能证明系统 DHCP 已隔离、热点由本应用独占或厂商转发已经停止。0.9.3 可按用户指令申请[带自定义配置的专用热点](hotspot-bridge.md)，检查系统返回的名称、WPA2 参数与频段。保留系统分配地址和仅本地通信，禁止接入家庭网。
+Android 的 [LocalOnlyHotspot](https://developer.android.com/develop/connectivity/wifi/localonlyhotspot) 不向终端提供系统互联网共享，但一个热点可能由多个应用共同持有。AOSP 的 [LocalHotspotState](https://android.googlesource.com/platform/packages/modules/Connectivity/+/b873e25ab4/Tethering/src/android/net/ip/IpServer.java#1261) 忽略共享上行切换，仍进入 [BaseServingState](https://android.googlesource.com/platform/packages/modules/Connectivity/+/b873e25ab4/Tethering/src/android/net/ip/IpServer.java#1170)，启动连接跟踪、IPv4 地址服务和 IPv6 初始化。识别到这种角色不能证明系统 DHCP 已隔离、热点由本应用独占或厂商转发已经停止。0.9.3 可按用户指令申请[带自定义配置的专用热点](hotspot-bridge.md)，检查系统返回的名称、WPA2 参数与频段。该版本只提供本地通信。
+
+0.9.6 的另一次只读观察中，应用持有的 Root 专用热点为唯一正常的 `LocalHotspotState`。共享上行为 null，HAL 未启动。两个 BPF 开关均开启，四张转发表为空，连续采样的计数均为空。热点端口已有空 clsact，未见冲突挂载。WireGuard 端点使用独立蜂窝出口。这组状态可以进入 0.9.7 专用预检，仍需启动新版本并重新取得本次预约。旧版本的进程不会被接管。
+
+[专用模式操作步骤](hotspot-bridge.md)要求先用 Root 创建热点，再启用桥接。旧版配置仍选择普通共享模式，需要先关闭原桥接。专用模式在身份过期或接口更换时锁定本次转发并撤销自有过滤，防止 wlan0 切回 Wi-Fi 客户端后被继续阻断。X70 驱动是否报告可靠的授权标志、是否有固件代答及原始套接字旁路仍待验证。
 
 ## 下一步需要的隔离实机证据
 

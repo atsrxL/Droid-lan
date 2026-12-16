@@ -25,6 +25,16 @@ func labOnly(t *testing.T) {
 }
 func labDump() string {
 	d := strings.Replace(cleanDump, "wlan5", "softap", 1)
+	if os.Getenv("DROIDLAN_OWNED") == "1" {
+		d = strings.NewReplacer("false", "true", "[rmnet_data0]", "null", "Offload disabled", "Offload HALs not started").Replace(d)
+		if !exists("local-only") {
+			d = strings.Replace(d, "TetheredState", "LocalHotspotState", 1)
+		}
+		if exists("offload") {
+			d = strings.Replace(d, "HALs not started", "HALs started", 1)
+		}
+		return d
+	}
 	if exists("offload") {
 		d = strings.ReplaceAll(d, "false", "true")
 	}
@@ -61,6 +71,14 @@ func TestPreflightLab(t *testing.T) {
 	_, hooks := checkPort(r, current)
 	d := labDump()
 	info := inspect(d, evidence(d, "1", "null"), r, nil, hooks)
+	if os.Getenv("DROIDLAN_OWNED") == "1" {
+		info = evidence(d, "null", "null")
+		info.Bytes = localChanges(d, d)
+		info.Status = "blocked"
+		if hooks == nil && localStateOK(d, r.name, info) == nil {
+			info.Status = "candidate"
+		}
+	}
 	if info.Status != os.Getenv("EXPECTED") {
 		t.Fatal(info)
 	}
@@ -68,15 +86,33 @@ func TestPreflightLab(t *testing.T) {
 func TestRadioLab(t *testing.T) {
 	labOnly(t)
 	phone, _ := net.ParseMAC("02:77:01:00:00:01")
-	err := supervise(phone, 1360, func() (radio, error) {
+	var binding *localBinding
+	if os.Getenv("DROIDLAN_OWNED") == "1" {
+		id := os.Getenv("LAB_OWNER")
+		owner, _, err := readOwner(strings.NewReader(id), false)
+		if err != nil || owner.live() != nil {
+			t.Fatal("invalid fixture owner", err)
+		}
+		dev, err := net.InterfaceByName("softap")
+		if err != nil {
+			t.Fatal(err)
+		}
+		binding = &localBinding{owner, dev.Index, dev.Name, dev.HardwareAddr.String()}
+	}
+	err := superviseBound(phone, 1360, func() (radio, error) {
 		iface, e := net.InterfaceByName("softap")
 		if e != nil || !exists("ap-up") {
 			return radio{}, noAP
 		}
 		r := radio{iface.Index, iface.Name, []string{"02:77:02:00:00:01", "02:77:02:00:00:02"}}
 		d := labDump()
+		if binding != nil {
+			info := evidence(d, "null", "null")
+			info.Bytes = localChanges(d, d)
+			return r, localTetherOK(d, r.name, "rmnet_data0", info)
+		}
 		return r, tetherOK(d, r.name, "rmnet_data0", evidence(d, "1", ""))
-	})
+	}, binding)
 	if err != nil {
 		t.Fatal(err)
 	}

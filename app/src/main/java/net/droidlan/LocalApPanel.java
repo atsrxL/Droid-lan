@@ -23,6 +23,7 @@ final class LocalApPanel {
     private LocalApService.Session displayed;
     private Config pending;
     private Sheet credentials;
+    private boolean localBridge;
     JSONObject inventory;
     boolean reading;
 
@@ -43,7 +44,10 @@ final class LocalApPanel {
         lp.topMargin=a.dp(8);box.addView(share,lp);
         a.block(parent,box);a.gap(parent,a.gapSize());
     }
-    void refresh(boolean bridge){
+    void refresh(boolean systemBridge,boolean localBridge,boolean bridgeReady,boolean ownerChanged){
+        this.localBridge=localBridge;
+        share.setEnabled(!localBridge||bridgeReady);
+        if(!share.isEnabled()&&credentials!=null)credentials.dialog.dismiss();
         LocalApService.Session session=LocalApService.session();
         if(displayed!=session){
             if(credentials!=null)credentials.dialog.dismiss();
@@ -51,7 +55,7 @@ final class LocalApPanel {
         }
         boolean active=session!=null&&session.active();
         share.setVisibility(active?View.VISIBLE:View.GONE);
-        boolean available=Build.VERSION.SDK_INT>=37&&wifi&&!bridge;
+        boolean available=Build.VERSION.SDK_INT>=37&&wifi&&!systemBridge;
         primary.setEnabled(session!=null||available);
         primary.setAlpha(primary.isEnabled()?1f:.5f);
         primary.setText(active?"停止专用热点":session!=null?"取消启动":"创建专用热点");
@@ -62,14 +66,23 @@ final class LocalApPanel {
         String note;
         if(session!=null){
             note=session.config.name+"  ·  "+session.config.bandLabel()+(active?"  ·  "+session.securityLabel():"")
-                    +(session.root?"  ·  Root":"  ·  系统")
-                    +"\n仅本地通信，未接入家庭网络，不共享移动数据。";
+                    +(session.root?"  ·  Root":"  ·  系统");
+            if(localBridge&&session.root){
+                if(bridgeReady)note+="\n桥接已就绪。已连接的终端请重连 Wi-Fi 获取新地址。";
+                else if(ownerChanged)note+="\n请重新确认热点，待隔离就绪后再扫码。";
+                else note+="\n桥接尚未就绪，暂勿连接终端。";
+            }else if(!localBridge&&session.root&&active){
+                note+="\n仅本地通信。需要桥接时请使用下方开关。";
+            }else{
+                note+="\n仅本地通信，未接入家庭网络，不共享移动数据。";
+            }
             if(!session.changedFields().isEmpty())
                 note+="\n系统已重新分配"+session.changedFields()+"，请使用「连接二维码」里的实际信息。";
         }else if(Build.VERSION.SDK_INT<37)note="自定义名称和密码需要 Android 17 或更高版本。";
         else if(!wifi)note="此设备没有可用的 Wi-Fi 功能。";
-        else if(bridge)note="请先停用家庭桥接并完成待应用的重连。";
-        else note="默认通过 Root 使用指定的名称和密码。仅供本地通信，不接入家庭网或共享移动数据。";
+        else if(systemBridge)note="请先停用家庭桥接并完成待应用的重连。";
+        else if(localBridge)note="请用 Root 创建专用热点，再确认并应用重连。";
+        else note="默认使用 Root 指定名称和密码。启动后可单独使用，也可在隔离测试网启用桥接。";
         boolean failed=session==null&&!LocalApService.failure.isEmpty();
         detail.setText(failed?LocalApService.failure+"\n"+note:note);
         detail.setTextColor(failed?a.ui.caution:a.ui.sub);
@@ -78,7 +91,10 @@ final class LocalApPanel {
         LocalApService.Session s=LocalApService.session();
         if(s==null){configure();return;}
         if(!s.active()){LocalApService.stop(a);return;}
-        a.confirm("停止专用热点？","已连接的终端将断开。手机的家庭隧道保持原状。","取消","停止热点",()->{
+        String message=localBridge
+                ?"终端会断开，手机隧道保持连接。重新创建热点后需要再次确认桥接。"
+                :"已连接的终端将断开。手机的家庭隧道保持原状。";
+        a.confirm("停止专用热点？",message,"取消","停止热点",()->{
             if(s==LocalApService.session())LocalApService.stop(a);
         });
     }
@@ -99,9 +115,11 @@ final class LocalApPanel {
         Sheet s=a.sheet("创建专用热点");
         s.dialog.getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
         CheckBox root=new CheckBox(a);root.setText("使用 Root 指定名称和密码");
-        root.setChecked(true);root.setTextColor(a.ui.ink);a.block(s.body,root);
+        root.setChecked(true);root.setEnabled(!localBridge);root.setTextColor(a.ui.ink);a.block(s.body,root);
         TextView note=a.text("",13,a.ui.sub,false);a.block(s.body,note);
-        Runnable hint=()->note.setText(root.isChecked()
+        Runnable hint=()->note.setText(localBridge
+                ?"当前配置已启用专用热点桥接，仅支持 Root 专用热点。启动后请先确认并应用重连，待隔离就绪后再接入终端。"
+                :root.isChecked()
                 ?"仅本地通信。请允许 Root 授权。若系统改写名称或密码，热点将停止。"
                 :"系统模式需要附近设备权限，可能重新分配名称和密码。请以连接二维码为准。");
         root.setOnCheckedChangeListener((button,checked)->hint.run());hint.run();
@@ -128,7 +146,7 @@ final class LocalApPanel {
             String reason=chosen.problem();
             if(!reason.isEmpty()){error.setText(reason);return;}
             s.dialog.dismiss();
-            if(root.isChecked())LocalApService.request(a,chosen,true);
+            if(localBridge||root.isChecked())LocalApService.request(a,chosen,true);
             else if(a.checkSelfPermission(Manifest.permission.NEARBY_WIFI_DEVICES)!=0){
                 pending=chosen;
                 a.requestPermissions(new String[]{Manifest.permission.NEARBY_WIFI_DEVICES},NEARBY);
@@ -162,6 +180,7 @@ final class LocalApPanel {
         Config c=session.config;
         Sheet s=credentials=a.sheet("连接专用热点");
         s.dialog.getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
+        if(localBridge)s.note("check","仅向隔离测试网的可信终端分享。已连接的终端请重连 Wi-Fi 续租。",a.ui.positive,a.ui.mint);
         try{
             BitMatrix bits=code(c);
             int n=bits.getWidth();
@@ -183,7 +202,7 @@ final class LocalApPanel {
     }
     void inspectClients(){
         LocalApService.Session session=displayed;
-        if(reading||session==null||!session.active())return;
+        if(localBridge||reading||session==null||!session.active())return;
         reading=true;a.refresh();
         new Thread(()->{
             JSONObject snapshot=HotspotCheck.read(a,true);

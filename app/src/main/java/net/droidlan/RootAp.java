@@ -28,6 +28,11 @@ public final class RootAp {
         return actual.getSecurityType()==SoftApConfiguration.SECURITY_TYPE_WPA2_PSK?"READY WPA2":"READY WPA2/WPA3";
     }
 
+    static String owner(String stat){
+        // The process name can contain spaces and parentheses. Field 22 is starttime.
+        return stat.substring(0,stat.indexOf(' '))+":"+stat.substring(stat.lastIndexOf(')')+2).split("\\s+")[19];
+    }
+
     public static void main(String[] args){
         status=new PrintStream(new FileOutputStream(FileDescriptor.out),true);
         try{
@@ -59,7 +64,9 @@ public final class RootAp {
                     reservation=value;
                     String result=verify(config,value.getSoftApConfiguration());
                     if(!result.startsWith("READY ")){exit(result);return;}
-                    status.println(result);
+                    try(BufferedReader stat=new BufferedReader(new FileReader("/proc/self/stat"))){
+                        status.println(result+" "+owner(stat.readLine()));
+                    }catch(IOException|RuntimeException missing){exit("IDENTITY");}
                 }
             });
             Looper.loop();

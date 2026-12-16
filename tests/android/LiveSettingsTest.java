@@ -142,7 +142,7 @@ public final class LiveSettingsTest {
             if(busy){call(STOP);waitFor(()->!busy);}
             service.destroy();
         }
-        if(ui!=null)ui.close();
+        if(ui!=null){LocalApService.stop(a);ui.close();}
         clear();
     }
     private boolean hasSheet(String label){
@@ -199,6 +199,85 @@ public final class LiveSettingsTest {
             assertTrue(new Profile(a).hotspot);
             assertFalse(logs().contains("BPF 配置开启"));
         }finally{java.nio.file.Files.deleteIfExists(file);}
+    }
+
+    private void rootAp()throws Exception{
+        LocalApService.enqueue(a,new LocalApService.Config("  test$;屋  ","  \\a$; b!  ",2),true);
+        assertNotNull(shadowOf(a.getApplication()).getNextStartedService());
+        LocalApService.session().startRoot("/data/app/fake/base.apk",()->{});
+        waitFor(()->!LocalApService.ownerId().isEmpty());
+    }
+    private void connectDedicated(int endpoint)throws Exception{
+        start(endpoint);
+        rootAp();
+        view(a,"热点桥接").performClick();
+        assertTrue(view(a,"启用热点桥接").isEnabled());
+        view(a,"启用热点桥接").performClick();sheet("允许并启用");
+        waitFor(()->hasSheet("应用并重连"));
+        assertTrue(new Profile(a).localBridge);
+        assertFalse(effective(p).localBridge);
+        assertFalse(view(a,"连接二维码").isEnabled());
+        sheet("应用并重连");
+        waitFor(()->shadowOf(a.getApplication()).peekNextStartedService()!=null);
+        deliver(RECONNECT);
+        waitFor(()->!restarting&&hotspotReport.contains("root-test")&&!address.isEmpty());
+        a.refresh();view(a,"192.168.123.66");
+        assertTrue(view(a,"连接二维码").isEnabled());
+        assertTrue(effective(p).localBridge);
+        assertFalse(ownerChanged(new Profile(a)));
+        assertFalse(logs().contains("1234:56789"));
+    }
+    @Test public void dedicatedSwitchKeepsPhoneAndReleasesReservation()throws Exception{
+        connectDedicated(22);
+        String lease=address;
+        Profile updated=new Profile(a);updated.routeMode="black";updated.save();
+        call(APPLY);waitFor(()->!applying);
+        assertEquals("black",effective(p).routeMode);
+        assertTrue(effective(p).localBridge);
+        LocalApService.stop(a);
+        assertTrue(ownerChanged(updated));
+        assertTrue(transportChanged(a,updated));
+        assertEquals(lease,address);
+        assertTrue(busy);
+        call(RECONNECT);
+        assertFalse(restarting);
+        assertTrue(logs().contains("专用热点已变化"));
+        call(STOP);waitFor(()->!busy);
+    }
+    @Test public void dedicatedStopsOnDisconnect()throws Exception{
+        connectDedicated(22);
+        call(STOP);waitFor(()->!busy);
+        assertNull(LocalApService.session());assertTrue(hotspotReport.isEmpty());
+        assertTrue(new Profile(a).localBridge);
+        call(START);waitFor(()->!busy);
+        assertTrue(fault.contains("Root 专用热点"));
+    }
+    @Test public void dedicatedRadioRebuildRequiresRecheck()throws Exception{
+        connectDedicated(22);
+        view(a,"连接二维码").performClick();
+        AlertDialog qr=ShadowAlertDialog.getLatestAlertDialog();
+        assertTrue(qr.isShowing());
+        hotspotReport="{\"State\":\"expired\",\"Detail\":\"专用热点接口已变化\"}";
+        a.refresh();
+        assertFalse(qr.isShowing());
+        assertFalse(view(a,"连接二维码").isEnabled());
+        assertNull(find(a.getWindow().getDecorView(),"192.168.123.66"));
+        view(a,"应用并重连").performClick();sheet("应用并重连");
+        waitFor(()->shadowOf(a.getApplication()).peekNextStartedService()!=null);
+        deliver(RECONNECT);
+        waitFor(()->!restarting&&hotspotReport.contains("root-test")&&!address.isEmpty());
+        assertTrue(boundTo(LocalApService.ownerId()));
+        a.refresh();view(a,"192.168.123.66");
+        view(a,"启用热点桥接").performClick();sheet("应用并重连");deliver(RECONNECT);
+        waitFor(()->!restarting&&!address.isEmpty());
+        assertNull(LocalApService.session());assertFalse(effective(p).hotspot);
+    }
+    @Test public void dedicatedLossReleasesOwnerBeforeUnquarantine()throws Exception{
+        connectDedicated(92);
+        call(RELOAD);waitFor(()->!busy);
+        assertNull(LocalApService.session());
+        assertTrue(hotspotReport.isEmpty());
+        assertTrue(fault.contains("租约失效"));
     }
 
     @Test public void hotspotLossNeedsExplicitRelease()throws Exception{

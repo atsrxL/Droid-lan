@@ -59,6 +59,22 @@ func (g guard) ours(f netlink.Filter, dir int) bool {
 	return ok && u.Protocol == want.Protocol && a.Index == want.Actions[0].Attrs().Index && a.Action == want.Actions[0].Attrs().Action
 }
 func (g guard) check() error {
+	return g.checkCounts(nil)
+}
+
+// Packet totals belong to the two token-matched GACT drop actions, in
+// parents order. Reading them together also verifies both hooks each time.
+type dropCounts [2]uint64
+
+func (c dropCounts) resetSince(before dropCounts) bool {
+	return c[0] < before[0] || c[1] < before[1]
+}
+
+func (c dropCounts) advanced(dir int, before dropCounts) bool {
+	return !c.resetSince(before) && c[dir] > before[dir]
+}
+
+func (g guard) checkCounts(counts *dropCounts) error {
 	dev, err := netlink.LinkByIndex(g.Index)
 	if err != nil {
 		return err
@@ -76,6 +92,13 @@ func (g guard) check() error {
 		for _, f := range filters {
 			if !g.ours(f, dir) {
 				return errors.New("热点存在其他 TC/BPF 规则")
+			}
+			if counts != nil && int(f.Attrs().Priority) == dir*2+2 {
+				stats := f.(*netlink.U32).Actions[0].Attrs().Statistics
+				if stats == nil || stats.Basic == nil {
+					return errors.New("无法读取热点隔离规则计数")
+				}
+				counts[dir] = uint64(stats.Basic.Packets)
 			}
 			mask |= 1 << (int(f.Attrs().Priority) - dir*2)
 		}
@@ -147,7 +170,7 @@ func checkPort(r radio, current int) (bool, error) {
 			}
 		}
 	}
-	// Only a read-only preflight can supply the live worker's action token.
+	// Only a read-only check of a running session supplies an action token.
 	// Actual admission always requires both hooks to be empty.
 	if current > 0 {
 		g := guard{Index: r.index, Name: r.name, MAC: a.HardwareAddr.String(), Token: current}
@@ -173,7 +196,7 @@ func checkPort(r radio, current int) (bool, error) {
 	return exists, checkTCX(r.index)
 }
 
-func protect(r radio) (guard, error) {
+func protect(r radio, binding *localBinding) (guard, error) {
 	var g guard
 	exists, err := checkPort(r, 0)
 	if err != nil {
@@ -186,6 +209,14 @@ func protect(r radio) (guard, error) {
 	a := dev.Attrs()
 	if a.Name != r.name {
 		return g, errors.New("热点接口已重建")
+	}
+	if binding != nil {
+		if a.HardwareAddr.String() != binding.mac {
+			return g, errRadio
+		}
+		if err = binding.check(r); err != nil {
+			return g, err
+		}
 	}
 	var seed [4]byte
 	if _, err = rand.Read(seed[:]); err != nil {
@@ -210,27 +241,10 @@ func protect(r radio) (guard, error) {
 	}
 	return g, g.check()
 }
-func (g guard) dropped(dir int) bool {
-	dev, err := netlink.LinkByIndex(g.Index)
-	if err != nil {
-		return false
-	}
-	filters, err := netlink.FilterList(dev, parents[dir])
-	if err != nil {
-		return false
-	}
-	for _, f := range filters {
-		if g.ours(f, dir) && int(f.Attrs().Priority) == dir*2+2 {
-			stats := f.(*netlink.U32).Actions[0].Attrs().Statistics
-			return stats != nil && stats.Basic != nil && stats.Basic.Packets > 0
-		}
-	}
-	return false
-}
 
 // Ordinary stack transmission must hit the drop action. Use an inert
 // experimental Ethertype, addressed to the AP itself, before opening the TAP.
-func (g guard) probe() error {
+func (g guard) probe(after *dropCounts) error {
 	fd, err := unix.Socket(unix.AF_PACKET, unix.SOCK_RAW|unix.SOCK_NONBLOCK|unix.SOCK_CLOEXEC, 0)
 	if err != nil {
 		return err
@@ -241,8 +255,12 @@ func (g guard) probe() error {
 	copy(payload, mac)
 	copy(payload[6:], mac)
 	be.PutUint16(payload[12:], 0x88b5)
+	var before dropCounts
+	if err = g.checkCounts(&before); err != nil {
+		return err
+	}
 	err = unix.Sendto(fd, payload, 0, &unix.SockaddrLinklayer{Ifindex: g.Index, Protocol: nl.Swap16(0x88b5)})
-	if !errors.Is(err, unix.ENOBUFS) || !g.dropped(0) {
+	if !errors.Is(err, unix.ENOBUFS) || g.checkCounts(after) != nil || !after.advanced(0, before) {
 		return errors.New("无法验证热点发送隔离，已暂停")
 	}
 	return nil
@@ -305,7 +323,7 @@ func (g guard) release() error {
 			}
 			empty = empty && clear
 		}
-		if g.Created && empty {
+		if g.Created && empty && checkTCX(g.Index) == nil {
 			if e := netlink.QdiscDel(g.qdisc()); e != nil && !errors.Is(e, unix.ENOENT) && !errors.Is(e, unix.EINVAL) {
 				return e
 			}

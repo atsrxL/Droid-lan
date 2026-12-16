@@ -154,19 +154,26 @@ func androidRadio(endpoint string) (radio, error) {
 		return r, err
 	}
 	dump, d := tetherSnapshot(false)
-	routes, err := netlink.RouteGet(net.ParseIP(endpoint))
-	if err != nil || len(routes) != 1 {
-		return r, errors.New("无法核实 WireGuard 实际出口")
-	}
-	via, err := net.InterfaceByIndex(routes[0].LinkIndex)
+	via, err := endpointRoute(endpoint)
 	if err != nil {
-		return r, errors.New("无法识别蜂窝上行")
+		return r, err
 	}
-	if err = tetherOK(dump, r.name, via.Name, d); err != nil {
+	if err = tetherOK(dump, r.name, via, d); err != nil {
 		return r, err
 	}
 	err = stations(&r)
 	return r, err
+}
+func endpointRoute(endpoint string) (string, error) {
+	routes, err := netlink.RouteGet(net.ParseIP(endpoint))
+	if err != nil || len(routes) != 1 {
+		return "", errors.New("无法核实 WireGuard 实际出口")
+	}
+	via, err := net.InterfaceByIndex(routes[0].LinkIndex)
+	if err != nil {
+		return "", errors.New("无法识别蜂窝上行")
+	}
+	return via.Name, nil
 }
 func stations(r *radio) error {
 	f, err := netlink.GenlFamilyGet("nl80211")

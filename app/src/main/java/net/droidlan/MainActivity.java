@@ -506,7 +506,9 @@ public final class MainActivity extends Activity {
     void confirmApply(){
         Sheet dialog=sheet("应用隧道配置？");
         dialog.paragraph("修改已保存。立即应用会短暂断网，重新建立 WireGuard、VXLAN 并获取 DHCP 地址。稍后应用可保留当前连接。");
-        if(effective(profile).hotspot||profile.hotspot)dialog.paragraph("重连期间热点可能恢复移动网络共享。请先断开热点终端，待桥接通过检查后再接入。");
+        if(profile.localBridge)dialog.paragraph("请先断开专用热点终端。重连时系统可能临时分配本地地址，待桥接就绪后再让终端接入隔离测试网。");
+        else if(effective(profile).localBridge)dialog.paragraph("应用时会停止本次桥接使用的专用热点。");
+        else if(effective(profile).hotspot||profile.hotspot)dialog.paragraph("重连期间热点可能恢复移动网络共享。请先断开热点终端，待桥接通过检查后再接入。");
         dialog.actions("稍后应用",()->{},"应用并重连",()->{
             Profile target=new Profile(this);
             if(live()&&canApply(target))HotspotCheck.before(this,target,()->{
@@ -522,6 +524,8 @@ public final class MainActivity extends Activity {
     void toast(String s){Toast.makeText(this,s,Toast.LENGTH_SHORT).show();}
     void service(String a){
         Intent i=new Intent(this,TunnelService.class).setAction(a);
+        if((a.equals(START)||a.equals(RECONNECT))&&new Profile(this).localBridge)
+            i.putExtra("apOwner",LocalApService.ownerId());
         if(a.equals(START)||a.equals(CHECK))startForegroundService(i);else startService(i);
     }
     void toggle(){
@@ -539,7 +543,7 @@ public final class MainActivity extends Activity {
             confirm("结束热点隔离？","请先关闭系统热点。解除隔离后，仍连接的终端可能通过手机使用移动数据。","继续隔离","结束隔离",()->{if(busy)service(STOP);});
             return;
         }
-        confirm("断开连接？","将释放家庭 DHCP 地址并撤销分流规则。手动断开后，本次离家不再自动恢复。"+(effective(profile).hotspot?" 热点将恢复系统共享，可能消耗移动流量。":""),"保持连接","断开连接",()->{if(busy)service(STOP);});
+        confirm("断开连接？","将释放家庭 DHCP 地址并撤销分流规则。手动断开后，本次离家不再自动恢复。"+(effective(profile).localBridge?" 将停止本次桥接使用的专用热点。":effective(profile).hotspot?" 热点将恢复系统共享，可能消耗移动流量。":""),"保持连接","断开连接",()->{if(busy)service(STOP);});
     }
     void confirm(String title,String message,String cancel,String ok,Runnable yes){
         Sheet modal=sheet(title);

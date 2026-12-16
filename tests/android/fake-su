@@ -15,15 +15,22 @@ case "${2:-}" in
         IFS= read -r key
         case "$name" in
             assigned) echo CREDENTIALS;exit 0;;
-            stopped) echo "READY WPA2";echo STOPPED;exit 0;;
+            stopped) echo "READY WPA2 1234:56789";echo STOPPED;exit 0;;
+            stale) echo "READY WPA2";exit 0;;
         esac
         [ "$band" = 2 ] && [ "$name" = '  test$;屋  ' ] && [ "$key" = '  \a$; b!  ' ] || exit 1
         case "$2" in *"$name"*|*"$key"*) exit 1;; esac
-        echo "READY WPA2"
+        echo "READY WPA2 1234:56789"
         cat >/dev/null
         exit 0;;
     *' --local-clients')
         echo '{"Clients":[{"MAC":"02:77:00:11:22:33","IP":"192.168.44.3","Up":123,"Down":399}]}'
+        exit 0;;
+    *' --hotspot-check-local')
+        read -r guard owner
+        test "$owner" = 1234:56789
+        case "$guard" in 0|4711) ;; *) exit 1;; esac
+        echo '{"Status":"candidate","Radio":"已匹配本次 Root 专用热点","Reason":"等待核实蜂窝出口与双向隔离"}'
         exit 0;;
     *' --hotspot-check')
         if [ -e "$DROIDLAN_TEST_SSID_FILE.probe" ];then
@@ -53,7 +60,12 @@ if [ "$mode" = check ]; then
     echo "CHECKED"
     exit 0
 fi
-test "$mode" = start || test "$mode" = start-bridge
+if [ "$mode" = start-bridge-local ];then
+    read -r owner
+    test "$owner" = 1234:56789
+elif [ "$mode" != start-bridge ];then
+    test "$mode" = start
+fi
 read -r fields
 read -r test_key
 unset test_key
@@ -85,14 +97,16 @@ echo "DNS6 1"
 echo "IPV6 open"
 echo "DNSWARN -"
 echo "LEASE 192.168.123.210/24 192.168.123.0/24 192.168.123.254 198.18.0.2,192.168.123.20 255.255.255.0"
-if [ "$mode" = start-bridge ];then
+if [ "$mode" = start-bridge-local ];then
+    echo 'HOTSPOT {"State":"active","Guard":4711,"Detail":"root-test","Clients":[{"MAC":"02:77:02:00:00:03","IP":"192.168.123.66","Up":128,"Down":256}]}'
+elif [ "$mode" = start-bridge ];then
     echo 'HOTSPOT {"State":"active","Detail":"ap-test","Clients":[{"MAC":"02:77:02:00:00:01","IP":"192.168.123.56","Up":128,"Down":256},{"MAC":"02:77:02:00:00:02","IP":"","Up":0,"Down":0}]}'
 fi
 result=0
 while read -r verb target lan mdns ssdp broadcast multicast resolver uplink strategy custom fresh;do
     test "$verb" = APPLY
     rules "$target"
-    if [ "$mode" = start-bridge ] && [ "$host" = 203.0.113.92 ];then
+    if [ "$mode" != start ] && [ "$host" = 203.0.113.92 ];then
         echo "ERROR 测试租约失效"
         echo "HOTSPOT_LOST"
         cat >/dev/null

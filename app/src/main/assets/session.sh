@@ -26,12 +26,20 @@ if [ "$mode" = check ]; then
     echo "CHECKED"
     exit 0
 fi
+bridge=0
+owner=
+case "$mode" in
+    start) ;;
+    start-bridge) bridge=1 ;;
+    start-bridge-local)
+        read -r owner
+        case "$owner" in ''|*[!0-9:]*|:*|*:|*:*:*) fail "专用热点身份无效";; *:*) bridge=1;; *) fail "未取得专用热点预约";; esac ;;
+    *) fail "未知连接模式" ;;
+esac
 read -r local peer host port pub vni udp mtu mac policyMode lan mdns ssdp broadcast multicast wgnet resolver uplink dnsMode customDns
 read -r secret
 W=dlwg0
 T=dltap0
-bridge=0
-if [ "$mode" = start-bridge ]; then bridge=1; fi
 D=$("$B" mktemp -d /data/adb/droidlan.XXXXXXXX) || fail "无法创建会话目录"
 cd "$D"
 owned=0
@@ -433,7 +441,13 @@ until grep -qs '^READY' status; do
 done
 if [ "$bridge" = 1 ]; then
     echo "STEP 正在准备热点桥接"
-    "$routebin" --hotspot "$mac" "$mtu" </dev/null 3<&- 2>hotspot-error &
+    if [ -n "$owner" ]; then
+        "$routebin" --hotspot-local "$mac" "$mtu" 3<&- 2>hotspot-error <<OWNER &
+$owner
+OWNER
+    else
+        "$routebin" --hotspot "$mac" "$mtu" </dev/null 3<&- 2>hotspot-error &
+    fi
     hp=$!
     i=0
     until [ -s hotspot-ready ]; do

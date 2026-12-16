@@ -20,7 +20,7 @@ final class HotspotPanel {
         a=activity;p=profile;
         LinearLayout title=a.row();
         a.grow(title,a.text("热点桥接",a.sw<370?21:24,a.ui.ink,true));
-        TextView tag=a.text("实验",11,a.ui.caution,true);
+        TextView tag=a.text("实验预览",11,a.ui.caution,true);
         a.pad(tag,8,5);tag.setBackground(a.bg(a.ui.amber,8,0));title.addView(tag);
         title.setMinimumHeight(a.dp(44));a.block(parent,title);a.gap(parent,a.gapSize());
         local=new LocalApPanel(a,parent);
@@ -31,10 +31,18 @@ final class HotspotPanel {
         toggle=a.switchControl();toggle.setContentDescription("启用热点桥接");
         toggle.setOnClickListener(v->{
             toggle.setChecked(p.hotspot);
-            if(p.hotspot)save(false);
-            else a.confirm("允许热点接入家庭网络？",
-                "只在隔离测试网使用。热点内所有已授权终端都可直接访问家庭设备，家庭设备也可主动访问终端。请仅允许可信终端连接。\n\n使用蜂窝上行和单频热点。接桥会阻止系统热点分配地址。终端可能需要重新连接 Wi-Fi。退出后会恢复系统热点，可能使用移动流量。",
-                "取消","允许并启用",()->HotspotCheck.inspect(a,()->save(true)));
+            if(p.hotspot){save(false);return;}
+            String owner=LocalApService.ownerId();
+            boolean dedicated=!owner.isEmpty();
+            String message=dedicated
+                    ?"仅限隔离测试网。当前 Root 热点的可信终端可独立获取上游地址，并与测试网设备互访。热点重建后需要重新确认。"
+                    :"仅限隔离测试网。可信终端可与测试网设备互访。退出桥接后，系统热点可能恢复移动网络共享。";
+            a.confirm(dedicated?"允许桥接当前专用热点？":"允许热点接入家庭网络？",
+                    message+"\n\n请使用蜂窝上行和单频热点。先断开终端，等桥接就绪后再接入。",
+                    "取消","允许并启用",()->{
+                        if(!owner.equals(LocalApService.ownerId())){a.toast("热点已变更，请重新确认");return;}
+                        HotspotCheck.inspect(a,()->save(true));
+                    });
         });
         head.addView(toggle);a.block(box,head);a.gap(box,10);
         state=a.text("",14,a.ui.sub,true);a.block(box,state);a.gap(box,5);
@@ -49,7 +57,7 @@ final class HotspotPanel {
         TextView diagnostic=a.button("热点桥接预检",a.ui.action,a.ui.soft,()->HotspotCheck.inspect(a,null));
         a.glyph(diagnostic,"check",a.ui.action,17,false);a.block(box,diagnostic);
         a.gap(box,8);
-        a.block(box,a.text("预检只读取状态，无需开热点或断开隧道。",12,a.ui.sub,false));
+        a.block(box,a.text("预检不会断开隧道。测试专用模式时，请先用 Root 创建热点。",12,a.ui.sub,false));
         a.block(parent,box);a.gap(parent,a.gapSize());
         LinearLayout clients=a.panel();
         devices=a.text("",a.sectionTitle(),a.ui.ink,true);a.block(clients,devices);
@@ -63,6 +71,7 @@ final class HotspotPanel {
     private void save(boolean enable){
         if(a.isDestroyed()||!p.id.equals(Profile.selected(a)))return;
         p.hotspot=enable;
+        p.localBridge=enable&&!LocalApService.ownerId().isEmpty();
         try{p.save();}catch(IllegalStateException e){a.toast("热点设置保存失败");a.reloadProfile();return;}
         a.refresh();
         if(busy&&!checking&&!waiting&&transportChanged(a,p))a.confirmApply();
@@ -72,6 +81,7 @@ final class HotspotPanel {
         String s=r.optString("State");
         if("active".equals(s))return "已桥接 · "+r.optString("Detail");
         if("blocked".equals(s))return "已拒绝桥接";
+        if("expired".equals(s))return "热点已变更 · 需要重连";
         if("isolated".equals(s))return "已停止桥接";
         if("ready".equals(s))return "等待终端申请地址 · "+r.optString("Detail");
         return "等待热点";
@@ -82,30 +92,60 @@ final class HotspotPanel {
         catch(JSONException e){return "状态未知";}
     }
     void refresh(){
-        local.refresh(p.hotspot||effective(p).hotspot||!hotspotReport.isEmpty());
         LocalApService.Session session=LocalApService.session();
-        toggle.setChecked(p.hotspot);
-        toggle.setEnabled((session==null||p.hotspot)&&!checking&&!restarting&&(!busy||waiting||!address.isEmpty()));
-        boolean on=effective(p).hotspot&&(!address.isEmpty()||!hotspotReport.isEmpty());
-        boolean pending=!address.isEmpty()&&on!=p.hotspot;
-        apply.setVisibility(pending&&!restarting?View.VISIBLE:View.GONE);
-        release.setVisibility(busy&&phase.startsWith("热点已隔离")?View.VISIBLE:View.GONE);
+        String owner=LocalApService.ownerId();
+        Profile eff=effective(p);
+        boolean on=eff.hotspot&&(!address.isEmpty()||!hotspotReport.isEmpty());
+        boolean systemBlocked=(p.hotspot&&!p.localBridge)||(eff.hotspot&&!eff.localBridge)
+                ||(!p.localBridge&&!eff.localBridge&&!hotspotReport.isEmpty());
         JSONObject data=new JSONObject();
         if(on&&!hotspotReport.isEmpty())try{data=new JSONObject(hotspotReport);}catch(JSONException ignored){}
-        boolean live="active".equals(data.optString("State"));
-        boolean ready="ready".equals(data.optString("State"));
-        String label=on?(data.has("State")?title(data):"等待隔离检查"):p.hotspot?"已启用 · 连接前检查热点":"已关闭";
-        if(pending)label=(on?label:"未桥接")+" · 重连后"+(p.hotspot?"启用":"关闭");
-        state.setText(label);state.setTextColor(pending||on&&!live?a.ui.caution:live?a.ui.positive:a.ui.sub);
-        String note="每台终端独立获取家庭 DHCP 租约，使用家庭网关和 DNS。手机的分流设置只影响手机。";
-        if(on||p.hotspot){
-            if(on&&!live&&!ready&&data.has("Detail"))note=data.optString("Detail")+"\n"+note;
-            note+="\n仅支持 IPv4。终端请重新获取地址。大 UDP 包可能丢失，建议终端 MTU 1360 或更低。";
-            if(on&&!live&&!ready)note+=" 未桥接时请勿假设系统热点已停止共享流量。";
+        boolean staleOwner=on&&eff.localBridge&&(!boundTo(owner)||"expired".equals(data.optString("State")));
+        boolean live=!staleOwner&&"active".equals(data.optString("State"));
+        boolean ready=!staleOwner&&"ready".equals(data.optString("State"));
+        boolean localEffective=on&&eff.localBridge;
+        boolean localSaved=p.hotspot&&p.localBridge;
+        boolean localMode=localSaved||eff.localBridge;
+        local.refresh(systemBlocked,localMode,localEffective&&!address.isEmpty()&&(live||ready),staleOwner);
+        toggle.setChecked(p.hotspot);
+        toggle.setEnabled((session==null||!owner.isEmpty()||p.hotspot)&&!checking&&!restarting&&(!busy||waiting||!address.isEmpty()));
+        boolean pending=!address.isEmpty()&&(on!=p.hotspot||(p.hotspot&&eff.localBridge!=p.localBridge)||staleOwner);
+        apply.setVisibility(pending&&!restarting?View.VISIBLE:View.GONE);
+        release.setVisibility(busy&&phase.startsWith("热点已隔离")?View.VISIBLE:View.GONE);
+        String label;
+        if(staleOwner){
+            label=owner.isEmpty()?"专用热点已停止 · 转发已断开":"热点已变更 · 需要重连";
+        }else if(on){
+            String base=data.has("State")?title(data):"等待隔离检查";
+            label=localEffective?"专用热点 · "+base:base;
+        }else if(p.hotspot){
+            label=localSaved
+                    ?(owner.isEmpty()?"已启用 · 专用热点模式（请先启动 Root 专用热点）":"已启用 · 专用热点模式（连接前检查）")
+                    :"已启用 · 连接前检查热点";
+        }else{
+            label=!owner.isEmpty()?"已关闭 · 可启用当前 Root 专用热点桥接":"已关闭";
         }
-        info.setText(session==null?note:"专用热点与家庭桥接分开运行。当前热点由系统分配地址，尚未验证桥接隔离。");
+        if(pending&&!(staleOwner&&localSaved)){
+            label=(on?label:"未桥接")+" · 重连后"+(p.hotspot?(p.localBridge?"启用专用桥接":"启用"):"关闭");
+        }
+        state.setText(label);
+        state.setTextColor(pending||on&&!live||(localSaved&&owner.isEmpty())?a.ui.caution:live?a.ui.positive:a.ui.sub);
+        String note="每台终端独立获取上游地址、网关和 DNS。手机分流设置只影响手机。";
+        if(staleOwner){
+            note=owner.isEmpty()?"请重新创建 Root 专用热点，然后应用并重连。":"请应用并重连，重新检查热点身份和隔离条件。";
+        }else if(session!=null&&!session.root){
+            note="系统模式只支持本地通信。如需桥接，请停止后改用 Root 创建。";
+        }else if(!on&&!p.hotspot&&!owner.isEmpty()){
+            note="打开开关可将当前 Root 专用热点接入隔离测试网。";
+        }else if(on||p.hotspot){
+            if(on&&!live&&!ready&&data.has("Detail"))note=data.optString("Detail")+"\n"+note;
+            if(localMode&&!pending&&!ready&&!live)note+="\n仅限隔离测试网，请在桥接就绪后接入终端。";
+            if(!localMode&&!live&&!ready)note+="\n未桥接时，系统热点仍可能共享移动数据。";
+            note+="\n仅支持 IPv4。大 UDP 包可能丢失，建议终端 MTU 1360 或更低。";
+        }
+        info.setText(note);
         JSONArray list=live||ready?data.optJSONArray("Clients"):null;
-        boolean standalone=session!=null&&session.active();
+        boolean standalone=session!=null&&session.active()&&!on&&!p.localBridge;
         inspect.setVisibility(standalone?View.VISIBLE:View.GONE);
         inspect.setEnabled(!local.reading);
         inspect.setText(local.reading?"正在读取…":local.inventory==null?"读取终端 · Root":"刷新终端 · Root");
@@ -115,6 +155,7 @@ final class HotspotPanel {
         empty.setVisibility(count==0?View.VISIBLE:View.GONE);
         empty.setText(list!=null?"暂无关联终端。":standalone?
                 (local.inventory==null?"按需读取当前终端和无线流量，仅在此页显示。":local.inventory.optString("Error","无法读取，请检查 Root 授权。")):
+                staleOwner?"原专用热点已变更，需重新确认并应用重连后查看终端。":
                 "桥接后可查看终端 IP、MAC 和转发流量。");
         String key=list==null?"":(standalone?"local":"bridge")+list;
         if(rendered.equals(key))return;

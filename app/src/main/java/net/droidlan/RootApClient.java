@@ -6,6 +6,7 @@ import java.io.*;
 import java.nio.charset.StandardCharsets;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
+import java.util.function.BiConsumer;
 
 /** The pipe is the lifetime of this request. No credentials in argv or environment. */
 final class RootApClient implements Runnable {
@@ -14,12 +15,13 @@ final class RootApClient implements Runnable {
             +"exec /system/bin/app_process /system/bin --nice-name=droidlan-ap net.droidlan.RootAp";
     private final String apk;
     private final LocalApService.Config config;
-    private final Consumer<String> started,finished;
+    private final BiConsumer<String,String> started;
+    private final Consumer<String> finished;
     private final Handler main=new Handler(Looper.getMainLooper());
     private volatile boolean cancelled;
     private volatile Process child;
 
-    RootApClient(String apk,LocalApService.Config config,Consumer<String> started,Consumer<String> finished){
+    RootApClient(String apk,LocalApService.Config config,BiConsumer<String,String> started,Consumer<String> finished){
         this.apk=apk;this.config=config;this.started=started;this.finished=finished;
     }
     void stop(){
@@ -43,9 +45,9 @@ final class RootApClient implements Runnable {
                     result="Root 热点进程已退出，请检查系统兼容性。";
                     pipe.write((config.band+"\n"+config.name+"\n"+config.password+"\n").getBytes(StandardCharsets.UTF_8));pipe.flush();
                     String line=input.readLine();
-                    if("READY WPA2".equals(line)||"READY WPA2/WPA3".equals(line)){
-                        String label=line.substring(6);
-                        main.post(()->{if(!cancelled)started.accept(label);});
+                    if(line!=null&&line.matches("READY WPA2(/WPA3)? [1-9][0-9]*:[1-9][0-9]*")){
+                        String[] ready=line.split(" ");
+                        main.post(()->{if(!cancelled)started.accept(ready[1],ready[2]);});
                         line=input.readLine();
                     }
                     if(line!=null)result=reason(line);
@@ -64,6 +66,7 @@ final class RootApClient implements Runnable {
         switch(code){
             case "RADIO":return "热点频段、可见性或加密方式不符，已停止。";
             case "CREDENTIALS":return "Root 未能保留指定的热点名称和密码，已停止。";
+            case "IDENTITY":return "无法确认 Root 热点进程身份，已停止。";
             case "STOPPED":return "系统已停止专用热点。";
             case "DENIED":return "系统拒绝了 Root 热点请求，请检查授权。";
             case "INVALID":return "热点名称、密码或频段无效。";

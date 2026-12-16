@@ -8,6 +8,10 @@ import static net.droidlan.TunnelService.*;
 
 /** A read-only su process, separate from the session and its stdin control pipe. */
 final class HotspotCheck {
+    private static final String CMD_CLIENTS="IFS= read -r dir || exit 1\nexec \"$dir/libdroute.so\" --local-clients";
+    private static final String CMD_SHARED="IFS= read -r dir || exit 1\nexec \"$dir/libdroute.so\" --hotspot-check";
+    private static final String CMD_LOCAL="IFS= read -r dir || exit 1\nexec \"$dir/libdroute.so\" --hotspot-check-local";
+
     private HotspotCheck(){}
 
     private static int liveGuard(){
@@ -16,12 +20,17 @@ final class HotspotCheck {
         catch(org.json.JSONException invalid){return 0;}
     }
     static JSONObject read(MainActivity a,boolean clients){
+        return read(a,clients,clients?"":LocalApService.ownerId());
+    }
+    private static JSONObject read(MainActivity a,boolean clients,String owner){
         Process proc=null;
         try{
-            proc=new ProcessBuilder("su","-c",
-                "IFS= read -r dir || exit 1\nexec \"$dir/libdroute.so\" "+(clients?"--local-clients":"--hotspot-check")).start();
+            boolean local=!clients&&!owner.isEmpty();
+            String cmd=clients?CMD_CLIENTS:local?CMD_LOCAL:CMD_SHARED;
+            String payload=a.getApplicationInfo().nativeLibraryDir+"\n"+liveGuard()+(local?" "+owner:"")+"\n";
+            proc=new ProcessBuilder("su","-c",cmd).start();
             try(OutputStream out=proc.getOutputStream()){
-                out.write((a.getApplicationInfo().nativeLibraryDir+"\n"+liveGuard()+"\n").getBytes(StandardCharsets.UTF_8));
+                out.write(payload.getBytes(StandardCharsets.UTF_8));
             }
             // The helper emits one bounded JSON line with fixed fields only.
             if(!proc.waitFor(12,TimeUnit.SECONDS)||proc.exitValue()!=0)return null;
@@ -38,33 +47,52 @@ final class HotspotCheck {
         }
     }
 
-    // A positive preflight can start setup, never turn on frame forwarding.
-    static void inspect(MainActivity a,Runnable proceed){
+    private static void refuse(MainActivity a,String reason,Runnable retry){
+        Sheet sheet=a.sheet("热点桥接预检");
+        sheet.note("wifi","暂不能桥接",a.ui.caution,a.ui.amber);
+        sheet.paragraph(reason);
+        sheet.paragraph("当前连接和配置保持不变。如只需要手机隧道，请关闭本配置的热点桥接。");
+        sheet.actions("关闭",()->{},"重新检查",retry,false);
+        sheet.show();
+    }
+
+    private static void runCheck(MainActivity a,boolean local,String expectedOwner,Runnable proceed,Runnable retry){
         String selected=Profile.selected(a);
         Sheet sheet=a.sheet("热点桥接预检");
-        sheet.note("pulse","正在只读检查热点和系统卸载…",a.ui.action,a.ui.soft);
-        sheet.paragraph("无需先开启热点。需要 Root，不修改系统设置或当前连接。关闭此窗口会取消后续操作。");
+        sheet.note("pulse",local?"正在只读检查Root 专用热点和隔离条件…":"正在只读检查热点和系统卸载…",a.ui.action,a.ui.soft);
+        sheet.paragraph(local
+            ?"将核验当前 Root 专用热点身份、卸载状态和接口过滤。仅用于隔离测试 VLAN，不修改系统设置或当前连接。关闭此窗口会取消后续操作。"
+            :"无需先开启热点。需要 Root，不修改系统设置或当前连接。关闭此窗口会取消后续操作。");
         sheet.show();
         new Thread(()->{
-            JSONObject result=read(a,false);
+            JSONObject result=read(a,false,local?expectedOwner:"");
             a.runOnUiThread(()->{
                 if(a.isDestroyed()||a.isFinishing()||!sheet.dialog.isShowing())return;
                 if(!selected.equals(Profile.selected(a))){sheet.dialog.dismiss();return;}
+                String currentOwner=LocalApService.ownerId();
+                boolean ownerOk=local?expectedOwner.equals(currentOwner):LocalApService.session()==null;
                 String status=result==null?"":result.optString("Status");
-                boolean candidate="candidate".equals(status), waiting="waiting".equals(status);
-                if(proceed!=null&&(candidate||waiting)){
+                boolean candidate="candidate".equals(status);
+                boolean waiting=!local&&"waiting".equals(status);
+                if(proceed!=null&&ownerOk&&(candidate||waiting)){
                     sheet.dialog.dismiss();
-                    if(LocalApService.session()!=null){a.toast("请先停止专用热点，再启用家庭桥接");return;}
                     proceed.run();
                     return;
                 }
                 sheet.body.removeAllViews();
-                boolean blocked=!candidate&&!waiting;
+                boolean blocked=!ownerOk||(!candidate&&!waiting);
                 sheet.note(blocked?"wifi":"pulse",blocked?"暂不能桥接":waiting?"等待开启热点":"仍需连接时验证",
                     blocked?a.ui.caution:a.ui.action,blocked?a.ui.amber:a.ui.soft);
-                if(result==null)sheet.paragraph("未取得检查结果。请核实 KernelSU 授权，确认原生组件可执行后再试。");
-                else{
-                    sheet.paragraph(result.optString("Reason","无法确认隔离条件"));
+                if(!ownerOk){
+                    sheet.paragraph(local
+                        ?"检查期间专用热点已变更，请确认后重新检查。"
+                        :"检测到正在运行的专用热点，系统共享热点桥接不会自动切换模式。请先停止专用热点后再试。");
+                }else if(result==null){
+                    sheet.paragraph("未取得检查结果。请核实 KernelSU 授权，确认原生组件可执行后再试。");
+                }else{
+                    sheet.paragraph(local&&"waiting".equals(status)
+                        ?"自有专用热点模式必须确认当前热点满足隔离条件，不能等待开启。请核实专用热点已运行且状态稳定后重试。"
+                        :result.optString("Reason","无法确认隔离条件"));
                     a.gap(sheet.body,8);
                     sheet.field("无线角色",result.optString("Radio"));
                     sheet.field("共享上行",result.optString("Uplink"));
@@ -78,17 +106,38 @@ final class HotspotCheck {
                     sheet.field("BPF 流量",result.optString("Bytes"));
                     sheet.field("接口过滤",result.optString("Hooks"));
                     a.gap(sheet.body,10);
+                    if(local)sheet.paragraph("仅限隔离测试网。请等桥接就绪后再连接终端。");
                     sheet.paragraph("开发者选项中的网络共享硬件加速只控制硬件。软件 BPF 取决于系统共享模块。计数覆盖全系统，未增长也不能证明没有旁路。");
                     if(!hotspotReport.isEmpty())sheet.paragraph("已连接时，过滤器可能包含本会话的隔离规则。");
                 }
                 if(blocked)sheet.paragraph("当前连接和配置保持不变。如只需要手机隧道，请关闭本配置的热点桥接。");
-                sheet.actions("关闭",()->{},"重新检查",()->inspect(a,proceed),false);
+                sheet.actions("关闭",()->{},"重新检查",retry,false);
             });
         },"hotspot-check").start();
     }
 
+    // Once a user selects a mode, a retry cannot silently switch to the other one.
+    private static void inspectMode(MainActivity a,boolean local,Runnable proceed){
+        LocalApService.Session session=LocalApService.session();
+        String owner=LocalApService.ownerId();
+        Runnable retry=()->inspectMode(a,local,proceed);
+        if(session!=null&&!session.root){
+            refuse(a,"系统模式的专用热点只支持本地通信。请停止后改用 Root 创建。",retry);
+        }else if(local&&owner.isEmpty()){
+            refuse(a,session==null?"请先创建 Root 专用热点，再连接隧道。":"请等待 Root 专用热点启动后再试。",retry);
+        }else if(!local&&session!=null){
+            refuse(a,"当前配置使用系统共享热点。请先停止专用热点，或关闭桥接后重新启用专用模式。",retry);
+        }else{
+            runCheck(a,local,owner,proceed,retry);
+        }
+    }
+
+    static void inspect(MainActivity a,Runnable proceed){
+        inspectMode(a,LocalApService.session()!=null||new Profile(a).localBridge,proceed);
+    }
+
     static void before(MainActivity a,Profile target,Runnable next){
         if(!target.hotspot){next.run();return;}
-        inspect(a,next);
+        inspectMode(a,target.localBridge,next);
     }
 }

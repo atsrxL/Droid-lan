@@ -156,6 +156,7 @@ public class LocalApTest {
         assertNull(shadowOf(RuntimeEnvironment.getApplication()).getNextStartedService());
     }
     @Test public void rootChecksExactReservation(){
+        assertEquals("1234:56789",RootAp.owner("1234 (name ) with spaces) S 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 56789 222"));
         assertEquals("READY WPA2",RootAp.verify(config,config.radio(SECURITY_TYPE_WPA2_PSK)));
         assertEquals("READY WPA2/WPA3",RootAp.verify(config,config.radio(SECURITY_TYPE_WPA3_SAE_TRANSITION)));
         assertEquals("CREDENTIALS",RootAp.verify(config,new LocalApService.Config("changed",config.password,config.band).radio(SECURITY_TYPE_WPA2_PSK)));
@@ -176,10 +177,13 @@ public class LocalApTest {
     @Test public void rootPipeAndStop()throws Exception{
         LocalApService.Session s=rootSession("  test$;屋  ");
         assertTrue(LocalApService.failure,s.active());assertEquals("WPA2",s.securityLabel());
+        assertEquals("1234:56789",LocalApService.ownerId());
         LocalApService.stop(context);
+        assertTrue(LocalApService.ownerId().isEmpty());
         assertNull(LocalApService.session());assertFalse(s.active());assertEquals("",LocalApService.failure);
     }
     @Test public void rootDoesNotFallBack()throws Exception{
+        rootSession("stale");assertNull(LocalApService.session());assertTrue(LocalApService.ownerId().isEmpty());
         rootSession("assigned");assertNull(LocalApService.session());
         assertTrue(LocalApService.failure.contains("未能保留"));
         rootSession("stopped");
@@ -187,6 +191,19 @@ public class LocalApTest {
             Thread.sleep(10);shadowOf(Looper.getMainLooper()).idle();
         }
         assertNull(LocalApService.session());assertTrue(LocalApService.failure.contains("系统已停止"));
+    }
+    @Test public void dedicatedProfileRequiresRootAndALiveReservation()throws Exception{
+        Profile saved=new Profile(context);
+        saved.localBridge=saved.hotspot=true;saved.save();
+        LocalApService.enqueue(context,config,false);
+        assertNull(LocalApService.session());
+        assertTrue(rootSession("  test$;屋  ").active());
+        LocalApService.stop(context);
+        assertTrue(new Profile(context).localBridge);
+        assertTrue(LocalApService.ownerId().isEmpty());
+        assertFalse(saved.prefs.getAll().containsValue("1234:56789"));
+        saved.hotspot=false;saved.save();
+        assertFalse(new Profile(context).localBridge);
     }
     @Test public void shareInspectAndStop()throws Exception{
         LocalApService.Session running=start();running.started(()->closed++,config.radio(SECURITY_TYPE_WPA2_PSK));service.get().ready.run();

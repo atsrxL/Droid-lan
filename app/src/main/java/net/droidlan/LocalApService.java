@@ -15,7 +15,7 @@ public class LocalApService extends Service {
     static final String OPEN="net.droidlan.LOCAL_AP";
     private static final String CHANNEL="local-ap", STOP="stop-local-ap";
     private static final int ID=83;
-    private static Session current;
+    private static volatile Session current;
     static String failure="";
     static Runnable listener;
     private Session owned;
@@ -73,6 +73,10 @@ public class LocalApService extends Service {
     }
 
     static Session session(){return current;}
+    static String ownerId(){
+        Session s=current;
+        return s==null?"":s.owner;
+    }
     static void changed(){if(listener!=null)listener.run();}
 
     // Credentials never enter an Intent, a Bundle, a log, a notification or profile storage.
@@ -84,7 +88,8 @@ public class LocalApService extends Service {
         if(current!=null)return;
         if(!config.problem().isEmpty()){failure=config.problem();changed();return;}
         Profile p=new Profile(context);
-        if(p.hotspot||TunnelService.effective(p).hotspot||!TunnelService.hotspotReport.isEmpty()){
+        Profile live=TunnelService.effective(p);
+        if(p.hotspot&&(!root||!p.localBridge)||live.hotspot&&(!root||!live.localBridge)){
             failure="请先停用家庭桥接并完成待应用的重连。";changed();return;
         }
         failure="";current=new Session(config,root);
@@ -111,20 +116,24 @@ public class LocalApService extends Service {
         private Runnable close;
         private Runnable ended;
         private String securityLabel="";
+        private volatile String owner="";
+        private Thread worker;
         private String changedFields="";
         Session(Config config,boolean root){this.config=config;this.root=root;}
         boolean active(){return close!=null&&!securityLabel.isEmpty();}
         String securityLabel(){return securityLabel;}
         String changedFields(){return changedFields;}
         void startRoot(String apk,Runnable ready){
-            RootApClient client=new RootApClient(apk,config,label->{
+            RootApClient client=new RootApClient(apk,config,(label,id)->{
                 if(this!=current)return;
                 securityLabel=label;
+                owner=id;
                 ready.run();
                 changed();
             },this::finish);
             close=client::stop;
-            new Thread(client,"root-ap").start();
+            worker=new Thread(client,"root-ap");
+            worker.start();
         }
         void started(Runnable release,SoftApConfiguration actual){
             if(this!=current){release.run();return;}
@@ -143,12 +152,28 @@ public class LocalApService extends Service {
         }
         void finish(String cause){
             if(this!=current)return;
-            current=null;failure=cause;
+            owner="";current=null;failure=cause;
             Runnable release=close;close=null;
             if(release!=null)release.run();
             if(ended!=null)ended.run();
             changed();
         }
+    }
+
+    // Release only the Binder reservation used by this tunnel. Keep the native
+    // quarantine until the owner pipe has closed, without blocking the UI.
+    static void stopBound(String id,Runnable done){
+        Session s=current;
+        if(s==null||id.isEmpty()||!s.owner.equals(id)){done.run();return;}
+        s.finish("");
+        new Thread(()->{
+            try{s.worker.join(4000);}catch(InterruptedException e){Thread.currentThread().interrupt();}
+            done.run();
+        },"ap-release").start();
+    }
+
+    @Override public void onTaskRemoved(Intent rootIntent){
+        if(owned!=null&&!TunnelService.boundTo(owned.owner))owned.finish("");
     }
 
     private final Handler handler=new Handler(Looper.getMainLooper());

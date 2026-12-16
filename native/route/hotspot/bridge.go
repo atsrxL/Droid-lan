@@ -124,6 +124,9 @@ type linkPort struct {
 	guard
 	switchPort
 	ap, tap         int
+	binding         *localBinding
+	counts          dropCounts
+	ingressFloor    dropCounts
 	verifiedIngress bool
 }
 
@@ -139,16 +142,41 @@ func (l *linkPort) isolate() {
 	l.clients = nil
 }
 
+func (l *linkPort) checkActive() error {
+	if l.binding != nil {
+		if err := l.binding.owner.live(); err != nil {
+			return err
+		}
+	}
+	var next dropCounts
+	if err := l.checkCounts(&next); err != nil {
+		if l.binding != nil {
+			if lost := l.binding.check(radio{index: l.Index, name: l.Name}); lost != nil {
+				return lost
+			}
+		}
+		return err
+	}
+	if next.resetSince(l.counts) {
+		return errors.New("热点隔离规则计数已重置")
+	}
+	l.counts = next
+	return nil
+}
+
 // The real AP never becomes a kernel bridge member. Only this non-persistent
 // TAP can inject validated frames into the phone bridge. Closing it cuts both
 // directions before restoring any tethering rules.
 func (l *linkPort) attach() error {
-	if err := l.check(); err != nil {
+	if l.binding != nil {
+		if err := l.binding.check(radio{index: l.Index, name: l.Name}); err != nil {
+			return err
+		}
+	}
+	if err := l.probe(&l.counts); err != nil {
 		return err
 	}
-	if err := l.probe(); err != nil {
-		return err
-	}
+	l.ingressFloor = l.counts
 	l.verifiedIngress = false
 	fd, err := unix.Socket(unix.AF_PACKET, unix.SOCK_RAW|unix.SOCK_NONBLOCK|unix.SOCK_CLOEXEC, 0)
 	if err != nil {
@@ -204,7 +232,7 @@ func (l *linkPort) attach() error {
 	if err = netlink.LinkSetMTU(br, l.mtu); err != nil {
 		return err
 	}
-	return l.check()
+	return l.checkActive()
 }
 
 func (l *linkPort) relay(deadline time.Time, stop <-chan os.Signal) error {
@@ -212,6 +240,9 @@ func (l *linkPort) relay(deadline time.Time, stop <-chan os.Signal) error {
 	aux := make([]byte, 128)
 	fds := []unix.PollFd{{Fd: int32(l.ap), Events: unix.POLLIN}, {Fd: int32(l.tap), Events: unix.POLLIN}}
 	verify := time.Now()
+	// On a dedicated AP require fresh receive evidence in each active batch.
+	// A quiet period must not block replies to clients already admitted.
+	needIngress := !l.verifiedIngress || l.binding != nil
 	for time.Now().Before(deadline) {
 		select {
 		case <-stop:
@@ -222,7 +253,7 @@ func (l *linkPort) relay(deadline time.Time, stop <-chan os.Signal) error {
 			if !exists("hotspot-on") {
 				return nil
 			}
-			if err := l.check(); err != nil {
+			if err := l.checkActive(); err != nil {
 				return err
 			}
 			verify = time.Now().Add(250 * time.Millisecond)
@@ -236,6 +267,9 @@ func (l *linkPort) relay(deadline time.Time, stop <-chan os.Signal) error {
 		}
 		for i, entry := range fds {
 			if entry.Revents&(unix.POLLERR|unix.POLLHUP|unix.POLLNVAL) != 0 {
+				if l.binding != nil && i == 0 {
+					return errRadio
+				}
 				return errors.New("热点端口已重建")
 			}
 			if entry.Revents&unix.POLLIN == 0 {
@@ -283,12 +317,19 @@ func (l *linkPort) relay(deadline time.Time, stop <-chan os.Signal) error {
 				continue
 			}
 			if up {
-				if !l.verifiedIngress {
-					if !l.dropped(1) {
+				if needIngress {
+					if err := l.checkActive(); err != nil {
+						return err
+					}
+					if !l.counts.advanced(1, l.ingressFloor) {
 						return errors.New("无法确认热点接收隔离")
 					}
+					needIngress = false
 					l.verifiedIngress = true
 				}
+				// The TC total can already include frames still queued on the
+				// packet socket. Account for only the frames consumed so far.
+				l.ingressFloor[1]++
 				_, err = unix.Write(l.tap, b)
 			} else {
 				err = unix.Sendto(l.ap, b, 0, &unix.SockaddrLinklayer{Ifindex: l.Index, Protocol: nl.Swap16(be.Uint16(b[12:]))})
@@ -335,6 +376,25 @@ func (l *linkPort) publish(state, detail string) {
 }
 
 func Run(mac, mtu string) error {
+	return runBridge(mac, mtu, nil)
+}
+
+func RunLocal(mac, mtu string) error {
+	if os.Geteuid() != 0 {
+		return errors.New("需要 Root 核实专用热点")
+	}
+	owner, _, err := readOwner(os.Stdin, false)
+	if err != nil {
+		return err
+	}
+	binding, err := owner.bind()
+	if err != nil {
+		return err
+	}
+	return runBridge(mac, mtu, binding)
+}
+
+func runBridge(mac, mtu string, binding *localBinding) error {
 	phone, err := net.ParseMAC(mac)
 	if err != nil || len(phone) != 6 {
 		return errors.New("手机 MAC 无效")
@@ -347,14 +407,29 @@ func Run(mac, mtu string) error {
 	if err != nil {
 		return err
 	}
-	return supervise(phone, size, func() (radio, error) { return androidRadio(strings.TrimSpace(string(endpoint))) })
+	host := strings.TrimSpace(string(endpoint))
+	if binding != nil {
+		if net.ParseIP(host).To4() == nil {
+			return errors.New("无法核实 WireGuard 端点")
+		}
+		survey := localSurvey{binding: binding}
+		return superviseBound(phone, size, func() (radio, error) {
+			r, _, err := survey.scan(false, 0, host)
+			return r, err
+		}, binding)
+	}
+	return supervise(phone, size, func() (radio, error) { return androidRadio(host) })
 }
-func supervise(phone net.HardwareAddr, mtu int, scan discover) (result error) {
+func supervise(phone net.HardwareAddr, mtu int, scan discover) error {
+	return superviseBound(phone, mtu, scan, nil)
+}
+
+func superviseBound(phone net.HardwareAddr, mtu int, scan discover, binding *localBinding) (result error) {
 	parent := os.Getppid()
 	stop := make(chan os.Signal, 1)
 	signal.Notify(stop, syscall.SIGTERM, syscall.SIGHUP, syscall.SIGINT)
 	defer signal.Stop(stop)
-	port := &linkPort{ap: -1, tap: -1, switchPort: switchPort{phone: phone.String(), mtu: mtu}}
+	port := &linkPort{ap: -1, tap: -1, binding: binding, switchPort: switchPort{phone: phone.String(), mtu: mtu}}
 	defer func() {
 		port.isolate()
 		if result != nil && exists("hotspot-guard") && parent == os.Getppid() {
@@ -377,6 +452,16 @@ func supervise(phone net.HardwareAddr, mtu int, scan discover) (result error) {
 	defer close(done)
 	go func() {
 		for {
+			// The phone may spend seconds acquiring its lease. Do not queue a
+			// pre-lease snapshot as permission to attach the dedicated radio.
+			if binding != nil && !exists("hotspot-on") {
+				select {
+				case <-done:
+					return
+				case <-time.After(60 * time.Millisecond):
+					continue
+				}
+			}
 			start := time.Now()
 			r, err := scan()
 			select {
@@ -391,9 +476,28 @@ func supervise(phone net.HardwareAddr, mtu int, scan discover) (result error) {
 			}
 		}
 	}()
+	// Loss of the reservation or its radio is terminal for this session's
+	// edge only. Keep the phone bridge and lease until the supervisor stops.
+	locked := false
+	lockLost := func(err error) bool {
+		if binding == nil || (!errors.Is(err, errOwner) && !errors.Is(err, errRadio)) {
+			return false
+		}
+		port.isolate()
+		locked = true
+		// Android can reuse the AP netdev for the handset's Wi-Fi STA.
+		// The closed edge must never leave a drop filter on that new role.
+		if e := port.release(); e != nil {
+			port.publish("isolated", "无法完整撤销热点隔离，请断开隧道后检查接口")
+			return true
+		}
+		port.guard = guard{}
+		port.publish("expired", err.Error())
+		return true
+	}
 	var until time.Time
 	for parent == os.Getppid() {
-		if !exists("hotspot-on") {
+		if locked || !exists("hotspot-on") {
 			port.isolate()
 			if exists("hotspot-hold") && !exists("hotspot-quiet") {
 				if err := os.WriteFile("hotspot-quiet", []byte("1"), 0600); err != nil {
@@ -411,21 +515,36 @@ func supervise(phone net.HardwareAddr, mtu int, scan discover) (result error) {
 		case <-stop:
 			return nil
 		case s := <-updates:
-			if time.Since(s.at) > 3*time.Second {
+			if lockLost(s.err) {
 				continue
 			}
-			until = s.at.Add(4 * time.Second)
-			changed := s.index != port.Index || s.name != port.Name
-			if s.err == nil && port.Index != 0 && !changed {
-				iface, err := net.InterfaceByIndex(port.Index)
-				changed = err == nil && iface.HardwareAddr.String() != port.MAC
-			}
-			if port.Index != 0 && (errors.Is(s.err, noAP) || s.err == nil && changed) {
-				port.isolate()
-				if err := port.release(); err != nil {
-					return err
+			if time.Since(s.at) > 3*time.Second {
+				if binding == nil {
+					continue
 				}
-				port.guard = guard{}
+				s.err = errors.New("专用热点状态确认超时，已停止转发")
+			}
+			until = s.at.Add(4 * time.Second)
+			if binding != nil {
+				if lockLost(binding.check(s.radio)) {
+					continue
+				}
+				if s.err == nil && port.Index != 0 {
+					_, s.err = checkPort(s.radio, port.Token)
+				}
+			} else if port.Index != 0 {
+				changed := s.index != port.Index || s.name != port.Name
+				if s.err == nil && !changed {
+					iface, err := net.InterfaceByIndex(port.Index)
+					changed = err == nil && iface.HardwareAddr.String() != port.MAC
+				}
+				if errors.Is(s.err, noAP) || s.err == nil && changed {
+					port.isolate()
+					if err := port.release(); err != nil {
+						return err
+					}
+					port.guard = guard{}
+				}
 			}
 			if s.err != nil {
 				port.isolate()
@@ -439,10 +558,13 @@ func supervise(phone net.HardwareAddr, mtu int, scan discover) (result error) {
 				continue
 			}
 			if port.Index == 0 {
-				g, e := protect(s.radio)
+				g, e := protect(s.radio, binding)
 				if e != nil {
 					if err := g.release(); err != nil {
 						return err
+					}
+					if lockLost(e) {
+						continue
 					}
 					port.publish("blocked", e.Error())
 					continue
@@ -451,6 +573,9 @@ func supervise(phone net.HardwareAddr, mtu int, scan discover) (result error) {
 			}
 			if port.tap < 0 {
 				if err := port.attach(); err != nil {
+					if lockLost(err) {
+						continue
+					}
 					port.isolate()
 					port.publish("isolated", "端口无法启用 · "+err.Error())
 					continue
@@ -478,6 +603,9 @@ func supervise(phone net.HardwareAddr, mtu int, scan discover) (result error) {
 			if err := port.relay(time.Now().Add(180*time.Millisecond), stop); err != nil {
 				if errors.Is(err, errStop) {
 					return nil
+				}
+				if lockLost(err) {
+					continue
 				}
 				port.isolate()
 				port.publish("isolated", "转发已停止 · "+err.Error())

@@ -2,6 +2,8 @@
 # Only simulated radios. The production data path runs in isolated PID, network and mount namespaces.
 set -euo pipefail
 if [ "${1:-}" != inside ];then
+ export DROIDLAN_OWNED=0
+ if [ "${1:-}" = --local ];then export DROIDLAN_OWNED=1;fi
  cd "$(dirname "$0")/.."
  export BASE=$PWD HOST_NS=$(readlink /proc/self/ns/net)
  command -v ethtool >/dev/null
@@ -95,8 +97,21 @@ check_readonly blocked
 rm local-only
 # Linux has no Android service. The release command must return a refusal.
 "$BASE/build/hotspot-route" --hotspot-check </dev/null | grep -q '"Status":"blocked"'
+printf '0 2:1\n' | "$BASE/build/hotspot-route" --hotspot-check-local | grep -q '"Status":"blocked"'
 test ! -e hotspot-guard
 echo 'Preflight, configured BPF, LocalHotspotState and missing Android service: no changes OK'
+new_owner(){
+ bash -c 'exec -a droidlan-ap sleep 120' &
+ reservation=$!
+ wait_for grep -aq droidlan-ap "/proc/$reservation/cmdline"
+ LAB_OWNER="$reservation:$(awk '{print $22}' "/proc/$reservation/stat")"
+ export LAB_OWNER
+}
+if [ "$DROIDLAN_OWNED" = 1 ];then
+ new_owner
+ tc qdisc add dev softap clsact
+ touch ap-up offload
+fi
 start_bridge(){
  DROIDLAN_LAB=isolated "$BASE/build/hotspot-lab" -test.run '^TestRadioLab$' -test.v >>bridge.log 2>&1 &
  helper=$!
@@ -139,9 +154,13 @@ get_addr() {
 get_addr dltap0
 echo "$(cut -d' ' -f1 dltap0.lease)/24 192.168.125.0/24" >lease
 touch hotspot-on
-wait_for grep waiting bridge.log
-touch offload ap-up
-wait_for grep 'BPF 配置开启' bridge.log
+if [ "$DROIDLAN_OWNED" = 1 ];then
+ wait_for grep '硬件卸载' bridge.log
+else
+ wait_for grep waiting bridge.log
+ touch offload ap-up
+ wait_for grep 'BPF 配置开启' bridge.log
+fi
 test ! -e /sys/class/net/dlap0
 test ! -e hotspot-guard
 rm offload
@@ -349,13 +368,31 @@ server ping -q -c 1 -W 1 "$c" >/dev/null
 if server ping -q -c 1 -W .3 "$b" >/dev/null;then exit 1;fi
 touch local-only
 rm offload
-wait_for grep '仅本地热点' bridge.log
+if [ "$DROIDLAN_OWNED" = 1 ];then
+ wait_for grep '唯一且正常的专用热点' bridge.log
+else
+ wait_for grep '仅本地热点' bridge.log
+fi
 test ! -e /sys/class/net/dlap0
 tc filter show dev softap ingress | grep -q 'gact action drop'
 rm local-only
 wait_for test -e /sys/class/net/dlap0
 get_addr wifi2 nsenter -t "$client2" -n
 server ping -q -c 1 -W 1 "$b" >/dev/null
+if [ "$DROIDLAN_OWNED" = 1 ];then
+ kill "$reservation";wait "$reservation" || :
+ wait_for grep 'Root 专用热点预约' bridge.log
+ wait_for test ! -e /sys/class/net/dlap0
+ new_owner
+ sleep 1.5
+ test ! -e /sys/class/net/dlap0
+ test ! -e hotspot-guard
+ test -z "$(tc filter show dev softap ingress)"
+ test -z "$(tc filter show dev softap egress)"
+ tc qdisc show dev softap |grep -q clsact
+ server ping -q -c 1 -W 1 "$c" >/dev/null
+ echo 'Expired reservation isolated, radio filters released, replacement not inherited, handset still reachable OK'
+else
 ip link del softap
 wait_for test ! -e /sys/class/net/dlap0
 wait_for test ! -f hotspot-guard
@@ -375,10 +412,11 @@ server ping -q -c 1 -W 1 "$c" >/dev/null
 grep -q "\"IP\":\"$a\"" bridge.log
 grep -Eq '"Up":[1-9].*"Down":[1-9]' bridge.log
 echo 'Port rebuild, existing TC refusal, isolated offload change and phone lease OK'
+fi
 rm hotspot-on;touch hotspot-hold
 wait_for test -e hotspot-quiet
 test ! -e /sys/class/net/dlap0
-tc filter show dev softap ingress |grep -q 'gact action drop'
+if [ "$DROIDLAN_OWNED" = 0 ];then tc filter show dev softap ingress |grep -q 'gact action drop';fi
 kill -TERM "$helper";wait "$helper"
 test ! -e /sys/class/net/dltap0
 test -z "$(tc filter show dev softap ingress)"
@@ -387,6 +425,17 @@ rm hotspot-ready hotspot-hold hotspot-quiet
 touch hotspot-on
 start_bridge
 wait_for test -e /sys/class/net/dlap0
+if [ "$DROIDLAN_OWNED" = 1 ];then
+ ip link del softap
+ ip link add softap type veth peer name radio
+ ip link set radio master radiosim;ip link set radio up;ip link set softap up
+ tc qdisc add dev softap clsact
+ wait_for grep '专用热点接口已变化' bridge.log
+ sleep 1.5
+ test ! -e /sys/class/net/dlap0
+ test -z "$(tc filter show dev softap ingress)"
+ echo 'Replacement interface with identical name stays unbound OK'
+fi
 tc filter add dev softap ingress pref 19 protocol ip u32 match u32 0 0 action pass
 kill -KILL "$helper";wait "$helper" || :
 wait_for test ! -e /sys/class/net/dlap0

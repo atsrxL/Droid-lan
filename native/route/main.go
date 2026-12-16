@@ -235,8 +235,14 @@ func run() error {
 	if len(os.Args) == 2 && os.Args[1] == "--hotspot-check" {
 		return hotspot.Diagnose()
 	}
+	if len(os.Args) == 2 && os.Args[1] == "--hotspot-check-local" {
+		return hotspot.DiagnoseLocal()
+	}
 	if len(os.Args) == 4 && os.Args[1] == "--hotspot" {
 		return hotspot.Run(os.Args[2], os.Args[3])
+	}
+	if len(os.Args) == 4 && os.Args[1] == "--hotspot-local" {
+		return hotspot.RunLocal(os.Args[2], os.Args[3])
 	}
 	if len(os.Args) == 2 && os.Args[1] == "--hotspot-clean" {
 		return hotspot.Cleanup()

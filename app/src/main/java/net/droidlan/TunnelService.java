@@ -18,6 +18,8 @@ public final class TunnelService extends Service {
     static boolean applying,restarting,policyUnknown;
     static String applyError="",activeWG="";
     private static Profile active;
+    private static String activeOwner="";
+    private String requestedOwner="";
     static volatile String phase="", fault="", address="", subnet="", checkResult="";
     static volatile long rx,tx,last,since;
     static volatile String dns6="",ipv6="",dnsWarning="";
@@ -81,6 +83,10 @@ public final class TunnelService extends Service {
             return START_NOT_STICKY;
         }
         String action=intent.getAction();
+        if(RECONNECT.equals(action)||START.equals(action)&&!busy){
+            String owner=intent.getStringExtra("apOwner");
+            requestedOwner=owner==null?"":owner;
+        }
         if(RULES_CHANGED.equals(action)){
             if(!busy)stopSelfResult(startId);
             else if(running&&!checking&&!cancelled){
@@ -131,12 +137,22 @@ public final class TunnelService extends Service {
     static Profile effective(Profile saved){
         return active==null?saved:active;
     }
+    static boolean boundTo(String owner){
+        return !owner.isEmpty()&&activeOwner.equals(owner);
+    }
+    static boolean ownerChanged(Profile p){
+        return active!=null&&active.localBridge&&p.localBridge&&!boundTo(LocalApService.ownerId());
+    }
     static boolean transportChanged(Context ctx,Profile p){
-        return active!=null&&(!active.id.equals(p.id)||active.hotspot!=p.hotspot||!Arrays.equals(active.v,p.v)
+        return active!=null&&(!active.id.equals(p.id)||active.hotspot!=p.hotspot||active.localBridge!=p.localBridge
+                ||ownerChanged(p)||!Arrays.equals(active.v,p.v)
                 ||!activeWG.equals(RouteRules.network(p,ctx)));
     }
     private void reconnect(){
         Profile target=new Profile(this);
+        if(target.localBridge&&(requestedOwner.isEmpty()||!requestedOwner.equals(LocalApService.ownerId()))){
+            log("专用热点已变化，请重新检查后应用");return;
+        }
         if(!target.valid()||target.publicKey().isEmpty()){
             log("配置不完整，无法应用");return;
         }
@@ -224,6 +240,7 @@ public final class TunnelService extends Service {
         if(message.isEmpty()){
             System.arraycopy(selected.v,0,request.v,0,selected.v.length);
             request.hotspot=selected.hotspot;
+            request.localBridge=selected.localBridge;
             active=request;
             refreshActive=refreshInFlight;
             if(resetCache)ResolverFlush.request(this,"Droid LAN 已刷新 DNS 状态");
@@ -238,6 +255,10 @@ public final class TunnelService extends Service {
     private void launch(){
         if(!checking){
             selected=new Profile(this);
+            if(selected.localBridge&&(requestedOwner.isEmpty()||!requestedOwner.equals(LocalApService.ownerId()))){
+                fault="请创建 Root 专用热点并重新检查，再连接隧道";log(fault);finishService();return;
+            }
+            activeOwner=selected.localBridge?requestedOwner:"";
             active=selected;
             activeWG=RouteRules.network(selected,this);
             upstream=watch.upstream;
@@ -246,8 +267,8 @@ public final class TunnelService extends Service {
         rx=tx=last=since=0;
         if(!checking&&!phase.equals("准备连接"))step("准备连接");
         Profile cfg=selected;
-        String wg=activeWG;
-        new Thread(()->runTunnel(cfg,wg),"droid-lan").start();
+        String wg=activeWG,owner=activeOwner;
+        new Thread(()->runTunnel(cfg,wg,owner),"droid-lan").start();
     }
     private HomePolicy.Action decision(){
         return HomePolicy.decide(watch.state,running,waiting,selected.resumeAway,watch.internet);
@@ -311,7 +332,7 @@ public final class TunnelService extends Service {
     }
     private void finishService(){
         if(checking)finishedChecks++;
-        detachWatch();clearPolicyUpdate();restarting=false;active=null;activeWG="";
+        detachWatch();clearPolicyUpdate();restarting=false;active=null;activeWG=activeOwner=requestedOwner="";
         lease=LeaseInfo.EMPTY;hotspotReport="";dns6=ipv6=dnsWarning="";
         address="";subnet="";phase="";busy=false;checking=false;waiting=false;
         stopForeground(STOP_FOREGROUND_REMOVE);stopSelf();update();
@@ -327,12 +348,14 @@ public final class TunnelService extends Service {
         if(cancelled)return;
         cancelled=true;
         Process p=child;
-        if(p!=null)RootPipe.disconnect(p);
+        if(!activeOwner.isEmpty()&&(!restarting||!activeOwner.equals(requestedOwner))){
+            LocalApService.stopBound(activeOwner,()->{if(p!=null)RootPipe.disconnect(p);});
+        }else if(p!=null)RootPipe.disconnect(p);
     }
     @Override public void onDestroy(){
         detachWatch();pauseAfter=false;restarting=false;clearPolicyUpdate();cancel();super.onDestroy();
     }
-    private void runTunnel(Profile config,String network){
+    private void runTunnel(Profile config,String network,String owner){
         String error="无法启动 Root，请在 KernelSU 授权 Droid LAN";
         String cleanupError="";
         boolean completed=false,closed=false,started=false;
@@ -372,7 +395,8 @@ public final class TunnelService extends Service {
             },30000);
             if(!checking)setup.acquire(60000L);
             OutputStream input=p.getOutputStream();
-            String fields=getApplicationInfo().nativeLibraryDir+"\n"+(checking?"check":config.hotspot?"start-bridge":"start")+"\n";
+            String fields=getApplicationInfo().nativeLibraryDir+"\n"+(checking?"check":config.localBridge?
+                    "start-bridge-local\n"+owner:config.hotspot?"start-bridge":"start")+"\n";
             if(!checking) fields+=args+"\n"+key+"\n";
             input.write(fields.getBytes("UTF-8"));
             input.flush();
@@ -389,6 +413,12 @@ public final class TunnelService extends Service {
                     if(line.equals("SESSION")||line.startsWith("LEASE "))started=true;
                     if(cancelled)continue;
                     if(line.equals("HOTSPOT_LOST")){
+                        if(!owner.isEmpty()){
+                            hotspotReport="{\"State\":\"isolated\",\"Detail\":\"隧道中断，正在停止专用热点\"}";
+                            step("隧道中断，正在停止专用热点");
+                            main.post(()->{if(child==p)LocalApService.stopBound(owner,()->RootPipe.disconnect(p));});
+                            continue;
+                        }
                         hotspotReport="{\"State\":\"isolated\",\"Detail\":\"隧道中断，请关闭系统热点后结束隔离\"}";
                         String reason=fault;
                         if(!reason.isEmpty())log(reason);
@@ -482,7 +512,7 @@ public final class TunnelService extends Service {
             main.post(()->{
                 if(!address.isEmpty())ResolverFlush.request(this,confirmed?"Droid LAN 已结束本次 DNS 会话":"未确认 Droid LAN 会话清理结果");
                 running=false;lease=LeaseInfo.EMPTY;hotspotReport="";dns6=ipv6=dnsWarning="";address="";subnet="";
-                clearPolicyUpdate();active=null;activeWG="";
+                clearPolicyUpdate();active=null;activeWG=activeOwner="";
                 if(restarting&&fault.isEmpty()&&watch!=null){
                     restarting=false;cancelled=false;waiting=false;
                     selected=new Profile(this);

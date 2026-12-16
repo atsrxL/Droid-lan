@@ -10,18 +10,26 @@ import (
 // compared in memory and discarded. Never return them to the app.
 var statsRow = regexp.MustCompile(`^([^,]+): rxPackets: [0-9]+, rxBytes: ([0-9]+), rxErrors: [0-9]+, txPackets: [0-9]+, txBytes: ([0-9]+), txErrors: [0-9]+$`)
 
-const growing = "共享字节计数增长（全系统）"
+const (
+	growing     = "共享字节计数增长（全系统）"
+	emptyStats  = "两次采样均为空"
+	stableStats = "采样期间未见增长"
+)
 
-func byteCounts(dump string) map[string][2]uint64 {
+func statsBody(dump string) string {
 	_, body, ok := strings.Cut(dump, "BPF stats:")
 	if !ok {
-		return nil
+		return ""
 	}
 	body, _, ok = strings.Cut(body, "Forwarding rules:")
 	if !ok {
-		return nil
+		return ""
 	}
-	body = strings.TrimSpace(body)
+	return strings.TrimSpace(body)
+}
+
+func byteCounts(dump string) map[string][2]uint64 {
+	body := statsBody(dump)
 	if body == "<empty>" {
 		return map[string][2]uint64{}
 	}
@@ -44,13 +52,23 @@ func byteCounts(dump string) map[string][2]uint64 {
 	return rows
 }
 
+// A dedicated AP also needs stable packet and error counts. Keep the
+// ordinary tethering diagnostic limited to its original byte comparison.
+func localChanges(first, second string) string {
+	result := changes(first, second)
+	if result == stableStats && statsBody(first) != statsBody(second) {
+		return unknown
+	}
+	return result
+}
+
 func changes(first, second string) string {
 	a, b := byteCounts(first), byteCounts(second)
 	if a == nil || b == nil {
 		return unknown
 	}
 	if len(a) == 0 && len(b) == 0 {
-		return "两次采样均为空"
+		return emptyStats
 	}
 	for k, old := range a {
 		if next, ok := b[k]; ok && (next[0] > old[0] || next[1] > old[1]) {
@@ -65,5 +83,5 @@ func changes(first, second string) string {
 			return unknown
 		}
 	}
-	return "采样期间未见增长"
+	return stableStats
 }

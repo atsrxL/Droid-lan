@@ -122,12 +122,14 @@ public final class ProfileArchiveTest {
         work.v[5]="7788";work.routeMode="black";work.ssdp=true;work.multicast=true;work.save();
         ok(work.args("198.51.100.2").endsWith(" "+work.mac()+" black 0 0 1 0 1"),"work args");
         ok(!home.hotspot&&!work.hotspot,"hotspot defaults off");
-        home.hotspot=true;
+        home.hotspot=true;home.save();
+        ok(!new Profile(ctx,home.id).localBridge,"legacy hotspot uses shared mode");
+        home.localBridge=true;
         home.dnsMode="custom";home.customDns="198.18.0.2";home.customViaHome=true;home.save();
         work.dnsMode="smart";work.save();
         ProfileArchive.create(ctx,"第二个 VNI",home);
         Profile copy=new Profile(ctx);
-        ok(!copy.hotspot&&new Profile(ctx,home.id).hotspot,"hotspot permission is profile-local");
+        ok(!copy.hotspot&&!copy.localBridge&&new Profile(ctx,home.id).localBridge,"hotspot permission is profile-local");
         ok(copy.sameDns(home)&&copy.customViaHome&&copy.customDns.equals(home.customDns),"copied DNS");
         ok(copy.secret().equals(secret)&&copy.mac().equals(mac),"duplicate identity");
         ok(sameRouting(copy,"white",true,true,false,true,false),"copied routing settings");
@@ -164,7 +166,7 @@ public final class ProfileArchiveTest {
         new Profile(restored).generate();
         ok(ProfileArchive.importProfiles(restored,full,pass)==3,"restore count");
         Profile r=new Profile(restored);
-        ok(!r.hotspot,"restoring a backup must not grant hotspot access");
+        ok(!r.hotspot&&!r.localBridge,"restoring a backup must not grant hotspot access");
         ok(r.sameDns(home)&&findByName(restored,"工作室").sameDns(work),"backup DNS strategies");
         ok(r.name().equals("家庭网络 (2)")&&r.secret().equals(secret)&&r.publicKey().equals(pub)&&r.mac().equals(mac),"encrypted identity");
         ok(sameRouting(r,"white",true,true,false,true,false)&&Arrays.equals(r.v,home.v)

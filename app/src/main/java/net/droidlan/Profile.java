@@ -24,7 +24,7 @@ final class Profile {
     String dnsMode="follow",customDns="";
     boolean customViaHome;
     HomeNetwork home;
-    boolean homeEnabled,resumeAway,hotspot;
+    boolean homeEnabled,resumeAway,hotspot,localBridge;
     final SharedPreferences prefs;
     final String id;
     static final String LEGACY="home";
@@ -90,6 +90,7 @@ final class Profile {
         }
         // Bridge consent is device-local. Never opt in via a backup or profile copy.
         hotspot=prefs.getBoolean("hotspot",false);
+        localBridge=hotspot&&prefs.getBoolean("localBridge",false);
         homeEnabled=home!=null&&prefs.getBoolean("homeEnabled",false);
         resumeAway=homeEnabled&&prefs.getBoolean("resumeAway",false);
     }
@@ -115,6 +116,7 @@ final class Profile {
         if(!validRouteMode(routeMode)||!validDns())throw new IllegalArgumentException("routing");
         SharedPreferences.Editor e=prefs.edit()
                 .putBoolean("hotspot",hotspot)
+                .putBoolean("localBridge",hotspot&&localBridge)
                 .putBoolean("homeEnabled",homeEnabled)
                 .putBoolean("resumeAway",resumeAway)
                 .remove("discovery")
