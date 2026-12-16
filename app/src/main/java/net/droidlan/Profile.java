@@ -66,7 +66,9 @@ final class Profile {
         localBridge=hotspot&&prefs.getBoolean("localBridge",false);
     }
     boolean saveBridge(boolean enabled,boolean local){
+        boolean old=prefs.getBoolean("hotspot",false),oldLocal=prefs.getBoolean("localBridge",false);
         boolean saved=prefs.edit().putBoolean("hotspot",enabled).putBoolean("localBridge",enabled&&local).commit();
+        if(!saved)prefs.edit().putBoolean("hotspot",old).putBoolean("localBridge",oldLocal).commit();
         readBridge();
         return saved;
     }

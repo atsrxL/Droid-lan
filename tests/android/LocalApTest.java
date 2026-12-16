@@ -211,7 +211,7 @@ public class LocalApTest {
             service.destroy();service=null;assertFalse(running.active());
         }
     }
-    private void waitFor(java.util.function.BooleanSupplier done)throws Exception{
+    private static void waitFor(java.util.function.BooleanSupplier done)throws Exception{
         for(int i=0;i<250;i++){
             shadowOf(Looper.getMainLooper()).idle();
             if(done.getAsBoolean())return;
@@ -219,7 +219,7 @@ public class LocalApTest {
         }
         fail("hotspot form did not finish");
     }
-    private View loadedForm()throws Exception{
+    static View loadedForm()throws Exception{
         AlertDialog d=ShadowAlertDialog.getLatestAlertDialog();
         View content=d.getWindow().getDecorView();
         waitFor(()->d.isShowing()&&find(content,"仅保存")!=null);
@@ -265,7 +265,7 @@ public class LocalApTest {
             assertFalse(LocalApSettings.load(LocalApSettings.prefs(a)).autoBridge);
             panel.refresh(false,false,false,false);
             panel.configure();form=loadedForm();
-            find(form,"忘记配置").performClick();
+            submit(form,"忘记配置");
             form=loadedForm();
             assertNull(LocalApSettings.load(LocalApSettings.prefs(a)));
             assertNotEquals(config.password,((EditText)find(form,"输入热点密码")).getText().toString());
@@ -358,5 +358,49 @@ public class LocalApTest {
             assertNull(LocalApService.session());
             dialog.dismiss();
         }
+    }
+    @Test public void loadedFormAllowsKeyboard()throws Exception{
+        try(ActivityController<MainActivity> ui=Robolectric.buildActivity(MainActivity.class).setup()){
+            MainActivity a=ui.get();
+            new LocalApPanel(a,a.column()).configure();
+            loadedForm();
+            int flags=ShadowAlertDialog.getLatestAlertDialog().getWindow().getAttributes().flags;
+            assertTrue((flags&WindowManager.LayoutParams.FLAG_SECURE)!=0);
+            assertEquals(0,flags&WindowManager.LayoutParams.FLAG_ALT_FOCUSABLE_IM);
+        }
+    }
+    private static android.content.SharedPreferences failingPrefs(android.content.SharedPreferences prefs){
+        // Mimic a write that became visible in memory before the disk failure.
+        return (android.content.SharedPreferences)java.lang.reflect.Proxy.newProxyInstance(
+                LocalApTest.class.getClassLoader(),new Class[]{android.content.SharedPreferences.class},(p,m,args)->{
+            if(!m.getName().equals("edit"))return m.invoke(prefs,args);
+            android.content.SharedPreferences.Editor editor=prefs.edit();
+            return java.lang.reflect.Proxy.newProxyInstance(LocalApTest.class.getClassLoader(),
+                    new Class[]{android.content.SharedPreferences.Editor.class},(proxy,method,params)->{
+                Object result=method.invoke(editor,params);
+                if(method.getName().equals("commit"))return false;
+                return result==editor?proxy:result;
+            });
+        });
+    }
+    @Test public void failedUpdateKeepsEncryptedSettings()throws Exception{
+        android.content.SharedPreferences prefs=LocalApSettings.prefs(context);
+        new LocalApSettings(config,true).save(prefs);
+        java.util.Map<String,?> saved=prefs.getAll();
+        try{new LocalApSettings(LocalApService.Config.random(),false).save(failingPrefs(prefs));fail();}
+        catch(java.io.IOException expected){}
+        assertTrue("failed save must leave old settings in memory",saved.equals(prefs.getAll()));
+        try{LocalApSettings.forget(failingPrefs(prefs));fail();}
+        catch(java.io.IOException expected){}
+        assertEquals(saved,prefs.getAll());
+    }
+    @Test public void failedUpdateDoesNotEnableBridge(){
+        Profile p=new Profile(new android.content.ContextWrapper(context){
+            @Override public android.content.SharedPreferences getSharedPreferences(String key,int mode){
+                return failingPrefs(super.getSharedPreferences(key,mode));
+            }
+        });
+        assertFalse(p.saveBridge(true,true));
+        assertFalse(p.hotspot);assertFalse(new Profile(context).hotspot);
     }
 }

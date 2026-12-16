@@ -207,7 +207,7 @@ echo 'Both DHCP servers running, clients see only upstream OK'
 test "$(cat *.lease| awk '{print $1}'|sort -u|wc -l)" = 3
 a=$(cut -d' ' -f1 wifi1.lease); b=$(cut -d' ' -f1 wifi2.lease); c=$(cut -d' ' -f1 dltap0.lease)
 for mac in 02:77:01:00:00:01 02:77:02:00:00:01 02:77:02:00:00:02; do
- router bridge fdb show dev rvx |grep -q "^$mac " 
+ router bridge fdb show dev rvx |grep "^$mac " >/dev/null
 done
 router bridge fdb show dev rvx |grep '^02:77' |sort -u
 bridge fdb show dev dlap0 |grep '^02:77'|sort -u
@@ -363,7 +363,7 @@ wait "$a2";test ! -s phone-side
 echo 'No downstream DHCP server, RA, DHCPv6 or raw mobile escape across bridge OK'
 touch offload
 wait_for test ! -e /sys/class/net/dlap0
-tc filter show dev softap ingress |grep -q 'gact action drop'
+tc filter show dev softap ingress |grep 'gact action drop' >/dev/null
 server ping -q -c 1 -W 1 "$c" >/dev/null
 if server ping -q -c 1 -W .3 "$b" >/dev/null;then exit 1;fi
 touch local-only
@@ -374,7 +374,7 @@ else
  wait_for grep '仅本地热点' bridge.log
 fi
 test ! -e /sys/class/net/dlap0
-tc filter show dev softap ingress | grep -q 'gact action drop'
+tc filter show dev softap ingress | grep 'gact action drop' >/dev/null
 rm local-only
 wait_for test -e /sys/class/net/dlap0
 get_addr wifi2 nsenter -t "$client2" -n
@@ -389,7 +389,7 @@ if [ "$DROIDLAN_OWNED" = 1 ];then
  test ! -e hotspot-guard
  test -z "$(tc filter show dev softap ingress)"
  test -z "$(tc filter show dev softap egress)"
- tc qdisc show dev softap |grep -q clsact
+ tc qdisc show dev softap |grep clsact >/dev/null
  server ping -q -c 1 -W 1 "$c" >/dev/null
  echo 'Expired reservation isolated, radio filters released, replacement not inherited, handset still reachable OK'
 else
@@ -402,7 +402,7 @@ tc qdisc add dev softap clsact
 tc filter add dev softap ingress pref 19 protocol ip u32 match u32 0 0 action pass
 sleep 1.4
 test ! -e /sys/class/net/dlap0
-tc filter show dev softap ingress |grep -q 'pref 19'
+tc filter show dev softap ingress |grep 'pref 19' >/dev/null
 check_readonly blocked
 tc filter del dev softap ingress pref 19
 wait_for test -e /sys/class/net/dlap0
@@ -416,11 +416,11 @@ fi
 rm hotspot-on;touch hotspot-hold
 wait_for test -e hotspot-quiet
 test ! -e /sys/class/net/dlap0
-if [ "$DROIDLAN_OWNED" = 0 ];then tc filter show dev softap ingress |grep -q 'gact action drop';fi
+if [ "$DROIDLAN_OWNED" = 0 ];then tc filter show dev softap ingress |grep 'gact action drop' >/dev/null;fi
 kill -TERM "$helper";wait "$helper"
 test ! -e /sys/class/net/dltap0
 test -z "$(tc filter show dev softap ingress)"
-tc qdisc show dev softap|grep -q clsact
+tc qdisc show dev softap|grep clsact >/dev/null
 rm hotspot-ready hotspot-hold hotspot-quiet
 touch hotspot-on
 start_bridge
@@ -440,10 +440,10 @@ tc filter add dev softap ingress pref 19 protocol ip u32 match u32 0 0 action pa
 kill -KILL "$helper";wait "$helper" || :
 wait_for test ! -e /sys/class/net/dlap0
 "$BASE/build/hotspot-route" --hotspot-clean
-tc filter show dev softap ingress |grep -q "pref 19"
+tc filter show dev softap ingress |grep "pref 19" >/dev/null
 tc filter del dev softap ingress pref 19
 test ! -e /sys/class/net/dltap0
 test -z "$(tc filter show dev softap ingress)"
 test -z "$(tc filter show dev softap egress)"
-tc qdisc show dev softap | grep -q clsact
+tc qdisc show dev softap | grep clsact >/dev/null
 echo 'Hotspot-first, quarantine before shutdown and recovery after SIGKILL OK'

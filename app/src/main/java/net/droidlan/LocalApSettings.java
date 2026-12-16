@@ -33,10 +33,20 @@ final class LocalApSettings {
         byte[] plain=new JSONObject().put("name",config.name).put("password",config.password)
                 .put("band",config.band).put("autoBridge",autoBridge).toString().getBytes(StandardCharsets.UTF_8);
         try{
-            if(!prefs.edit().putString("iv",Profile.b64(cipher.getIV()))
-                    .putString("data",Profile.b64(cipher.doFinal(plain))).commit())
-                throw new IOException("hotspot settings");
+            replace(prefs,Profile.b64(cipher.getIV()),Profile.b64(cipher.doFinal(plain)));
         }finally{Arrays.fill(plain,(byte)0);}
+    }
+
+    static void forget(SharedPreferences prefs)throws IOException{
+        replace(prefs,null,null);
+    }
+
+    private static void replace(SharedPreferences prefs,String iv,String data)throws IOException{
+        String oldIv=prefs.getString("iv",null),oldData=prefs.getString("data",null);
+        if(!prefs.edit().putString("iv",iv).putString("data",data).commit()){
+            prefs.edit().putString("iv",oldIv).putString("data",oldData).commit();
+            throw new IOException("hotspot settings");
+        }
     }
 
     static LocalApSettings load(SharedPreferences prefs)throws Exception{

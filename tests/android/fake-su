@@ -7,6 +7,8 @@ case "${2:-}" in
         exit 0;;
 esac
 read -r dir
+expected=1234:56789
+if [ -n "${DROIDLAN_TEST_SSID_FILE:-}" ] && [ -e "$DROIDLAN_TEST_SSID_FILE.second-owner" ];then expected=2234:77789;fi
 case "${2:-}" in
     *' net.droidlan.RootAp')
         echo ROOT
@@ -20,7 +22,7 @@ case "${2:-}" in
         esac
         [ "$band" = 2 ] && [ "$name" = '  test$;屋  ' ] && [ "$key" = '  \a$; b!  ' ] || exit 1
         case "$2" in *"$name"*|*"$key"*) exit 1;; esac
-        echo "READY WPA2 1234:56789"
+        echo "READY WPA2 $expected"
         cat >/dev/null
         exit 0;;
     *' --local-clients')
@@ -28,7 +30,11 @@ case "${2:-}" in
         exit 0;;
     *' --hotspot-check-local')
         read -r guard owner
-        test "$owner" = 1234:56789
+        if [ -e "$DROIDLAN_TEST_SSID_FILE.local-hang" ];then
+            echo $$ > "$DROIDLAN_TEST_SSID_FILE.local-pid"
+            exec sleep 3
+        fi
+        test "$owner" = "$expected"
         case "$guard" in 0|4711) ;; *) exit 1;; esac
         echo check >> "$DROIDLAN_TEST_SSID_FILE.local-count"
         if [ -e "$DROIDLAN_TEST_SSID_FILE.local-probe" ];then
@@ -66,7 +72,7 @@ if [ "$mode" = check ]; then
 fi
 if [ "$mode" = start-bridge-local ];then
     read -r owner
-    test "$owner" = 1234:56789
+    test "$owner" = "$expected"
 elif [ "$mode" != start-bridge ];then
     test "$mode" = start
 fi
@@ -97,11 +103,16 @@ if [ "$host" = 203.0.113.94 ];then
     exit 1
 fi
 echo "STEP 正在获取 DHCP 地址"
+while [ -e "$DROIDLAN_TEST_SSID_FILE.hold-lease" ];do sleep .05;done
 echo "DNS6 1"
 echo "IPV6 open"
 echo "DNSWARN -"
 echo "LEASE 192.168.123.210/24 192.168.123.0/24 192.168.123.254 198.18.0.2,192.168.123.20 255.255.255.0"
-if [ "$mode" = start-bridge-local ];then
+if [ "$mode" = start-bridge-local ] && [ -e "$DROIDLAN_TEST_SSID_FILE.expire-before-ready" ];then
+    echo 'HOTSPOT {"State":"expired","Detail":"预约过期"}'
+elif [ "$mode" = start-bridge-local ] && [ "$host" = 203.0.113.91 ];then
+    echo 'HOTSPOT {"State":"blocked","Detail":"隔离未通过"}'
+elif [ "$mode" = start-bridge-local ];then
     echo 'HOTSPOT {"State":"active","Guard":4711,"Detail":"root-test","Clients":[{"MAC":"02:77:02:00:00:03","IP":"192.168.123.66","Up":128,"Down":256}]}'
 elif [ "$mode" = start-bridge ];then
     echo 'HOTSPOT {"State":"active","Detail":"ap-test","Clients":[{"MAC":"02:77:02:00:00:01","IP":"192.168.123.56","Up":128,"Down":256},{"MAC":"02:77:02:00:00:02","IP":"","Up":0,"Down":0}]}'
@@ -111,6 +122,7 @@ while read -r verb target lan mdns ssdp broadcast multicast resolver uplink stra
     test "$verb" = APPLY
     rules "$target"
     if [ "$mode" != start ] && [ "$host" = 203.0.113.92 ];then
+        echo 'HOTSPOT {"State":"active","Detail":"last sample","Clients":[{"IP":"192.168.123.56"}]}'
         echo "ERROR 测试租约失效"
         echo "HOTSPOT_LOST"
         cat >/dev/null

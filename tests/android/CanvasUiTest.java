@@ -115,11 +115,12 @@ public final class CanvasUiTest {
             assertFalse(((Switch)view(a,"启用热点桥接")).isChecked());
             new LocalApPanel(a,a.column()).configure();
             AlertDialog create=ShadowAlertDialog.getLatestAlertDialog();
+            LocalApTest.loadedForm();
             picture(create.getWindow(),size+"-local-ap-form");create.dismiss();
             LocalApService.enqueue(a,new LocalApService.Config("DroidLAN-Demo","local-test-only",1),false);
             LocalApService.Session local=LocalApService.session();
             try{
-                local.started("WPA2/WPA3","1234:56789");
+                local.started("WPA2/WPA3","1234:56789");a.refresh();
                 picture(a.getWindow(),size+"-local-ap");
                 for(String label:new String[]{"专用热点","停止专用热点","连接二维码","读取终端 · Root"})labelFits(a,label);
                 assertTrue(view(a,"启用热点桥接").isEnabled());

@@ -16,6 +16,7 @@ public class LocalApService extends Service {
     private static final String CHANNEL="local-ap", STOP="stop-local-ap";
     private static final int ID=83;
     private static volatile Session current;
+    private static long requestNumber;
     static String failure="";
     static Runnable listener;
     private Session owned;
@@ -94,7 +95,9 @@ public class LocalApService extends Service {
         }
         failure="";current=new Session(config,p.id,autoBridge);
         try{
-            context.startForegroundService(new Intent(context,LocalApService.class));
+            if(context.startForegroundService(new Intent(context,LocalApService.class))==null){
+                current=null;failure="未能启动专用热点服务。";
+            }
         }catch(RuntimeException unavailable){
             current=null;failure="无法启动专用热点服务，请在应用前台重试。";
         }
@@ -104,14 +107,14 @@ public class LocalApService extends Service {
     static void stop(Context context){
         Session session=current;
         if(session==null)return;
+        // A queued foreground start still needs to run onStartCommand before stopping.
         session.finish("");
-        context.stopService(new Intent(context,LocalApService.class));
     }
 
     static void cancelPendingBridge(){
         Session s=current;
         if(s!=null&&s.pending){
-            s.probe=null;
+            s.cancelProbe();
             s.result("已取消自动桥接。");
         }
     }
@@ -124,10 +127,12 @@ public class LocalApService extends Service {
         private String securityLabel="";
         private volatile String owner="";
         private Thread worker,probe;
-        boolean pending;
+        boolean pending,granting;
+        private long ticket;
+        String target;
         String bridgeError="";
         Session(Config config,String profileId,boolean autoBridge){
-            this.config=config;this.profileId=profileId;pending=autoBridge;
+            this.config=config;this.profileId=target=profileId;pending=autoBridge;
         }
         boolean active(){return !owner.isEmpty();}
         String securityLabel(){return securityLabel;}
@@ -144,17 +149,51 @@ public class LocalApService extends Service {
             if(this!=current)return;
             securityLabel=label;
             owner=id;
+        }
+        String errorFor(String profile){
+            return target.equals(profile)?bridgeError:"";
+        }
+        private void cancelProbe(){
+            Thread old=probe;
+            probe=null;
+            if(old!=null)old.interrupt();
+        }
+        void result(String error){
+            pending=false;ticket=0;
+            bridgeError=error;
             changed();
         }
-        private void result(String error){
-            pending=false;
-            bridgeError=error;
+        boolean claim(long id){
+            if(ticket==0||ticket!=id)return false;
+            ticket=0;
+            return true;
+        }
+        void launched(){
+            granting=true;
+            result("");
+        }
+        void clearBridge(){
+            granting=false;
+            bridgeError="";
+        }
+        boolean awaitingReady(String profile){
+            return granting&&target.equals(profile)&&TunnelService.boundTo(owner);
+        }
+        void confirmed(Context app,String profile){
+            if(!target.equals(profile)||!profile.equals(Profile.selected(app)))return;
+            Profile p=new Profile(app);
+            if(granting&&!p.localBridge&&!p.saveBridge(true,true)){
+                TunnelService.log("桥接已就绪，未能保存开关，本次连接仍有效");
+                android.widget.Toast.makeText(app,"桥接已就绪，未能保存开关",android.widget.Toast.LENGTH_LONG).show();
+            }
+            clearBridge();
             changed();
         }
         // One read-only probe per request. The native session still verifies the
         // reservation and both directions of isolation before admitting clients.
         void bridge(Context context,String target){
-            if(this!=current||!active()||probe!=null)return;
+            if(this!=current||!active()||probe!=null||ticket!=0)return;
+            this.target=target;
             Context app=context.getApplicationContext();
             if(!target.equals(Profile.selected(app))){result("隧道配置已切换，请重新启用桥接。");return;}
             pending=true;bridgeError="";changed();
@@ -182,16 +221,24 @@ public class LocalApService extends Service {
                     reconnect&&!TunnelService.waiting&&TunnelService.address.isEmpty()){
                 result("隧道正在切换，请稍后重试。");return;
             }
-            if(!p.localBridge&&!p.saveBridge(true,true)){result("热点设置保存失败。");return;}
+            Profile live=TunnelService.effective(p);
+            if(p.hotspot&&!p.localBridge||live.hotspot&&!live.localBridge){
+                result("请先停用系统共享桥接并完成重连。");return;
+            }
+            ticket=++requestNumber;
             try{
-                TunnelService.send(app,reconnect?TunnelService.RECONNECT:TunnelService.START);
-                result("");
+                Intent command=new Intent(app,TunnelService.class)
+                        .setAction(reconnect?TunnelService.RECONNECT:TunnelService.START)
+                        .putExtra("apOwner",owner).putExtra("apProfile",target).putExtra("apRequest",ticket);
+                if((reconnect?app.startService(command):app.startForegroundService(command))==null)
+                    result("未能启动隧道，请重新尝试。");
             }catch(RuntimeException unavailable){
                 result("无法启动隧道，请在应用前台重试。");
             }
         }
         void finish(String cause){
             if(this!=current)return;
+            cancelProbe();
             owner="";current=null;failure=cause;
             if(client!=null)client.stop();
             if(ended!=null)ended.run();
@@ -212,7 +259,7 @@ public class LocalApService extends Service {
     }
 
     @Override public void onTaskRemoved(Intent rootIntent){
-        if(owned!=null&&!TunnelService.boundTo(owned.owner))owned.finish("");
+        if(owned!=null&&!TunnelService.usesOwner(owned.owner))owned.finish("");
     }
 
     private final Handler handler=new Handler(Looper.getMainLooper());
@@ -234,6 +281,10 @@ public class LocalApService extends Service {
     @Override public IBinder onBind(Intent intent){return null;}
     @Override public int onStartCommand(Intent intent,int flags,int id){
         if(current==null||intent==null||STOP.equals(intent.getAction())){
+            if(current==null&&intent!=null&&!STOP.equals(intent.getAction())){
+                foreground("已取消创建专用热点");
+                stopForeground(STOP_FOREGROUND_REMOVE);
+            }
             if(current!=null)current.finish("");
             stopSelfResult(id);
             return START_NOT_STICKY;
@@ -248,14 +299,14 @@ public class LocalApService extends Service {
                 handler.removeCallbacks(timeout);
                 foreground("Root 专用热点已启动 · 点击查看桥接状态");
                 if(s.pending)s.bridge(this,s.profileId);
-                else if(s.bridgeError.isEmpty()&&s.profileId.equals(Profile.selected(this))){
+                else{
                     Profile p=new Profile(this);
-                    if(p.localBridge&&!p.saveBridge(false,false))s.result("热点设置保存失败。");
+                    if(s.bridgeError.isEmpty()&&s.profileId.equals(p.id)&&p.localBridge&&!p.saveBridge(false,false))
+                        s.result("热点设置保存失败。");
                     else changed();
                 }
             });
         }catch(SecurityException denied){s.finish("系统拒绝启动，请检查 Root 授权及热点限制。");}
-        catch(IllegalArgumentException invalid){s.finish("系统不接受当前热点参数，请检查名称、密码和频段。");}
         catch(RuntimeException refused){s.finish("系统无法创建专用热点，请检查是否有其他热点正在运行。");}
         return START_NOT_STICKY;
     }

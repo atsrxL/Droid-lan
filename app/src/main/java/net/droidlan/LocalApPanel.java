@@ -49,7 +49,7 @@ final class LocalApPanel {
         this.localBridge=localBridge;
         LocalApService.Session session=LocalApService.session();
         boolean pending=session!=null&&session.pending;
-        boolean blocked=session!=null&&!session.bridgeError.isEmpty();
+        boolean blocked=session!=null&&!session.errorFor(Profile.selected(a)).isEmpty();
         share.setEnabled(!pending&&!blocked&&(!localBridge||bridgeReady));
         if(!share.isEnabled()&&credentials!=null)credentials.dialog.dismiss();
         if(displayed!=session){
@@ -136,6 +136,7 @@ final class LocalApPanel {
         bridge.setOnCheckedChangeListener((button,checked)->hint.run());hint.run();
         EditText name=input(s,"热点名称",initial.name,false);
         EditText key=input(s,"热点密码",initial.password,true);
+        s.dialog.getWindow().clearFlags(WindowManager.LayoutParams.FLAG_ALT_FOCUSABLE_IM);
         CheckBox visible=new CheckBox(a);visible.setText("显示密码");visible.setTextColor(a.ui.sub);
         visible.setOnCheckedChangeListener((b,v)->{
             key.setTransformationMethod(v?null:android.text.method.PasswordTransformationMethod.getInstance());
@@ -151,18 +152,32 @@ final class LocalApPanel {
             if(band==initial.band)bands.check(radio.getId());
         }
         a.block(s.body,bands);
-        LinearLayout notice=a.row();
+        TextView error=a.text("",13,a.ui.negative,false);
+        LinearLayout actions=a.row(),notice=a.row();
         a.grow(notice,a.text("启动时自动记住配置，仅在本机加密保存。",12,a.ui.sub,false));
         if(stored!=null||unreadable){
             TextView forget=a.button("忘记配置",a.ui.action,a.ui.soft,()->{
-                LocalApSettings.prefs(a).edit().clear().apply();
-                s.dialog.dismiss();configure();
+                actions.setVisibility(View.GONE);notice.setVisibility(View.GONE);
+                settingsIO.execute(()->{
+                    try{
+                        LocalApSettings.forget(LocalApSettings.prefs(a));
+                        a.runOnUiThread(()->{
+                            if(!s.dialog.isShowing()||a.isDestroyed())return;
+                            s.dialog.dismiss();configure();
+                        });
+                    }catch(java.io.IOException failure){
+                        a.runOnUiThread(()->{
+                            if(!s.dialog.isShowing()||a.isDestroyed())return;
+                            actions.setVisibility(View.VISIBLE);notice.setVisibility(View.VISIBLE);
+                            error.setTextColor(a.ui.negative);error.setText("未能忘记配置，请重试。");
+                        });
+                    }
+                });
             });
             notice.addView(forget);
         }
         a.block(s.body,notice);
-        TextView error=a.text("",13,a.ui.negative,false);a.block(s.body,error);
-        LinearLayout actions=a.row();
+        a.block(s.body,error);
         Consumer<Boolean> submit=start->{
             Config chosen=new Config(name.getText().toString(),key.getText().toString(),
                     (int)bands.findViewById(bands.getCheckedRadioButtonId()).getTag());
