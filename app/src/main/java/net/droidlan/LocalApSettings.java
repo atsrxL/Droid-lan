@@ -15,10 +15,10 @@ final class LocalApSettings {
     private static final String STORE="local-ap.v1";
     private static final byte[] PURPOSE=("net.droidlan."+STORE).getBytes(StandardCharsets.UTF_8);
     final Config config;
-    final boolean root;
+    final boolean autoBridge;
 
-    LocalApSettings(Config config,boolean root){
-        this.config=config;this.root=root;
+    LocalApSettings(Config config,boolean autoBridge){
+        this.config=config;this.autoBridge=autoBridge;
     }
 
     static SharedPreferences prefs(Context context){
@@ -31,7 +31,7 @@ final class LocalApSettings {
         cipher.init(Cipher.ENCRYPT_MODE,DeviceKey.aes());
         cipher.updateAAD(PURPOSE);
         byte[] plain=new JSONObject().put("name",config.name).put("password",config.password)
-                .put("band",config.band).put("root",root).toString().getBytes(StandardCharsets.UTF_8);
+                .put("band",config.band).put("autoBridge",autoBridge).toString().getBytes(StandardCharsets.UTF_8);
         try{
             if(!prefs.edit().putString("iv",Profile.b64(cipher.getIV()))
                     .putString("data",Profile.b64(cipher.doFinal(plain))).commit())
@@ -50,7 +50,7 @@ final class LocalApSettings {
             JSONObject record=new JSONObject(new String(plain,StandardCharsets.UTF_8));
             Config config=new Config(record.getString("name"),record.getString("password"),record.getInt("band"));
             if(!config.problem().isEmpty())throw new IOException("hotspot settings");
-            return new LocalApSettings(config,record.getBoolean("root"));
+            return new LocalApSettings(config,record.optBoolean("autoBridge",true));
         }finally{Arrays.fill(plain,(byte)0);}
     }
 }

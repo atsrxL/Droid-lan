@@ -30,6 +30,10 @@ case "${2:-}" in
         read -r guard owner
         test "$owner" = 1234:56789
         case "$guard" in 0|4711) ;; *) exit 1;; esac
+        echo check >> "$DROIDLAN_TEST_SSID_FILE.local-count"
+        if [ -e "$DROIDLAN_TEST_SSID_FILE.local-probe" ];then
+            cat "$DROIDLAN_TEST_SSID_FILE.local-probe";exit 0
+        fi
         echo '{"Status":"candidate","Radio":"已匹配本次 Root 专用热点","Reason":"等待核实蜂窝出口与双向隔离"}'
         exit 0;;
     *' --hotspot-check')

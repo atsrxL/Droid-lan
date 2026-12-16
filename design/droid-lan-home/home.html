@@ -719,7 +719,7 @@
   </div>
   <section class="card stack" data-dc-id="local-ap-panel">
     <div class="row"><h2 class="grow" data-dc-id="local-ap-title">专用热点</h2><span class="small" data-dc-id="local-ap-state">已关闭</span></div>
-    <span class="small" data-dc-id="local-ap-detail">默认用 Root 指定名称和密码。启动后可单独使用，也可在隔离测试网启用桥接。</span>
+    <span class="small" data-dc-id="local-ap-detail">通过 Root 创建，默认自动桥接。请等桥接就绪后再连接终端。</span>
     <button class="button solid" data-dc-id="local-ap-action" type="button" data-act="createap">创建专用热点</button>
     <button class="button pale" data-dc-id="local-ap-qr" type="button" data-act="shareap" hidden>连接二维码</button>
   </section>
@@ -736,7 +736,7 @@
     <button class="button solid" type="button" data-dc-id="hotspot-apply" data-act="apply" hidden>应用并重连</button>
     <div class="separate stack" data-dc-id="hotspot-inspection">
       <button type="button" class="button pale" data-dc-id="hotspot-precheck" data-act="precheck">热点桥接预检</button>
-      <span class="small" data-dc-id="hotspot-precheck-note">预检仅查看状态。测试专用热点时先用 Root 创建热点，无需断开隧道。</span>
+      <span class="small" data-dc-id="hotspot-precheck-note">启动专用热点会自动检查。这里可以单独查看诊断结果。</span>
     </div>
   </section>
   <section class="card" data-dc-id="hotspot-devices">
@@ -824,8 +824,8 @@
   <section class="sheet-body" data-dc-id="sheet-createap" data-sheet="createap" hidden>
     <p>默认仅本地通信。画板使用演示数据，请勿填写真实密码。</p>
     <div class="stack saved">
-      <label><input type="checkbox" data-dc-id="local-ap-root" checked> 使用 Root 指定名称和密码</label>
-      <span class="small" data-dc-id="local-ap-root-hint">若系统改写名称或密码，热点将停止。</span>
+      <label><input type="checkbox" data-dc-id="local-ap-root" checked> 启动后自动桥接</label>
+      <span class="small" data-dc-id="local-ap-root-hint">仅使用 Root。检查通过后自动连接，已连接的隧道会重连一次。仅限隔离测试网。</span>
       <label class="stack">热点名称<input data-dc-id="local-ap-ssid" type="text" autocomplete="off" value="DroidLAN-Demo"></label>
       <label class="stack">热点密码<input data-dc-id="local-ap-pass" type="password" autocomplete="new-password" value="LocalExample47"></label>
       <label><input type="checkbox" data-dc-id="local-ap-show"> 显示密码</label>
@@ -1071,36 +1071,43 @@
   let runningTunnel = savedTunnel()
   let hotspot=false, runningHotspot=false, dedicated=false, localRun=false, bindingLost=false
   const pending = () => settings.connected && (runningTunnel!==savedTunnel()||hotspot!==runningHotspot||bindingLost)
-  let localAp=false, rememberedAp=null
+  let localAp=false, rememberedAp=null, bridgeIssue=''
   const localName=part('local-ap-ssid'),localKey=part('local-ap-pass')
-  const rootAp=part('local-ap-root')
-  const rootHint=()=>label('local-ap-root-hint',rootAp.checked?'若系统改写名称或密码，热点将停止。':'系统模式可能重新分配名称和密码，请以连接二维码为准。')
-  rootAp.addEventListener('change',rootHint)
+  const autoBridge=part('local-ap-root')
+  const bridgeHint=()=>label('local-ap-root-hint',autoBridge.checked?'仅使用 Root。检查通过后自动连接，已连接的隧道会重连一次。仅限隔离测试网。':'仅使用 Root。只开本地热点，手机隧道保持原状。')
+  autoBridge.addEventListener('change',bridgeHint)
   part('local-ap-show').addEventListener('change',e=>{localKey.type=e.target.checked?'text':'password'})
   function renderLocalAp(){
     label('local-ap-state',localAp?'运行中 · 演示':'已关闭')
-    label('local-ap-detail',localAp?localName.value+' · '+part('local-ap-band').value+' · WPA2 · '+(rootAp.checked?'Root':'系统')+(localRun&&!bindingLost?' · 专用桥接':' · 仅本地通信'):'默认用 Root 指定名称和密码。启动后可单独使用，也可在隔离测试网启用桥接。')
+    label('local-ap-detail',localAp?localName.value+' · '+part('local-ap-band').value+' · WPA2 · Root'+(bridgeIssue?' · 未桥接 · '+bridgeIssue:localRun&&!bindingLost?' · 专用桥接':' · 仅本地通信'):'通过 Root 创建，默认自动桥接。请等桥接就绪后再连接终端。')
     const button=part('local-ap-action')
     button.dataset.act=localAp?'stopap':'createap'
     button.disabled=!localAp&&((hotspot&&!dedicated)||(runningHotspot&&!localRun))
     button.textContent=localAp?'停止专用热点':'创建专用热点'
     button.className=localAp?'button red':'button solid'
     part('local-ap-qr').hidden=!localAp
-    part('hotspot-toggle').disabled=localAp&&!rootAp.checked&&!hotspot
     label('local-ap-name',localAp?localName.value:'')
     label('local-ap-password',localAp?localKey.value:'')
     part('local-ap-code').hidden=localName.value!=='DroidLAN-Demo'||localKey.value!=='LocalExample47'
-    label('hotspot-detail',bindingLost?'热点预约已失效。请创建 Root 专用热点，再检查并重连。':localAp&&!localRun?(rootAp.checked?'准备桥接时，请等隔离检查通过后再让终端扫码接入。':'系统模式只用于本地通信。请使用 Root 创建专用热点后再启用桥接。'):'每台终端独立获取家庭 DHCP 租约，使用家庭网关和 DNS。手机的分流设置只影响手机。')
+    label('hotspot-detail',bridgeIssue?'请解决上方提示的问题后重试。':bindingLost?'原热点已停止，请创建 Root 专用热点。':localAp&&!localRun?'打开开关可将当前 Root 专用热点接入隔离测试网。':'每台终端独立获取家庭 DHCP 租约，使用家庭网关和 DNS。手机的分流设置只影响手机。')
   }
   function bridgeBlock(){
-    if(localAp&&!rootAp.checked||dedicated&&!localAp)return '请先通过 Root 创建专用热点。'
+    if(dedicated&&!localAp)return '请先通过 Root 创建专用热点。'
     if(!localAp&&document.body.dataset.start==='traffic')return '暂不能桥接 · 系统热点 BPF 卸载已启用'
     if(home||settings.uplink==='Studio Wi-Fi'||(scene==='overlap'&&!settings.uplink))return '暂不能桥接 · 请使用蜂窝网络'
     return ''
   }
+  function bridgeDedicated(){
+    bridgeIssue=bridgeBlock()
+    if(bridgeIssue){updateSettings();return}
+    hotspot=dedicated=true
+    tunnel(true)
+    eventLine('Root 专用热点桥接已就绪')
+    notify('桥接已就绪，可以连接终端')
+  }
   function saveHotspot(enabled){
     hotspot=enabled
-    dedicated=enabled&&localAp&&rootAp.checked
+    dedicated=enabled&&localAp
     updateSettings()
     if(pending())open('apply')
     else notify('热点桥接设置已保存')
@@ -1194,11 +1201,13 @@
     renderLocalAp()
     const refused=runningHotspot&&(settings.uplink==='Studio Wi-Fi'||(!localRun&&document.body.dataset.start==='traffic'))
     const activeHotspot=runningHotspot&&!refused&&!bindingLost
-    part('local-ap-qr').disabled=(dedicated||localRun)&&!activeHotspot
+    part('local-ap-qr').disabled=!!bridgeIssue||(dedicated||localRun)&&!activeHotspot
     const bridgeStatus=bindingLost?'已隔离 · 需要重连':refused?'已拒绝桥接 · '+(settings.uplink==='Studio Wi-Fi'?'请使用蜂窝网络':'系统热点 BPF 卸载已启用'):activeHotspot?'已桥接 · wlan0':settings.connected?'未桥接':hotspot?'连接隧道后检查热点':'已关闭'
     part('hotspot-toggle').checked=hotspot
     label('hotspot-status',bridgeStatus+(settings.connected&&hotspot!==runningHotspot?' · 重连后'+(hotspot?'启用':'关闭'):''))
-    part('hotspot-apply').hidden=!settings.connected||(hotspot===runningHotspot&&!bindingLost)
+    part('hotspot-apply').hidden=!bridgeIssue&&(!settings.connected||(hotspot===runningHotspot&&!bindingLost)||(bindingLost&&!localAp&&dedicated))
+    part('hotspot-apply').dataset.act=bridgeIssue?'retryap':'apply'
+    label('hotspot-apply',bridgeIssue?'重试桥接':'应用并重连')
     part('hotspot-empty').hidden=activeHotspot
     part('hotspot-clients').hidden=!activeHotspot
     part('hotspot-limit').hidden=!hotspot&&!runningHotspot
@@ -1490,9 +1499,8 @@
       localName.value=rememberedAp?.name??localName.defaultValue
       localKey.value=rememberedAp?.key??localKey.defaultValue
       part('local-ap-band').selectedIndex=rememberedAp?.band??0
-      rootAp.disabled=dedicated||localRun
-      rootAp.checked=rootAp.disabled||(rememberedAp?.root??true)
-      rootHint()
+      autoBridge.checked=rememberedAp?.bridge??true
+      bridgeHint()
       part('local-ap-forget').hidden=!rememberedAp
       part('local-ap-show').checked=false;localKey.type='password'
       if(act==='forgetap')return
@@ -1502,12 +1510,17 @@
         notify('名称最多 32 字节，密码需要 8–63 个可打印 ASCII 字符。',drawer);return
       }
       if(act!=='endap')rememberedAp={name:localName.value,key:localKey.value,band:part('local-ap-band').selectedIndex,
-        root:rootAp.disabled?(rememberedAp?.root??true):rootAp.checked}
+        bridge:autoBridge.checked}
       if(act==='saveap'){drawer.close();notify('专用热点配置已保存');return}
       localAp=act==='startap'
+      drawer.close()
+      bridgeIssue=''
       if(!localAp){localName.value='';localKey.value='';bindingLost=localRun}
-      drawer.close();updateSettings();return
+      else if(autoBridge.checked){bridgeDedicated();return}
+      else if(dedicated){dedicated=hotspot=false}
+      updateSettings();return
     }
+    if(act==='retryap'){bridgeDedicated();return}
     if(act==='precheck'||(act==='allow-hotspot'&&bridgeBlock())){
       label('precheck-status',bridgeBlock()||(localAp?'已匹配本次 Root 专用热点。连接时仍需核实蜂窝出口与双向隔离。':'未发现预检阻塞项，接入时还需检查隔离能力。'))
       open('precheck')
@@ -1565,6 +1578,7 @@
   part('hotspot-toggle').addEventListener('change',e=>{
     e.target.checked=hotspot
     if(hotspot)saveHotspot(false)
+    else if(localAp)bridgeDedicated()
     else open('hotspot')
   })
   part('configuration').addEventListener('change',e=>{

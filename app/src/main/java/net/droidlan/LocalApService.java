@@ -80,19 +80,19 @@ public class LocalApService extends Service {
     static void changed(){if(listener!=null)listener.run();}
 
     // Credentials never enter an Intent, a Bundle, a log, a notification or profile storage.
-    static void request(Context context,Config config,boolean root){
+    static void request(Context context,Config config,boolean autoBridge){
         if(Build.VERSION.SDK_INT<37){failure="自定义专用热点需要 Android 17 或更高版本。";changed();return;}
-        enqueue(context,config,root);
+        enqueue(context,config,autoBridge);
     }
-    static void enqueue(Context context,Config config,boolean root){
+    static void enqueue(Context context,Config config,boolean autoBridge){
         if(current!=null)return;
         if(!config.problem().isEmpty()){failure=config.problem();changed();return;}
         Profile p=new Profile(context);
         Profile live=TunnelService.effective(p);
-        if(p.hotspot&&(!root||!p.localBridge)||live.hotspot&&(!root||!live.localBridge)){
+        if(p.hotspot&&!p.localBridge||live.hotspot&&!live.localBridge){
             failure="请先停用家庭桥接并完成待应用的重连。";changed();return;
         }
-        failure="";current=new Session(config,root);
+        failure="";current=new Session(config,p.id,autoBridge);
         try{
             context.startForegroundService(new Intent(context,LocalApService.class));
         }catch(RuntimeException unavailable){
@@ -108,53 +108,92 @@ public class LocalApService extends Service {
         context.stopService(new Intent(context,LocalApService.class));
     }
 
-    // A cancelled request can still receive onStarted. Its reservation must be
-    // closed without disturbing a subsequent request or the system's hotspot.
+    static void cancelPendingBridge(){
+        Session s=current;
+        if(s!=null&&s.pending){
+            s.probe=null;
+            s.result("已取消自动桥接。");
+        }
+    }
+
     static final class Session {
-        Config config;
-        final boolean root;
-        private Runnable close;
+        final Config config;
+        final String profileId;
+        private RootApClient client;
         private Runnable ended;
         private String securityLabel="";
         private volatile String owner="";
-        private Thread worker;
-        private String changedFields="";
-        Session(Config config,boolean root){this.config=config;this.root=root;}
-        boolean active(){return close!=null&&!securityLabel.isEmpty();}
+        private Thread worker,probe;
+        boolean pending;
+        String bridgeError="";
+        Session(Config config,String profileId,boolean autoBridge){
+            this.config=config;this.profileId=profileId;pending=autoBridge;
+        }
+        boolean active(){return !owner.isEmpty();}
         String securityLabel(){return securityLabel;}
-        String changedFields(){return changedFields;}
         void startRoot(String apk,Runnable ready){
-            RootApClient client=new RootApClient(apk,config,(label,id)->{
+            client=new RootApClient(apk,config,(label,id)->{
                 if(this!=current)return;
-                securityLabel=label;
-                owner=id;
+                started(label,id);
                 ready.run();
-                changed();
             },this::finish);
-            close=client::stop;
             worker=new Thread(client,"root-ap");
             worker.start();
         }
-        void started(Runnable release,SoftApConfiguration actual){
-            if(this!=current){release.run();return;}
-            String mismatch=config.radioProblem(actual);
-            Config issued=mismatch.isEmpty()?Config.issued(actual.getWifiSsid(),actual.getPassphrase(),config.band):null;
-            close=release;
-            if(!mismatch.isEmpty()){finish("系统返回的"+mismatch+"，已停止。");return;}
-            if(issued==null){finish("无法读取有效的热点名称或密码，已停止。");return;}
-            boolean nameChanged=!config.name.equals(issued.name);
-            boolean passwordChanged=!config.password.equals(issued.password);
-            if(nameChanged||passwordChanged)changedFields=nameChanged?(passwordChanged?"名称和密码":"名称"):"密码";
-            config=issued;
-            securityLabel=actual.getSecurityType()==SoftApConfiguration.SECURITY_TYPE_WPA3_SAE_TRANSITION
-                    ?"WPA2/WPA3":"WPA2";
+        void started(String label,String id){
+            if(this!=current)return;
+            securityLabel=label;
+            owner=id;
             changed();
+        }
+        private void result(String error){
+            pending=false;
+            bridgeError=error;
+            changed();
+        }
+        // One read-only probe per request. The native session still verifies the
+        // reservation and both directions of isolation before admitting clients.
+        void bridge(Context context,String target){
+            if(this!=current||!active()||probe!=null)return;
+            Context app=context.getApplicationContext();
+            if(!target.equals(Profile.selected(app))){result("隧道配置已切换，请重新启用桥接。");return;}
+            pending=true;bridgeError="";changed();
+            String token=owner;
+            Handler main=new Handler(Looper.getMainLooper());
+            probe=new Thread(()->{
+                Thread request=Thread.currentThread();
+                String issue=HotspotCheck.localProblem(app,token);
+                main.post(()->{
+                    if(current!=this||probe!=request||!token.equals(owner))return;
+                    probe=null;
+                    if(!issue.isEmpty()){result(issue);return;}
+                    applyBridge(app,target);
+                });
+            },"local-ap-bridge");
+            probe.start();
+        }
+        private void applyBridge(Context app,String target){
+            Profile p=new Profile(app);
+            if(!p.id.equals(target)){result("隧道配置已切换，请重新启用桥接。");return;}
+            String invalid=TunnelService.connectionProblem(app,p);
+            if(!invalid.isEmpty()){result(invalid);return;}
+            boolean reconnect=TunnelService.busy;
+            if(TunnelService.checking||TunnelService.restarting||
+                    reconnect&&!TunnelService.waiting&&TunnelService.address.isEmpty()){
+                result("隧道正在切换，请稍后重试。");return;
+            }
+            if(!p.localBridge&&!p.saveBridge(true,true)){result("热点设置保存失败。");return;}
+            try{
+                TunnelService.send(app,reconnect?TunnelService.RECONNECT:TunnelService.START);
+                result("");
+            }catch(RuntimeException unavailable){
+                result("无法启动隧道，请在应用前台重试。");
+            }
         }
         void finish(String cause){
             if(this!=current)return;
             owner="";current=null;failure=cause;
-            Runnable release=close;close=null;
-            if(release!=null)release.run();
+            if(client!=null)client.stop();
             if(ended!=null)ended.run();
             changed();
         }
@@ -167,7 +206,7 @@ public class LocalApService extends Service {
         if(s==null||id.isEmpty()||!s.owner.equals(id)){done.run();return;}
         s.finish("");
         new Thread(()->{
-            try{s.worker.join(4000);}catch(InterruptedException e){Thread.currentThread().interrupt();}
+            try{if(s.worker!=null)s.worker.join(4000);}catch(InterruptedException e){Thread.currentThread().interrupt();}
             done.run();
         },"ap-release").start();
     }
@@ -203,13 +242,19 @@ public class LocalApService extends Service {
         final Session s=owned=current;
         s.ended=()->{handler.removeCallbacks(timeout);stopForeground(STOP_FOREGROUND_REMOVE);stopSelf();};
         try{
-            foreground(s.root?"正在通过 Root 创建专用热点":"正在请求仅本地热点");
+            foreground("正在通过 Root 创建专用热点");
             handler.postDelayed(timeout,30000);
             startRadio(s,()->{
                 handler.removeCallbacks(timeout);
-                foreground("仅本地连接 · 点击查看连接二维码");
+                foreground("Root 专用热点已启动 · 点击查看桥接状态");
+                if(s.pending)s.bridge(this,s.profileId);
+                else if(s.bridgeError.isEmpty()&&s.profileId.equals(Profile.selected(this))){
+                    Profile p=new Profile(this);
+                    if(p.localBridge&&!p.saveBridge(false,false))s.result("热点设置保存失败。");
+                    else changed();
+                }
             });
-        }catch(SecurityException denied){s.finish("系统拒绝启动，请检查附近设备权限及热点限制。");}
+        }catch(SecurityException denied){s.finish("系统拒绝启动，请检查 Root 授权及热点限制。");}
         catch(IllegalArgumentException invalid){s.finish("系统不接受当前热点参数，请检查名称、密码和频段。");}
         catch(RuntimeException refused){s.finish("系统无法创建专用热点，请检查是否有其他热点正在运行。");}
         return START_NOT_STICKY;
@@ -225,27 +270,7 @@ public class LocalApService extends Service {
     }
 
     void startRadio(Session s,Runnable ready){
-        if(s.root){s.startRoot(getApplicationInfo().sourceDir,ready);return;}
-        SoftApConfiguration request=s.config.radio(SoftApConfiguration.SECURITY_TYPE_WPA2_PSK);
-        getSystemService(WifiManager.class).startLocalOnlyHotspotWithConfiguration(
-                request,getMainExecutor(),new WifiManager.LocalOnlyHotspotCallback(){
-            @Override public void onFailed(int code){s.finish(reason(code));}
-            @Override public void onStopped(){s.finish("系统已停止专用热点。");}
-            @Override public void onStarted(WifiManager.LocalOnlyHotspotReservation reservation){
-                Runnable release=()->{
-                    try{reservation.close();}
-                    catch(RuntimeException e){if(current==null)failure="未能确认释放热点，请检查系统 Wi-Fi 状态。";}
-                };
-                if(current!=s){release.run();return;}
-                try{
-                    s.started(release,reservation.getSoftApConfiguration());
-                    if(s.active())ready.run();
-                }catch(RuntimeException e){
-                    if(!s.active())release.run();
-                    s.finish("无法核对系统返回的热点参数，已取消启动。");
-                }
-            }
-        });
+        s.startRoot(getApplicationInfo().sourceDir,ready);
     }
 
     @Override public void onDestroy(){

@@ -1,5 +1,6 @@
 package net.droidlan;
 
+import android.content.Context;
 import java.io.*;
 import java.nio.charset.StandardCharsets;
 import java.util.concurrent.TimeUnit;
@@ -22,12 +23,14 @@ final class HotspotCheck {
     static JSONObject read(MainActivity a,boolean clients){
         return read(a,clients,clients?"":LocalApService.ownerId());
     }
-    private static JSONObject read(MainActivity a,boolean clients,String owner){
+    private static JSONObject read(Context a,boolean clients,String owner){
         Process proc=null;
         try{
             boolean local=!clients&&!owner.isEmpty();
             String cmd=clients?CMD_CLIENTS:local?CMD_LOCAL:CMD_SHARED;
-            String payload=a.getApplicationInfo().nativeLibraryDir+"\n"+liveGuard()+(local?" "+owner:"")+"\n";
+            // A newly created AP must not borrow the previous reservation's filter token.
+            int guard=local&&!boundTo(owner)?0:liveGuard();
+            String payload=a.getApplicationInfo().nativeLibraryDir+"\n"+guard+(local?" "+owner:"")+"\n";
             proc=new ProcessBuilder("su","-c",cmd).start();
             try(OutputStream out=proc.getOutputStream()){
                 out.write(payload.getBytes(StandardCharsets.UTF_8));
@@ -45,6 +48,14 @@ final class HotspotCheck {
         }finally{
             if(proc!=null&&proc.isAlive())proc.destroyForcibly();
         }
+    }
+
+    static String localProblem(Context context,String owner){
+        JSONObject result=read(context,false,owner);
+        if(result==null)return "未取得检查结果，请检查 Root 授权。";
+        if("candidate".equals(result.optString("Status")))return "";
+        String reason=result.optString("Reason");
+        return reason.isEmpty()?"无法确认当前热点的隔离条件。":reason;
     }
 
     private static void refuse(MainActivity a,String reason,Runnable retry){
@@ -121,9 +132,7 @@ final class HotspotCheck {
         LocalApService.Session session=LocalApService.session();
         String owner=LocalApService.ownerId();
         Runnable retry=()->inspectMode(a,local,proceed);
-        if(session!=null&&!session.root){
-            refuse(a,"系统模式的专用热点只支持本地通信。请停止后改用 Root 创建。",retry);
-        }else if(local&&owner.isEmpty()){
+        if(local&&owner.isEmpty()){
             refuse(a,session==null?"请先创建 Root 专用热点，再连接隧道。":"请等待 Root 专用热点启动后再试。",retry);
         }else if(!local&&session!=null){
             refuse(a,"当前配置使用系统共享热点。请先停止专用热点，或关闭桥接后重新启用专用模式。",retry);

@@ -30,6 +30,7 @@ import static org.robolectric.Shadows.shadowOf;
 public final class LiveSettingsTest {
     private ActivityController<MainActivity> ui;
     private ServiceController<TunnelService> service;
+    private ServiceController<LocalApService> radio;
     private Profile p;
     private MainActivity a;
     private int seq;
@@ -142,6 +143,7 @@ public final class LiveSettingsTest {
             if(busy){call(STOP);waitFor(()->!busy);}
             service.destroy();
         }
+        if(radio!=null)radio.destroy();
         if(ui!=null){LocalApService.stop(a);ui.close();}
         clear();
     }
@@ -201,24 +203,32 @@ public final class LiveSettingsTest {
         }finally{java.nio.file.Files.deleteIfExists(file);}
     }
 
-    private void rootAp()throws Exception{
-        LocalApService.enqueue(a,new LocalApService.Config("  test$;屋  ","  \\a$; b!  ",2),true);
-        assertNotNull(shadowOf(a.getApplication()).getNextStartedService());
-        LocalApService.session().startRoot("/data/app/fake/base.apk",()->{});
+    private java.nio.file.Path fixture(String name){
+        return java.nio.file.Paths.get(System.getenv("DROIDLAN_TEST_SSID_FILE")+"."+name);
+    }
+    private void rootAp(boolean auto)throws Exception{
+        java.nio.file.Files.deleteIfExists(fixture("local-count"));
+        LocalApService.enqueue(a,new LocalApService.Config("  test$;屋  ","  \\a$; b!  ",2),auto);
+        Intent request=shadowOf(a.getApplication()).getNextStartedService();
+        assertNotNull(request);assertNull(request.getExtras());
+        radio=Robolectric.buildService(LocalApService.class).create();
+        radio.get().onStartCommand(request,0,1);
         waitFor(()->!LocalApService.ownerId().isEmpty());
+    }
+    private void awaitBridge()throws Exception{
+        waitFor(()->shadowOf(a.getApplication()).peekNextStartedService()!=null);
+        AlertDialog dialog=ShadowAlertDialog.getLatestAlertDialog();
+        assertTrue(dialog==null||!dialog.isShowing());
+        assertEquals(1,java.nio.file.Files.readAllLines(fixture("local-count")).size());
+        assertTrue(new Profile(a).localBridge);
+        assertFalse(view(a,"连接二维码").isEnabled());
     }
     private void connectDedicated(int endpoint)throws Exception{
         start(endpoint);
-        rootAp();
         view(a,"热点桥接").performClick();
-        assertTrue(view(a,"启用热点桥接").isEnabled());
-        view(a,"启用热点桥接").performClick();sheet("允许并启用");
-        waitFor(()->hasSheet("应用并重连"));
-        assertTrue(new Profile(a).localBridge);
+        rootAp(true);
+        awaitBridge();
         assertFalse(effective(p).localBridge);
-        assertFalse(view(a,"连接二维码").isEnabled());
-        sheet("应用并重连");
-        waitFor(()->shadowOf(a.getApplication()).peekNextStartedService()!=null);
         deliver(RECONNECT);
         waitFor(()->!restarting&&hotspotReport.contains("root-test")&&!address.isEmpty());
         a.refresh();view(a,"192.168.123.66");
@@ -226,6 +236,83 @@ public final class LiveSettingsTest {
         assertTrue(effective(p).localBridge);
         assertFalse(ownerChanged(new Profile(a)));
         assertFalse(logs().contains("1234:56789"));
+    }
+    @Test public void dedicatedAutoConnectsFromIdleAfterRotation()throws Exception{
+        start(22);call(STOP);waitFor(()->!busy);
+        view(a,"热点桥接").performClick();
+        rootAp(true);
+        ui.recreate();a=ui.get();
+        awaitBridge();deliver(START);
+        waitFor(()->hotspotReport.contains("root-test")&&!address.isEmpty());
+        assertTrue(boundTo(LocalApService.ownerId()));
+        assertNull(shadowOf(a.getApplication()).peekNextStartedService());
+        assertTrue(((android.widget.Switch)view(a,"启用热点桥接")).isChecked());
+    }
+    @Test public void localOnlySkipsProbeAndCanEnableOnce()throws Exception{
+        start(22);view(a,"热点桥接").performClick();
+        p.saveBridge(true,true);
+        rootAp(false);
+        assertFalse(new Profile(a).hotspot);
+        assertFalse(java.nio.file.Files.exists(fixture("local-count")));
+        assertNull(shadowOf(a.getApplication()).peekNextStartedService());
+        assertTrue(view(a,"连接二维码").isEnabled());
+        view(a,"启用热点桥接").performClick();
+        awaitBridge();deliver(RECONNECT);
+        waitFor(()->!restarting&&hotspotReport.contains("root-test")&&!address.isEmpty());
+    }
+    @Test public void rejectedAutoBridgeKeepsLeaseAndCanRetry()throws Exception{
+        start(22);view(a,"热点桥接").performClick();
+        String original=address;
+        java.nio.file.Path probe=fixture("local-probe");
+        try{
+            java.nio.file.Files.write(probe,new org.json.JSONObject().put("Status","waiting")
+                    .put("Reason","接口尚未就绪").toString().getBytes("UTF-8"));
+            rootAp(true);
+            waitFor(()->!LocalApService.session().pending);
+            assertEquals("接口尚未就绪",LocalApService.session().bridgeError);
+            assertFalse(view(a,"连接二维码").isEnabled());
+            assertEquals(original,address);assertFalse(new Profile(a).hotspot);
+            assertNull(shadowOf(a.getApplication()).peekNextStartedService());
+        }finally{java.nio.file.Files.deleteIfExists(probe);}
+        java.nio.file.Files.deleteIfExists(fixture("local-count"));
+        view(a,"重试桥接").performClick();
+        awaitBridge();deliver(RECONNECT);
+        waitFor(()->!restarting&&hotspotReport.contains("root-test"));
+    }
+    @Test public void switchingProfilesDuringProbeDoesNotGrantNewProfile()throws Exception{
+        start(22);
+        Profile other=Profile.fresh(a);other.generate();
+        other.v[0]="203.0.113.25";other.v[1]=p.v[1];other.save();
+        LocalApService.enqueue(a,new LocalApService.Config("Demo","12345678",1),true);
+        shadowOf(a.getApplication()).getNextStartedService();
+        LocalApService.Session session=LocalApService.session();
+        session.started("WPA2","1234:56789");session.bridge(a,p.id);
+        Profile.publish(a,Arrays.asList(p.id,other.id),other.id);
+        waitFor(()->!session.pending);
+        assertTrue(session.bridgeError.contains("配置已切换"));
+        assertFalse(new Profile(a).hotspot);assertFalse(new Profile(a,p.id).hotspot);
+        assertNull(shadowOf(a.getApplication()).peekNextStartedService());
+        assertEquals(p.id,effective(other).id);
+    }
+    @Test public void stoppingRadioBeforeDispatchPreservesPhone()throws Exception{
+        start(22);view(a,"热点桥接").performClick();
+        String original=address;
+        rootAp(true);awaitBridge();
+        LocalApService.stop(a);
+        deliver(RECONNECT);
+        assertFalse(restarting);assertFalse(effective(p).hotspot);
+        assertEquals(original,address);
+        assertTrue(logs().contains("已取消本次连接"));
+    }
+    @Test public void pendingProbeCannotRestartStoppedTunnel()throws Exception{
+        start(22);
+        LocalApService.enqueue(a,new LocalApService.Config("Demo","12345678",1),true);
+        shadowOf(a.getApplication()).getNextStartedService();
+        LocalApService.Session session=LocalApService.session();
+        session.started("WPA2","1234:56789");session.bridge(a,p.id);
+        call(STOP);waitFor(()->!busy);
+        assertFalse(session.pending);assertFalse(new Profile(a).hotspot);
+        assertNull(shadowOf(a.getApplication()).peekNextStartedService());
     }
     @Test public void dedicatedSwitchKeepsPhoneAndReleasesReservation()throws Exception{
         connectDedicated(22);
@@ -262,7 +349,7 @@ public final class LiveSettingsTest {
         assertFalse(qr.isShowing());
         assertFalse(view(a,"连接二维码").isEnabled());
         assertNull(find(a.getWindow().getDecorView(),"192.168.123.66"));
-        view(a,"应用并重连").performClick();sheet("应用并重连");
+        view(a,"应用并重连").performClick();
         waitFor(()->shadowOf(a.getApplication()).peekNextStartedService()!=null);
         deliver(RECONNECT);
         waitFor(()->!restarting&&hotspotReport.contains("root-test")&&!address.isEmpty());

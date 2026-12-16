@@ -52,6 +52,7 @@ public final class MainActivity extends Activity {
         }
     }
     private final Runnable repaint=this::refresh;
+    private final Runnable apChanged=()->{profile.readBridge();refresh();};
     @Override protected void onCreate(Bundle state){
         ui=new Palette(this);
         setTheme(ui.dark?R.style.AppThemeDark:R.style.AppTheme);
@@ -139,14 +140,14 @@ public final class MainActivity extends Activity {
         }
     }
     @Override protected void onStart(){
-        super.onStart();listener=repaint;LocalApService.listener=repaint;homeWatch.listen(repaint);
+        super.onStart();listener=repaint;LocalApService.listener=apChanged;homeWatch.listen(repaint);
         if(traffic!=null)traffic.attach();
-        refresh();
+        apChanged.run();
     }
     @Override protected void onPause(){if(wizard!=null)wizard.persist();super.onPause();}
     @Override protected void onStop(){
         if(traffic!=null)traffic.unlisten();
-        if(LocalApService.listener==repaint)LocalApService.listener=null;
+        if(LocalApService.listener==apChanged)LocalApService.listener=null;
         homeWatch.remove(repaint);if(listener==repaint)listener=null;super.onStop();
     }
     @Override public void onBackPressed(){
@@ -493,15 +494,9 @@ public final class MainActivity extends Activity {
         else if(!wg&&!p.valid())selectSection(false);
     }
     boolean canApply(Profile target){
-        if(!target.valid()||target.publicKey().isEmpty()){
-            toast("目标配置不完整，保留当前连接");return false;
-        }
-        try{RouteRules.resolver(this,target);}
-        catch(java.io.IOException missing){toast(missing.getMessage());return false;}
-        if(Profile.ipv4(target.v[0])&&RouteRules.contains(RouteRules.network(target,this),target.v[0])){
-            toast("公网入口与 WireGuard 网段冲突，保留当前连接");return false;
-        }
-        return true;
+        String problem=TunnelService.connectionProblem(this,target);
+        if(problem.isEmpty())return true;
+        toast(problem);return false;
     }
     void confirmApply(){
         Sheet dialog=sheet("应用隧道配置？");
@@ -522,12 +517,7 @@ public final class MainActivity extends Activity {
         getSystemService(ClipboardManager.class).setPrimaryClip(ClipData.newPlainText(name,s));toast("已复制"+name);
     }
     void toast(String s){Toast.makeText(this,s,Toast.LENGTH_SHORT).show();}
-    void service(String a){
-        Intent i=new Intent(this,TunnelService.class).setAction(a);
-        if((a.equals(START)||a.equals(RECONNECT))&&new Profile(this).localBridge)
-            i.putExtra("apOwner",LocalApService.ownerId());
-        if(a.equals(START)||a.equals(CHECK))startForegroundService(i);else startService(i);
-    }
+    void service(String action){TunnelService.send(this,action);}
     void toggle(){
         if(atHome()){dashboard.identify();return;}
         if((!busy||waiting)&&!HomeWatch.warning(homeWatch.state).isEmpty()){homeWatch.refresh();return;}
@@ -574,7 +564,6 @@ public final class MainActivity extends Activity {
     @Override public void onRequestPermissionsResult(int code,String[] perms,int[] results){
         super.onRequestPermissionsResult(code,perms,results);if(code==17&&!busy)checkedStart();
         if(code==TrafficPanel.NOTIFICATIONS&&traffic!=null)traffic.begin();
-        if(code==LocalApPanel.NEARBY&&hotspot!=null)hotspot.local.permissionResult(results);
     }
     void refresh(){
         if(isDestroyed()||wizard!=null)return;

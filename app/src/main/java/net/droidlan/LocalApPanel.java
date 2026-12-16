@@ -1,6 +1,5 @@
 package net.droidlan;
 
-import android.Manifest;
 import android.graphics.*;
 import android.net.wifi.SoftApConfiguration;
 import android.os.Build;
@@ -17,15 +16,13 @@ import java.util.concurrent.Executors;
 import java.util.function.Consumer;
 import static net.droidlan.LocalApService.Config;
 
-/** Root keeps the requested credentials. The system-managed path is opt-in. */
+/** The creation form always uses the verified Root reservation. */
 final class LocalApPanel {
-    static final int NEARBY=84;
     private static final Executor settingsIO=Executors.newSingleThreadExecutor();
     private final MainActivity a;
     private final TextView state,detail,primary,share;
     private final boolean wifi;
     private LocalApService.Session displayed;
-    private Config pending;
     private Sheet credentials;
     private boolean localBridge;
     JSONObject inventory;
@@ -50,9 +47,11 @@ final class LocalApPanel {
     }
     void refresh(boolean systemBridge,boolean localBridge,boolean bridgeReady,boolean ownerChanged){
         this.localBridge=localBridge;
-        share.setEnabled(!localBridge||bridgeReady);
-        if(!share.isEnabled()&&credentials!=null)credentials.dialog.dismiss();
         LocalApService.Session session=LocalApService.session();
+        boolean pending=session!=null&&session.pending;
+        boolean blocked=session!=null&&!session.bridgeError.isEmpty();
+        share.setEnabled(!pending&&!blocked&&(!localBridge||bridgeReady));
+        if(!share.isEnabled()&&credentials!=null)credentials.dialog.dismiss();
         if(displayed!=session){
             if(credentials!=null)credentials.dialog.dismiss();
             displayed=session;inventory=null;reading=false;
@@ -65,38 +64,33 @@ final class LocalApPanel {
         primary.setText(active?"停止专用热点":session!=null?"取消启动":"创建专用热点");
         primary.setBackground(a.bg(session==null?a.ui.primary:a.ui.negativeBg,13,0));
         primary.setTextColor(session==null?Color.WHITE:a.ui.negative);
-        state.setText(active?"运行中":session!=null?"启动中":"已关闭");
+        state.setText(active?(pending?"检查中":"运行中"):session!=null?"启动中":"已关闭");
         state.setTextColor(active?a.ui.positive:a.ui.sub);
         String note;
         if(session!=null){
             note=session.config.name+"  ·  "+session.config.bandLabel()+(active?"  ·  "+session.securityLabel():"")
-                    +(session.root?"  ·  Root":"  ·  系统");
-            if(localBridge&&session.root){
+                    +"  ·  Root";
+            if(active&&pending)note+="\n正在检查热点身份和隔离条件，请稍候。";
+            else if(blocked)note+="\n未桥接 · "+session.bridgeError;
+            else if(localBridge){
                 if(bridgeReady)note+="\n桥接已就绪。已连接的终端请重连 Wi-Fi 获取新地址。";
-                else if(ownerChanged)note+="\n请重新确认热点，待隔离就绪后再扫码。";
+                else if(ownerChanged)note+="\n正在等待重新连接，待隔离就绪后再扫码。";
                 else note+="\n桥接尚未就绪，暂勿连接终端。";
-            }else if(!localBridge&&session.root&&active){
-                note+="\n仅本地通信。需要桥接时请使用下方开关。";
-            }else{
-                note+="\n仅本地通信，未接入家庭网络，不共享移动数据。";
-            }
-            if(!session.changedFields().isEmpty())
-                note+="\n系统已重新分配"+session.changedFields()+"，请使用「连接二维码」里的实际信息。";
+            }else if(active)note+="\n仅本地通信。需要桥接时请使用下方开关。";
         }else if(Build.VERSION.SDK_INT<37)note="自定义名称和密码需要 Android 17 或更高版本。";
         else if(!wifi)note="此设备没有可用的 Wi-Fi 功能。";
         else if(systemBridge)note="请先停用家庭桥接并完成待应用的重连。";
-        else if(localBridge)note="请用 Root 创建专用热点，再确认并应用重连。";
-        else note="默认使用 Root 指定名称和密码。启动后可单独使用，也可在隔离测试网启用桥接。";
+        else note="通过 Root 创建，默认自动桥接。请等桥接就绪后再连接终端。";
         boolean failed=session==null&&!LocalApService.failure.isEmpty();
         detail.setText(failed?LocalApService.failure+"\n"+note:note);
-        detail.setTextColor(failed?a.ui.caution:a.ui.sub);
+        detail.setTextColor(failed||blocked?a.ui.caution:a.ui.sub);
     }
     private void action(){
         LocalApService.Session s=LocalApService.session();
         if(s==null){configure();return;}
         if(!s.active()){LocalApService.stop(a);return;}
         String message=localBridge
-                ?"终端会断开，手机隧道保持连接。重新创建热点后需要再次确认桥接。"
+                ?"终端会断开，手机隧道保持连接。"
                 :"已连接的终端将断开。手机的家庭隧道保持原状。";
         a.confirm("停止专用热点？",message,"取消","停止热点",()->{
             if(s==LocalApService.session())LocalApService.stop(a);
@@ -132,17 +126,14 @@ final class LocalApPanel {
         if(!s.dialog.isShowing()||a.isDestroyed())return;
         s.body.removeAllViews();
         Config initial=stored==null?Config.random():stored.config;
-        boolean preferredRoot=stored==null||stored.root;
         if(unreadable)s.note("info","无法解密上次配置，已临时生成新值。保存或启动后才会替换原记录。",a.ui.caution,a.ui.amber);
-        CheckBox root=new CheckBox(a);root.setText("使用 Root 指定名称和密码");
-        root.setChecked(localBridge||preferredRoot);root.setEnabled(!localBridge);root.setTextColor(a.ui.ink);a.block(s.body,root);
+        CheckBox bridge=new CheckBox(a);bridge.setText("启动后自动桥接");
+        bridge.setChecked(stored==null||stored.autoBridge);bridge.setTextColor(a.ui.ink);a.block(s.body,bridge);
         TextView note=a.text("",13,a.ui.sub,false);a.block(s.body,note);
-        Runnable hint=()->note.setText(localBridge
-                ?"当前配置已启用专用热点桥接，仅支持 Root 专用热点。启动后请先确认并应用重连，待隔离就绪后再接入终端。"
-                :root.isChecked()
-                ?"仅本地通信。请允许 Root 授权。若系统改写名称或密码，热点将停止。"
-                :"系统模式需要附近设备权限，可能重新分配名称和密码。请以连接二维码为准。");
-        root.setOnCheckedChangeListener((button,checked)->hint.run());hint.run();
+        Runnable hint=()->note.setText(bridge.isChecked()
+                ?"仅使用 Root。检查通过后自动连接，已连接的隧道会重连一次。仅限隔离测试网，就绪后再接入终端。"
+                :"仅使用 Root。只开本地热点，手机隧道保持原状。");
+        bridge.setOnCheckedChangeListener((button,checked)->hint.run());hint.run();
         EditText name=input(s,"热点名称",initial.name,false);
         EditText key=input(s,"热点密码",initial.password,true);
         CheckBox visible=new CheckBox(a);visible.setText("显示密码");visible.setTextColor(a.ui.sub);
@@ -177,9 +168,7 @@ final class LocalApPanel {
                     (int)bands.findViewById(bands.getCheckedRadioButtonId()).getTag());
             String reason=chosen.problem();
             if(!reason.isEmpty()){error.setText(reason);return;}
-            // A bridge requires Root for this request, without changing the user's standalone choice.
-            LocalApSettings selected=new LocalApSettings(chosen,localBridge?preferredRoot:root.isChecked());
-            boolean useRoot=localBridge||root.isChecked();
+            LocalApSettings selected=new LocalApSettings(chosen,bridge.isChecked());
             actions.setVisibility(View.GONE);notice.setVisibility(View.GONE);
             error.setTextColor(a.ui.sub);error.setText("正在保存…");
             settingsIO.execute(()->{
@@ -189,7 +178,7 @@ final class LocalApPanel {
                         if(!s.dialog.isShowing()||a.isDestroyed())return;
                         if(start){
                             s.dialog.dismiss();a.toast("未能加密保存，本次临时使用");
-                            startAp(chosen,useRoot);
+                            LocalApService.request(a,chosen,selected.autoBridge);
                         }else{
                             error.setTextColor(a.ui.negative);error.setText("无法加密保存，请重试。");
                             actions.setVisibility(View.VISIBLE);notice.setVisibility(View.VISIBLE);
@@ -200,7 +189,7 @@ final class LocalApPanel {
                 a.runOnUiThread(()->{
                     if(a.isDestroyed()||!s.dialog.isShowing())return;
                     s.dialog.dismiss();
-                    if(start)startAp(chosen,useRoot);
+                    if(start)LocalApService.request(a,chosen,selected.autoBridge);
                     else a.toast("专用热点配置已保存");
                 });
             });
@@ -210,18 +199,6 @@ final class LocalApPanel {
         a.grow(actions,a.button("启动专用热点",a.ui.surface,a.ui.action,()->submit.accept(true)));
         a.block(s.body,actions);
         s.dialog.setOnDismissListener(d->{key.setText("");s.body.removeAllViews();});
-    }
-    private void startAp(Config chosen,boolean useRoot){
-        if(!useRoot&&a.checkSelfPermission(Manifest.permission.NEARBY_WIFI_DEVICES)!=0){
-            pending=chosen;
-            a.requestPermissions(new String[]{Manifest.permission.NEARBY_WIFI_DEVICES},NEARBY);
-        }else LocalApService.request(a,chosen,useRoot);
-    }
-    void permissionResult(int[] results){
-        Config requested=pending;pending=null;
-        if(results.length==0||results[0]!=0){a.toast("未授权附近设备，专用热点未启动");return;}
-        if(requested==null){a.toast("请重新确认热点参数");return;}
-        LocalApService.request(a,requested,false);
     }
     private static String escape(String s){
         StringBuilder out=new StringBuilder();

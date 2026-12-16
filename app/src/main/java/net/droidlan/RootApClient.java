@@ -33,7 +33,7 @@ final class RootApClient implements Runnable {
         try{p.getOutputStream().close();}catch(IOException ignored){}
     }
     @Override public void run(){
-        String result="无法取得 Root 权限，请检查授权或取消勾选 Root。";
+        String result="无法取得 Root 权限，请检查 Droid LAN 的 Root 授权。";
         try{
             if(cancelled)return;
             Process p=child=new ProcessBuilder("su","-c",COMMAND).redirectError(ProcessBuilder.Redirect.to(new File("/dev/null"))).start();
@@ -72,7 +72,7 @@ final class RootApClient implements Runnable {
             case "INVALID":return "热点名称、密码或频段无效。";
             default:
                 if(code.matches("FAILED [0-9]{1,3}"))return LocalApService.reason(Integer.parseInt(code.substring(7)));
-                return "当前系统无法通过 Root 创建专用热点，可取消勾选 Root 后再试。";
+                return "当前系统无法通过 Root 创建专用热点，请检查系统兼容性。";
         }
     }
 }

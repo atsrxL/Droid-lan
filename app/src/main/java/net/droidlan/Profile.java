@@ -61,6 +61,15 @@ final class Profile {
         return ROUTE_HOME.equals(mode)||ROUTE_WHITE.equals(mode)||ROUTE_BLACK.equals(mode)||ROUTE_GLOBAL.equals(mode);
     }
 
+    void readBridge(){
+        hotspot=prefs.getBoolean("hotspot",false);
+        localBridge=hotspot&&prefs.getBoolean("localBridge",false);
+    }
+    boolean saveBridge(boolean enabled,boolean local){
+        boolean saved=prefs.edit().putBoolean("hotspot",enabled).putBoolean("localBridge",enabled&&local).commit();
+        readBridge();
+        return saved;
+    }
     Profile(Context c){this(c,selected(c));}
     Profile(Context c,String key) {
         id=key;
@@ -89,8 +98,7 @@ final class Profile {
             catch(org.json.JSONException|IllegalArgumentException invalid){home=null;}
         }
         // Bridge consent is device-local. Never opt in via a backup or profile copy.
-        hotspot=prefs.getBoolean("hotspot",false);
-        localBridge=hotspot&&prefs.getBoolean("localBridge",false);
+        readBridge();
         homeEnabled=home!=null&&prefs.getBoolean("homeEnabled",false);
         resumeAway=homeEnabled&&prefs.getBoolean("resumeAway",false);
     }

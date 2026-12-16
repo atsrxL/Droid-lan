@@ -119,10 +119,10 @@ public final class CanvasUiTest {
             LocalApService.enqueue(a,new LocalApService.Config("DroidLAN-Demo","local-test-only",1),false);
             LocalApService.Session local=LocalApService.session();
             try{
-                local.started(()->{},local.config.radio(android.net.wifi.SoftApConfiguration.SECURITY_TYPE_WPA3_SAE_TRANSITION));
+                local.started("WPA2/WPA3","1234:56789");
                 picture(a.getWindow(),size+"-local-ap");
                 for(String label:new String[]{"专用热点","停止专用热点","连接二维码","读取终端 · Root"})labelFits(a,label);
-                assertFalse(view(a,"启用热点桥接").isEnabled());
+                assertTrue(view(a,"启用热点桥接").isEnabled());
             }finally{local.finish("");}
             view(a,"设置").performClick();picture(a.getWindow(),size+"-editor");
             view(a,"VXLAN").performClick();picture(a.getWindow(),size+"-vx");

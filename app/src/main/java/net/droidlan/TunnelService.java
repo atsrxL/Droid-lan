@@ -75,8 +75,26 @@ public final class TunnelService extends Service {
         phase=msg; log(msg);
         getSystemService(NotificationManager.class).notify(ID,notification(msg));
     }
+    static String connectionProblem(Context context,Profile target){
+        if(!target.valid()||target.publicKey().isEmpty())return "请先补全隧道配置。";
+        try{RouteRules.resolver(context,target);}
+        catch(IOException missing){return missing.getMessage();}
+        if(Profile.ipv4(target.v[0])&&RouteRules.contains(RouteRules.network(target,context),target.v[0]))
+            return "公网入口与 WireGuard 网段冲突。";
+        return "";
+    }
+    static void send(Context context,String action){
+        Intent i=new Intent(context,TunnelService.class).setAction(action);
+        if(START.equals(action)||RECONNECT.equals(action)){
+            Profile target=new Profile(context);
+            if(target.localBridge)i.putExtra("apOwner",LocalApService.ownerId()).putExtra("apProfile",target.id);
+        }
+        if(START.equals(action)||CHECK.equals(action))context.startForegroundService(i);
+        else context.startService(i);
+    }
     @Override public int onStartCommand(Intent intent,int flags,int startId){
         if(intent==null||STOP.equals(intent.getAction())){
+            LocalApService.cancelPendingBridge();
             pauseAfter=false;restarting=false;
             if(running){phase="正在断开";cancel();update();}
             else{if(waiting)log("已取消离家恢复");finishService();}
@@ -85,6 +103,13 @@ public final class TunnelService extends Service {
         String action=intent.getAction();
         if(RECONNECT.equals(action)||START.equals(action)&&!busy){
             String owner=intent.getStringExtra("apOwner");
+            String target=intent.getStringExtra("apProfile");
+            if(target!=null&&(!target.equals(Profile.selected(this))||!new Profile(this).localBridge
+                    ||!LocalApService.ownerId().equals(owner))){
+                log("专用热点或隧道配置已变化，已取消本次连接");
+                if(!busy)stopSelfResult(startId);
+                return START_NOT_STICKY;
+            }
             requestedOwner=owner==null?"":owner;
         }
         if(RULES_CHANGED.equals(action)){
