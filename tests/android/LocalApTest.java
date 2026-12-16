@@ -7,6 +7,8 @@ import android.net.wifi.SoftApConfiguration;
 import android.net.wifi.WifiManager;
 import android.os.Looper;
 import android.view.WindowManager;
+import android.view.View;
+import android.widget.CompoundButton;
 import android.widget.EditText;
 
 import com.google.zxing.Result;
@@ -231,14 +233,125 @@ public class LocalApTest {
             service.destroy();service=null;assertEquals(1,closed);
         }
     }
-    @Test public void legacyAndForm(){
+    private void waitFor(java.util.function.BooleanSupplier done)throws Exception{
+        for(int i=0;i<250;i++){
+            shadowOf(Looper.getMainLooper()).idle();
+            if(done.getAsBoolean())return;
+            Thread.sleep(10);
+        }
+        fail("hotspot form did not finish");
+    }
+    private View loadedForm()throws Exception{
+        AlertDialog d=ShadowAlertDialog.getLatestAlertDialog();
+        View content=d.getWindow().getDecorView();
+        waitFor(()->d.isShowing()&&find(content,"仅保存")!=null);
+        return content;
+    }
+    private void submit(View form,String button)throws Exception{
+        AlertDialog d=ShadowAlertDialog.getLatestAlertDialog();
+        find(form,button).performClick();
+        waitFor(()->!d.isShowing());
+    }
+    @Test public void rememberEditAndForgetWithoutStartingRadio()throws Exception{
+        try(ActivityController<MainActivity> ui=Robolectric.buildActivity(MainActivity.class).setup()){
+            MainActivity a=ui.get();
+            new LocalApPanel(a,a.column()).configure();
+            View form=loadedForm();
+            ((EditText)find(form,"输入热点名称")).setText(config.name);
+            ((EditText)find(form,"输入热点密码")).setText(config.password);
+            find(form,"5 GHz").performClick();
+            find(form,"使用 Root 指定名称和密码").performClick();
+            find(form,"显示密码").performClick();
+            submit(form,"仅保存");
+            assertNull(LocalApService.session());
+            assertNull(shadowOf(RuntimeEnvironment.getApplication()).getNextStartedService());
+            ui.recreate();a=ui.get();
+            LocalApPanel panel=new LocalApPanel(a,a.column());
+            panel.configure();form=loadedForm();
+            assertEquals(config.name,((EditText)find(form,"输入热点名称")).getText().toString());
+            EditText password=(EditText)find(form,"输入热点密码");
+            assertEquals(config.password,password.getText().toString());
+            assertNotNull(password.getTransformationMethod());
+            assertFalse(((CompoundButton)find(form,"显示密码")).isChecked());
+            assertFalse(((CompoundButton)find(form,"使用 Root 指定名称和密码")).isChecked());
+            assertTrue(((CompoundButton)find(form,"5 GHz")).isChecked());
+            password.setText("short");find(form,"仅保存").performClick();
+            assertTrue(ShadowAlertDialog.getLatestAlertDialog().isShowing());
+            ShadowAlertDialog.getLatestAlertDialog().dismiss();
+            assertEquals(config.password,LocalApSettings.load(LocalApSettings.prefs(a)).config.password);
+            panel.refresh(false,true,false,false);
+            panel.configure();form=loadedForm();
+            CompoundButton forced=(CompoundButton)find(form,"使用 Root 指定名称和密码");
+            assertTrue(forced.isChecked());assertFalse(forced.isEnabled());
+            submit(form,"仅保存");
+            assertFalse(LocalApSettings.load(LocalApSettings.prefs(a)).root);
+            panel.refresh(false,false,false,false);
+            panel.configure();form=loadedForm();
+            find(form,"忘记配置").performClick();
+            form=loadedForm();
+            assertNull(LocalApSettings.load(LocalApSettings.prefs(a)));
+            assertNotEquals(config.password,((EditText)find(form,"输入热点密码")).getText().toString());
+            assertTrue(((CompoundButton)find(form,"2.4 GHz")).isChecked());
+            assertTrue(((CompoundButton)find(form,"使用 Root 指定名称和密码")).isChecked());
+            ShadowAlertDialog.getLatestAlertDialog().dismiss();
+        }
+    }
+    @Test public void startRemembersExactInputBeforeSystemCallback()throws Exception{
+        try(ActivityController<MainActivity> ui=Robolectric.buildActivity(MainActivity.class).setup()){
+            MainActivity a=ui.get();
+            LocalApPanel panel=new LocalApPanel(a,a.column());
+            panel.configure();View form=loadedForm();
+            ((EditText)find(form,"输入热点名称")).setText("  测试屋  ");
+            ((EditText)find(form,"输入热点密码")).setText("  \\a$; b!  ");
+            find(form,"5 GHz").performClick();
+            submit(form,"启动专用热点");
+            LocalApSettings remembered=LocalApSettings.load(LocalApSettings.prefs(a));
+            assertEquals("  测试屋  ",remembered.config.name);
+            assertEquals("  \\a$; b!  ",remembered.config.password);
+            assertEquals(BAND_5GHZ,remembered.config.band);
+            assertTrue(remembered.root);
+            assertFalse(TunnelService.logs().contains(remembered.config.password));
+        }
+    }
+    @Test public void encryptedLocalMemoryIsSeparateFromProfileExports()throws Exception{
+        Profile profile=new Profile(context);profile.generate();
+        android.content.SharedPreferences prefs=LocalApSettings.prefs(context);
+        LocalApSettings memory=new LocalApSettings(config,true);
+        memory.save(prefs);
+        String first=prefs.getString("data","");
+        assertFalse(first.isEmpty());
+        memory.save(prefs);
+        assertNotEquals(first,prefs.getString("data",""));
+        assertFalse(prefs.getAll().toString().contains(config.name));
+        assertFalse(prefs.getAll().toString().contains(config.password));
+        char[] key="example-test-password".toCharArray();
+        for(byte[] bytes:new byte[][]{ProfileArchive.exportProfiles(context,null),
+                BackupCodec.decrypt(ProfileArchive.exportProfiles(context,key),key)}){
+            String contents=new String(bytes,java.nio.charset.StandardCharsets.UTF_8);
+            assertFalse(contents.contains("小屋"));
+            assertFalse(contents.contains("pass,;:123"));
+            assertFalse(contents.contains(prefs.getString("data","")));
+        }
+        prefs.edit().putString("data",first).commit();
+        try{LocalApSettings.load(prefs);fail("accepted ciphertext under a different IV");}
+        catch(java.security.GeneralSecurityException expected){}
+        try(ActivityController<MainActivity> ui=Robolectric.buildActivity(MainActivity.class).setup()){
+            MainActivity a=ui.get();new LocalApPanel(a,a.column()).configure();
+            View form=loadedForm();
+            assertNotNull(find(form,"忘记配置"));
+            assertNotEquals(config.password,((EditText)find(form,"输入热点密码")).getText().toString());
+            ShadowAlertDialog.getLatestAlertDialog().dismiss();
+            assertEquals(first,prefs.getString("data",""));
+        }
+    }
+    @Test public void legacyAndForm()throws Exception{
         try(ActivityController<MainActivity> ui=Robolectric.buildActivity(MainActivity.class).setup()){
             MainActivity a=ui.get();view(a,"热点桥接").performClick();
             assertFalse(view(a,"创建专用热点").isEnabled());
             LocalApPanel panel=new LocalApPanel(a,a.column());
             panel.configure();
             AlertDialog dialog=ShadowAlertDialog.getLatestAlertDialog();
-            android.view.View root=dialog.getWindow().getDecorView();
+            android.view.View root=loadedForm();
             android.widget.CheckBox rootMode=(android.widget.CheckBox)find(root,"使用 Root 指定名称和密码");
             assertTrue(rootMode.isChecked());rootMode.performClick();assertFalse(rootMode.isChecked());
             EditText password=(EditText)find(root,"输入热点密码");

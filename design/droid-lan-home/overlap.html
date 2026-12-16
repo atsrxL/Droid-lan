@@ -857,7 +857,10 @@
       <label><input type="checkbox" data-dc-id="local-ap-show"> 显示密码</label>
       <label class="row dispatch"><b class="grow">频段</b><select data-dc-id="local-ap-band"><option>2.4 GHz</option><option>5 GHz</option></select></label>
     </div>
-    <div class="buttons"><button data-dc-id="local-ap-start" type="button" data-act="startap" class="button solid">启动专用热点</button></div>
+    <div class="row"><p class="note grow" data-dc-id="local-ap-memory">启动时自动记住配置。画板仅在当前页面内演示。</p>
+      <button type="button" class="link" data-dc-id="local-ap-forget" data-act="forgetap" hidden>忘记配置</button>
+    </div>
+    <div class="buttons"><button data-dc-id="local-ap-save" type="button" data-act="saveap" class="button pale">仅保存</button><button data-dc-id="local-ap-start" type="button" data-act="startap" class="button solid">启动专用热点</button></div>
   </section>
   <section class="sheet-body" data-dc-id="sheet-shareap" data-sheet="shareap" hidden>
     <img data-dc-id="local-ap-code" alt="演示热点连接二维码" style="display:block;width:min(210px,100%);image-rendering:pixelated;margin:auto" src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACUAAAAlAQAAAADt5R2uAAAAtUlEQVR4XmP4DwQ/GDDJD9JfHSoYvl/Kj69g+BJxNhBIBk26CCRjTYDk96vH71cwfBANBar5/9+tHqjekWvVD4a/1gdDgOygfO4fDJ8Mnk8Dyk6a/fAHw7+3hio/GL4cPfz2B8PPpfnWPxj+hHK8ApqQ+DnoB8P3AMflPxi+/rgvXsHwNUSfEeiG7+GlQHPEj4QCZe+VFAP1Bu1kBtoeEPQJSAZ3MgDFr7kC9X4Q2XcZm/vBJADPZoOoQ3LSUQAAAABJRU5ErkJggg==">
@@ -1137,7 +1140,7 @@
   let runningTunnel = savedTunnel()
   let hotspot=false, runningHotspot=false, dedicated=false, localRun=false, bindingLost=false
   const pending = () => settings.connected && (runningTunnel!==savedTunnel()||hotspot!==runningHotspot||bindingLost)
-  let localAp=false
+  let localAp=false, rememberedAp=null
   const localName=part('local-ap-ssid'),localKey=part('local-ap-pass')
   const rootAp=part('local-ap-root')
   const rootHint=()=>label('local-ap-root-hint',rootAp.checked?'若系统改写名称或密码，热点将停止。':'系统模式可能重新分配名称和密码，请以连接二维码为准。')
@@ -1570,15 +1573,25 @@
       try{mode.showPicker()}catch{}
       return
     }
-    if(act==='createap'){
-      localName.value=localName.defaultValue;localKey.value=localKey.defaultValue
-      rootAp.checked=true;rootAp.disabled=dedicated||localRun;rootHint()
+    if(act==='createap'||act==='forgetap'){
+      if(act==='forgetap')rememberedAp=null
+      localName.value=rememberedAp?.name??localName.defaultValue
+      localKey.value=rememberedAp?.key??localKey.defaultValue
+      part('local-ap-band').selectedIndex=rememberedAp?.band??0
+      rootAp.disabled=dedicated||localRun
+      rootAp.checked=rootAp.disabled||(rememberedAp?.root??true)
+      rootHint()
+      part('local-ap-forget').hidden=!rememberedAp
       part('local-ap-show').checked=false;localKey.type='password'
+      if(act==='forgetap')return
     }
-    if(act==='startap'||act==='endap'){
-      if(act==='startap'&&(!localName.value.trim()||new TextEncoder().encode(localName.value).length>32||!/^[ -~]{8,63}$/.test(localKey.value))){
+    if(act==='startap'||act==='saveap'||act==='endap'){
+      if(act!=='endap'&&(!localName.value.trim()||new TextEncoder().encode(localName.value).length>32||!/^[ -~]{8,63}$/.test(localKey.value))){
         notify('名称最多 32 字节，密码需要 8–63 个可打印 ASCII 字符。',drawer);return
       }
+      if(act!=='endap')rememberedAp={name:localName.value,key:localKey.value,band:part('local-ap-band').selectedIndex,
+        root:rootAp.disabled?(rememberedAp?.root??true):rootAp.checked}
+      if(act==='saveap'){drawer.close();notify('专用热点配置已保存');return}
       localAp=act==='startap'
       if(!localAp){localName.value='';localKey.value='';bindingLost=localRun}
       drawer.close();updateSettings();return

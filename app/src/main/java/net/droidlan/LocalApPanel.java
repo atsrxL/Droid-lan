@@ -12,11 +12,15 @@ import com.google.zxing.common.BitMatrix;
 import com.google.zxing.qrcode.QRCodeWriter;
 import org.json.JSONObject;
 import java.util.Collections;
+import java.util.concurrent.Executor;
+import java.util.concurrent.Executors;
+import java.util.function.Consumer;
 import static net.droidlan.LocalApService.Config;
 
 /** Root keeps the requested credentials. The system-managed path is opt-in. */
 final class LocalApPanel {
     static final int NEARBY=84;
+    private static final Executor settingsIO=Executors.newSingleThreadExecutor();
     private final MainActivity a;
     private final TextView state,detail,primary,share;
     private final boolean wifi;
@@ -111,11 +115,27 @@ final class LocalApPanel {
         a.block(sheet.body,field);return field;
     }
     void configure(){
-        Config initial=Config.random();
         Sheet s=a.sheet("创建专用热点");
         s.dialog.getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
+        s.paragraph("正在读取本机配置…");
+        s.show();
+        settingsIO.execute(()->{
+            try{
+                LocalApSettings stored=LocalApSettings.load(LocalApSettings.prefs(a));
+                a.runOnUiThread(()->form(s,stored,false));
+            }catch(Exception unavailable){
+                a.runOnUiThread(()->form(s,null,true));
+            }
+        });
+    }
+    private void form(Sheet s,LocalApSettings stored,boolean unreadable){
+        if(!s.dialog.isShowing()||a.isDestroyed())return;
+        s.body.removeAllViews();
+        Config initial=stored==null?Config.random():stored.config;
+        boolean preferredRoot=stored==null||stored.root;
+        if(unreadable)s.note("info","无法解密上次配置，已临时生成新值。保存或启动后才会替换原记录。",a.ui.caution,a.ui.amber);
         CheckBox root=new CheckBox(a);root.setText("使用 Root 指定名称和密码");
-        root.setChecked(true);root.setEnabled(!localBridge);root.setTextColor(a.ui.ink);a.block(s.body,root);
+        root.setChecked(localBridge||preferredRoot);root.setEnabled(!localBridge);root.setTextColor(a.ui.ink);a.block(s.body,root);
         TextView note=a.text("",13,a.ui.sub,false);a.block(s.body,note);
         Runnable hint=()->note.setText(localBridge
                 ?"当前配置已启用专用热点桥接，仅支持 Root 专用热点。启动后请先确认并应用重连，待隔离就绪后再接入终端。"
@@ -137,23 +157,65 @@ final class LocalApPanel {
             RadioButton radio=new RadioButton(a);radio.setId(View.generateViewId());radio.setTag(band);
             radio.setText(band==SoftApConfiguration.BAND_2GHZ?"2.4 GHz":"5 GHz");radio.setTextColor(a.ui.ink);
             bands.addView(radio,new RadioGroup.LayoutParams(0,a.dp(44),1));
+            if(band==initial.band)bands.check(radio.getId());
         }
-        bands.check(bands.getChildAt(0).getId());a.block(s.body,bands);
+        a.block(s.body,bands);
+        LinearLayout notice=a.row();
+        a.grow(notice,a.text("启动时自动记住配置，仅在本机加密保存。",12,a.ui.sub,false));
+        if(stored!=null||unreadable){
+            TextView forget=a.button("忘记配置",a.ui.action,a.ui.soft,()->{
+                LocalApSettings.prefs(a).edit().clear().apply();
+                s.dialog.dismiss();configure();
+            });
+            notice.addView(forget);
+        }
+        a.block(s.body,notice);
         TextView error=a.text("",13,a.ui.negative,false);a.block(s.body,error);
-        a.block(s.body,a.button("启动专用热点",a.ui.surface,a.ui.action,()->{
+        LinearLayout actions=a.row();
+        Consumer<Boolean> submit=start->{
             Config chosen=new Config(name.getText().toString(),key.getText().toString(),
                     (int)bands.findViewById(bands.getCheckedRadioButtonId()).getTag());
             String reason=chosen.problem();
             if(!reason.isEmpty()){error.setText(reason);return;}
-            s.dialog.dismiss();
-            if(localBridge||root.isChecked())LocalApService.request(a,chosen,true);
-            else if(a.checkSelfPermission(Manifest.permission.NEARBY_WIFI_DEVICES)!=0){
-                pending=chosen;
-                a.requestPermissions(new String[]{Manifest.permission.NEARBY_WIFI_DEVICES},NEARBY);
-            }else LocalApService.request(a,chosen,false);
-        }));
+            // A bridge requires Root for this request, without changing the user's standalone choice.
+            LocalApSettings selected=new LocalApSettings(chosen,localBridge?preferredRoot:root.isChecked());
+            boolean useRoot=localBridge||root.isChecked();
+            actions.setVisibility(View.GONE);notice.setVisibility(View.GONE);
+            error.setTextColor(a.ui.sub);error.setText("正在保存…");
+            settingsIO.execute(()->{
+                try{selected.save(LocalApSettings.prefs(a));}
+                catch(Exception failure){
+                    a.runOnUiThread(()->{
+                        if(!s.dialog.isShowing()||a.isDestroyed())return;
+                        if(start){
+                            s.dialog.dismiss();a.toast("未能加密保存，本次临时使用");
+                            startAp(chosen,useRoot);
+                        }else{
+                            error.setTextColor(a.ui.negative);error.setText("无法加密保存，请重试。");
+                            actions.setVisibility(View.VISIBLE);notice.setVisibility(View.VISIBLE);
+                        }
+                    });
+                    return;
+                }
+                a.runOnUiThread(()->{
+                    if(a.isDestroyed()||!s.dialog.isShowing())return;
+                    s.dialog.dismiss();
+                    if(start)startAp(chosen,useRoot);
+                    else a.toast("专用热点配置已保存");
+                });
+            });
+        };
+        a.grow(actions,a.button("仅保存",a.ui.action,a.ui.soft,()->submit.accept(false)));
+        a.gap(actions,10);
+        a.grow(actions,a.button("启动专用热点",a.ui.surface,a.ui.action,()->submit.accept(true)));
+        a.block(s.body,actions);
         s.dialog.setOnDismissListener(d->{key.setText("");s.body.removeAllViews();});
-        s.show();
+    }
+    private void startAp(Config chosen,boolean useRoot){
+        if(!useRoot&&a.checkSelfPermission(Manifest.permission.NEARBY_WIFI_DEVICES)!=0){
+            pending=chosen;
+            a.requestPermissions(new String[]{Manifest.permission.NEARBY_WIFI_DEVICES},NEARBY);
+        }else LocalApService.request(a,chosen,useRoot);
     }
     void permissionResult(int[] results){
         Config requested=pending;pending=null;
