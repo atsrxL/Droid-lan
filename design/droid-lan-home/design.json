@@ -1,0 +1,119 @@
+{
+  "version": 1,
+  "title": "Droid LAN · 家庭网络识别",
+  "kind": "prototype",
+  "description": "三种家庭网络连接状态和分流查询。可查看 Wi-Fi 识别依据、处理网段重叠，按域名、IP 或实际出口查询系统请求。示例数据只保留在当前画板。",
+  "artboards": [
+    {
+      "id": "home",
+      "title": "01　到家 · Wi-Fi 直连",
+      "file": "home.html",
+      "width": 430,
+      "height": 932,
+      "group": "家庭网络识别"
+    },
+    {
+      "id": "away",
+      "title": "02　离家 · 隧道已连接",
+      "file": "away.html",
+      "width": 430,
+      "height": 932,
+      "group": "家庭网络识别"
+    },
+    {
+      "id": "overlap",
+      "title": "03　异地 · 网段重叠",
+      "file": "overlap.html",
+      "width": 430,
+      "height": 932,
+      "group": "家庭网络识别"
+    },
+    {
+      "id": "requests",
+      "title": "04　分流查询 · 系统请求",
+      "file": "requests.html",
+      "width": 430,
+      "height": 932,
+      "group": "家庭网络识别"
+    }
+  ],
+  "tweaks": [
+    {
+      "id": "accent",
+      "label": "操作主色",
+      "var": "--accent",
+      "type": "color",
+      "default": "#285af2"
+    },
+    {
+      "id": "home",
+      "label": "家庭直连状态",
+      "var": "--home",
+      "type": "color",
+      "default": "#07856c"
+    },
+    {
+      "id": "radius",
+      "label": "卡片圆角",
+      "var": "--radius",
+      "type": "range",
+      "min": 12,
+      "max": 32,
+      "step": 2,
+      "unit": "px",
+      "default": 22
+    },
+    {
+      "id": "spacing",
+      "label": "内容间距",
+      "var": "--gap",
+      "type": "range",
+      "min": 10,
+      "max": 18,
+      "step": 2,
+      "unit": "px",
+      "default": 14
+    },
+    {
+      "id": "headline",
+      "label": "状态标题字号",
+      "var": "--headline",
+      "type": "range",
+      "min": 24,
+      "max": 32,
+      "step": 1,
+      "unit": "px",
+      "default": 28
+    },
+    {
+      "id": "grid",
+      "label": "插画网格",
+      "var": "--mesh",
+      "type": "toggle",
+      "on": "1",
+      "off": "0",
+      "default": true
+    },
+    {
+      "id": "appearance",
+      "label": "默认外观",
+      "var": "--initial-scheme",
+      "type": "select",
+      "options": [
+        {
+          "label": "自动 · 跟随系统",
+          "value": "light dark"
+        },
+        {
+          "label": "浅色",
+          "value": "light"
+        },
+        {
+          "label": "深色",
+          "value": "dark"
+        }
+      ],
+      "default": "light dark"
+    }
+  ]
+}

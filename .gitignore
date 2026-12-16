@@ -1,0 +1,12 @@
+/build/
+/native/route/data/domestic.gz
+/out/
+/.sdk/
+*.keystore
+*.jks
+*.apk
+*.idsig
+local.properties
+.DS_Store
+
+/local/

@@ -1,0 +1,5 @@
+Domestic domain suffixes are derived from accelerated-domains.china.conf.
+https://github.com/felixonmars/dnsmasq-china-list
+Copyright © 2015 Felix Yan <felixonmars@archlinux.org>
+WTFPL 2. The full license is bundled as assets/cn-domains-LICENSE.txt.
+Only suffixes are used. The upstream DNS server addresses in the source file are discarded.

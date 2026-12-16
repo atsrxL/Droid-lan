@@ -1,0 +1,416 @@
+<div id="dl-home-preview" lang="zh-CN">
+  <div class="dl-demo" aria-label="模拟网络">
+    <span>0.5.0 历史预览</span>
+    <div role="group" aria-label="切换网络场景">
+      <button data-where="home" aria-pressed="true">在家</button>
+      <button data-where="away" aria-pressed="false">离家</button>
+      <button data-where="collision" aria-pressed="false">同网段冲突</button>
+    </div>
+  </div>
+  <div class="dl-stage viz-dotted-background">
+    <section class="dl-app" aria-label="Droid LAN 界面预览">
+      <header><canvas data-art="logo" aria-hidden="true"></canvas><strong>Droid LAN</strong>
+        <button class="dl-square" data-page="editor" aria-label="网络连接配置"><canvas data-art="gear"></canvas></button>
+      </header>
+      <div class="dl-pagebar" hidden><strong id="dl-title">配置</strong><button class="dl-light" id="dl-check">环境检测</button></div>
+      <button class="dl-profile" data-do="profiles"><canvas data-art="home"></canvas>
+        <span><small>当前配置</small><b>家庭网络</b></span><em>切换与管理</em><canvas data-art="arrow"></canvas>
+      </button>
+      <div data-screen="dashboard" class="dl-grid">
+        <div class="dl-col">
+          <section class="dl-hero" aria-live="polite">
+            <canvas data-art="router" aria-hidden="true"></canvas>
+            <div class="dl-kicker"><i></i><span id="dl-caption">家庭局域网 · Wi-Fi 直连</span></div>
+            <strong id="dl-ip">192.168.123.65</strong>
+            <div id="dl-desc"></div>
+            <button id="dl-cta" data-do="primary">已在家庭网络</button>
+          </section>
+          <div class="dl-resume"><canvas data-art="wifi"></canvas><b id="dl-resume-label">离家后自动恢复</b><button data-do="arm">取消恢复</button></div>
+          <div class="dl-meters dl-box" hidden>
+            <div>连接时长<b>00:06:32</b></div><div>接收<b>18.2 MB</b></div><div>发送<b>2.4 MB</b></div>
+          </div>
+          <section class="dl-box dl-key">
+            <div class="dl-row"><canvas data-art="key"></canvas><b>本机公钥</b><button class="dl-link" data-do="key">复制</button></div>
+            <div class="dl-code">vD6j4J7kR94eYJg8…XwiR3o=</div>
+            <small>将此公钥添加到家里路由器的 WireGuard 对等端。</small>
+          </section>
+        </div>
+        <div class="dl-col">
+          <section class="dl-box">
+            <div class="dl-row"><b>连接路径</b><button class="dl-link" data-page="editor">编辑配置</button></div>
+            <div class="dl-step"><span><canvas data-art="lock"></canvas></span><div>WireGuard<small></small></div><em></em></div>
+            <div class="dl-step"><span><canvas data-art="layers"></canvas></span><div>VXLAN<small></small></div><em></em></div>
+            <div class="dl-step"><span><canvas data-art="dhcp"></canvas></span><div>DHCP<small></small></div><em></em></div>
+          </section>
+          <button class="dl-box dl-route" data-page="config">
+            <div class="dl-row"><b>分流 · 仅家庭网络</b><canvas data-art="arrow"></canvas></div>
+            <small>公网使用当前网络。其他私有 LAN 直连。</small>
+            <small>家庭网络发现 · mDNS、SSDP</small>
+          </button>
+        </div>
+      </div>
+      <div data-screen="config" class="dl-grid" hidden>
+        <div class="dl-col">
+          <section class="dl-box">
+            <label class="dl-row"><canvas data-art="wifi"></canvas><b>家庭网络识别</b><input type="checkbox" role="switch" id="dl-enable" checked></label>
+            <strong id="dl-detected" aria-live="polite">已在家庭网络</strong>
+            <div id="dl-identity">
+              <small>Home Wi-Fi</small><small>网段　192.168.123.0/24</small>
+              <small>网关　192.168.123.1</small><small>网关 MAC　A2:14:62:8F:23:01</small>
+              <small>接入点　A0:11:22:33:44:55</small>
+            </div>
+            <small id="dl-privacy" hidden>使用 Root 读取当前 Wi-Fi 名称、接入点、网段和网关 MAC，仅随加密备份导出。</small>
+            <div class="dl-edit"><button data-do="remember" class="dl-light">重新记住当前 Wi-Fi</button><button data-do="forget" class="dl-forget">忘记</button></div>
+            <label class="dl-row dl-bottom"><div><b>离家自动恢复</b><small>恢复回家前的连接。手动断开后不再恢复。</small></div><input type="checkbox" role="switch" id="dl-auto" checked></label>
+            <button class="dl-light dl-full" id="dl-stop" data-do="arm">取消本次离家恢复</button>
+          </section>
+        </div>
+        <div class="dl-col">
+          <section class="dl-box">
+            <div class="dl-row"><b>固定路由</b></div><small>连接后自动生效，优先于以下分流规则。</small>
+            <div class="dl-fixed">DHCP 网段<span>192.168.123.0/24</span></div>
+            <div class="dl-fixed">WireGuard 网段<span>10.20.20.0/24</span></div>
+            <label class="dl-row dl-bottom"><b>代理全部 LAN</b><input role="switch" type="checkbox" id="dl-lan"></label>
+          </section>
+          <section class="dl-box">
+            <div class="dl-row"><b>公网分流</b></div>
+            <small>仅处理 IPv4。WireGuard 公网入口始终直连。</small>
+            <div class="dl-fixed">仅家庭网络<span>已选择</span></div>
+          </section>
+        </div>
+      </div>
+      <div data-screen="logs" class="dl-box" hidden><b>运行日志</b><div id="dl-log"></div></div>
+      <div data-screen="editor" class="dl-grid" hidden>
+        <div class="dl-box"><b>WireGuard 加密隧道</b><small>路由器地址</small><div class="dl-fixed">home.example.com</div><small>本机隧道 IP</small><div class="dl-fixed">10.20.20.210</div><small>路由器隧道 IP</small><div class="dl-fixed">10.20.20.1</div></div>
+        <div class="dl-box"><b>VXLAN 二层隧道</b><small>VNI</small><div class="dl-fixed">210</div><small>VXLAN 端口</small><div class="dl-fixed">4789</div><small>TAP MTU</small><div class="dl-fixed">1360</div></div>
+      </div>
+      <nav aria-label="应用页面">
+        <button data-page="dashboard"><span><canvas data-art="home"></canvas></span>连接</button>
+        <button data-page="config"><span><canvas data-art="config"></canvas></span>配置</button>
+        <button data-page="logs"><span><canvas data-art="logs"></canvas></span>日志</button>
+      </nav>
+      <div class="dl-overlay" hidden>
+        <section class="dl-pop" role="dialog" aria-labelledby="dl-pop-title">
+          <b id="dl-pop-title"></b><div id="dl-pop-text"></div>
+          <div class="dl-row"><button data-do="back">取消</button><button class="dl-light" id="dl-ok">确认</button></div>
+        </section>
+      </div>
+    </section>
+  </div>
+</div>
+<style>
+#dl-home-preview{container-type:inline-size;color-scheme:light dark;--ink:light-dark(#13243c,#e7edff);--sub:light-dark(#52647c,#b1bfd3);--paper:light-dark(#fff,#1d2a40);--surface:light-dark(#f4f6f9,#101a2b);--line:light-dark(#dfe6ef,#334660);--blue:light-dark(#235def,#9bbaff);--pale:light-dark(#eaf1ff,#243f6d);--green:light-dark(#007562,#82e2cb);--mint:light-dark(#e0f6ed,#133e3b);--red:light-dark(#b43c2e,#ffad97);--hero:#fff;color:var(--ink);font:14px/1.45 system-ui,"PingFang SC","Noto Sans CJK SC",sans-serif;letter-spacing:0;text-align:left}
+#dl-home-preview *{box-sizing:border-box}
+#dl-home-preview [hidden]{display:none!important}
+#dl-home-preview button{border:0;background:none;font:inherit;color:inherit;padding:0;cursor:pointer;letter-spacing:inherit}
+#dl-home-preview button:disabled,#dl-home-preview input:disabled{cursor:default;opacity:.52}
+#dl-home-preview canvas{display:block;flex:none;width:22px;height:22px}
+#dl-home-preview .dl-demo{display:flex;align-items:center;gap:10px;margin:0 0 12px;flex-wrap:wrap;font-size:13px;color:var(--sub)}
+#dl-home-preview .dl-demo>div{display:flex;gap:2px;border:1px solid var(--line);border-radius:12px;padding:3px;background:var(--surface)}
+#dl-home-preview .dl-demo button{font-weight:500;line-height:1;padding:11px 17px;border-radius:9px}
+#dl-home-preview .dl-demo [aria-pressed=true]{background:var(--paper);color:var(--blue);box-shadow:0 1px 4px #12235021;font-weight:650}
+#dl-home-preview .dl-stage{border-radius:19px}
+#dl-home-preview .dl-app{position:relative;overflow:hidden;display:flex;flex-direction:column;gap:13px;background:var(--surface);border:1px solid var(--line);border-radius:21px;padding:0 19px;max-width:1024px;margin:auto}
+#dl-home-preview header,#dl-home-preview .dl-pagebar,#dl-home-preview .dl-row,#dl-home-preview .dl-profile,#dl-home-preview .dl-edit,#dl-home-preview .dl-step,#dl-home-preview .dl-resume{display:flex;align-items:center;gap:10px}
+#dl-home-preview header{padding-top:15px;min-height:59px}
+#dl-home-preview header strong,#dl-home-preview .dl-pagebar strong{font-size:21px;letter-spacing:-.5px;font-weight:680;flex:1}
+#dl-home-preview canvas[data-art=logo]{height:34px;width:34px}
+#dl-home-preview .dl-square{display:grid;place-items:center;border-radius:14px;background:var(--paper);border:1px solid var(--line);width:45px;height:45px}
+#dl-home-preview .dl-square canvas{width:25px;height:25px}
+#dl-home-preview .dl-profile{background:var(--paper);padding:10px 15px;border-radius:15px;border:1px solid var(--line);text-align:left;width:100%}
+#dl-home-preview .dl-profile span{flex:1}
+#dl-home-preview .dl-profile small{margin:0;font-size:12px}
+#dl-home-preview .dl-profile em,#dl-home-preview .dl-link{color:var(--blue);font-size:13px;font-style:normal;font-weight:600}
+#dl-home-preview .dl-profile canvas:last-child{width:15px;height:18px;margin-left:-7px}
+#dl-home-preview .dl-grid{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);align-items:start;gap:15px}
+#dl-home-preview .dl-col{display:flex;flex-direction:column;gap:13px;min-width:0}
+#dl-home-preview .dl-box{padding:15px 16px;background:var(--paper);border-radius:17px;border:1px solid var(--line);text-align:left}
+#dl-home-preview .dl-hero{position:relative;isolation:isolate;overflow:hidden;padding:20px;min-height:230px;display:flex;align-items:start;flex-direction:column;border-radius:21px;color:var(--hero);background:#142c59}
+#dl-home-preview canvas[data-art=router]{position:absolute;inset:0;z-index:-1;width:100%;height:100%}
+#dl-home-preview .dl-kicker{display:flex;gap:7px;align-items:center;font-size:13px;color:#d3e6ff;font-weight:600}
+#dl-home-preview .dl-kicker i{width:7px;height:7px;border-radius:50%;background:#69e2f7}
+#dl-home-preview #dl-ip{font-size:clamp(21px,3.4cqw,29px);letter-spacing:-.6px;font-variant-numeric:tabular-nums;line-height:1.3;margin:16px 0 5px;text-shadow:0 1px 3px #162b5877}
+#dl-home-preview #dl-desc{white-space:pre-line;color:#d5e5ff;font-size:13px;max-width:55%;min-height:42px;line-height:1.55;margin-bottom:14px}
+#dl-home-preview #dl-cta{background:var(--hero);color:#1655dc;border-radius:12px;min-width:133px;padding:12px 14px;font-weight:650;margin-top:auto}
+#dl-home-preview #dl-cta.dl-local{background:#00826d;color:var(--hero)}
+#dl-home-preview .dl-resume{padding:10px 12px;border-radius:15px;background:var(--mint);color:var(--green)}
+#dl-home-preview .dl-resume b{font-size:13px;flex:1}
+#dl-home-preview .dl-resume button{font-weight:600;padding:9px 12px;background:var(--paper);border-radius:10px;font-size:13px}
+#dl-home-preview .dl-meters{display:flex;justify-content:space-evenly;align-items:center;text-align:center;color:var(--sub);font-size:12px;padding:12px 4px}
+#dl-home-preview .dl-meters div{flex:1}
+#dl-home-preview .dl-meters div+div{border-left:1px solid var(--line)}
+#dl-home-preview .dl-meters b{display:block;font-size:14px;margin-top:4px;color:var(--ink)}
+#dl-home-preview small{font-size:12.5px;display:block;color:var(--sub);margin-top:5px;line-height:1.55}
+#dl-home-preview b{font-size:15px;font-weight:650}
+#dl-home-preview .dl-code{color:var(--ink);line-height:1.5;font:13px ui-monospace,monospace;margin:13px 0;word-break:break-all}
+#dl-home-preview .dl-row{min-height:29px}
+#dl-home-preview .dl-row b{flex:1}
+#dl-home-preview .dl-row>div{flex:1}
+#dl-home-preview .dl-step{padding:15px 0;gap:12px}
+#dl-home-preview .dl-step+.dl-step{border-top:1px solid var(--line)}
+#dl-home-preview .dl-step:last-child{padding-bottom:5px}
+#dl-home-preview .dl-step>div{font-weight:600;min-width:0;flex:1;font-size:15px}
+#dl-home-preview .dl-step small{font-weight:400;margin-top:3px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#dl-home-preview .dl-step>span{display:grid;place-items:center;width:37px;height:37px;border-radius:11px;background:var(--pale)}
+#dl-home-preview .dl-step em{font-size:12px;padding:5px 9px;border-radius:9px;font-style:normal;color:var(--sub);background:var(--surface);font-weight:550}
+#dl-home-preview .dl-step .dl-good{color:var(--green);background:var(--mint)}
+#dl-home-preview .dl-light{color:var(--blue);background:var(--pale);padding:11px;border-radius:11px;font-weight:600}
+#dl-home-preview .dl-bottom{border-top:1px solid var(--line);margin-top:13px;padding-top:13px}
+#dl-home-preview #dl-detected{display:block;font-size:14px;color:var(--green);margin:10px 0 5px}
+#dl-home-preview .dl-edit{margin-top:12px}
+#dl-home-preview .dl-edit .dl-light{flex:1}
+#dl-home-preview .dl-forget{color:var(--red);padding:10px}
+#dl-home-preview .dl-fixed{background:var(--surface);color:var(--sub);display:flex;align-items:center;justify-content:space-between;gap:5px;flex-wrap:wrap;font-size:13px;padding:12px 10px;border-radius:11px;margin-top:10px}
+#dl-home-preview .dl-full{width:100%;margin-top:12px}
+#dl-home-preview .dl-app input{appearance:none;flex:none;cursor:pointer;width:42px;height:24px;border:0;border-radius:16px;background:var(--sub);margin:0;padding:3px}
+#dl-home-preview .dl-app input:checked{background:#235def}
+#dl-home-preview .dl-app input:before{content:"";display:block;height:18px;width:18px;border-radius:50%;background:#fff}
+#dl-home-preview .dl-app input:checked:before{transform:translateX(18px)}
+#dl-home-preview #dl-log{color:var(--sub);font-size:14px;line-height:2.4;white-space:pre-line;min-height:300px;padding-top:10px}
+#dl-home-preview nav{margin:1px -19px 0;background:var(--paper);padding:8px 16px;display:flex;justify-content:space-around;border-top:1px solid var(--line)}
+#dl-home-preview nav button{font-size:12px;color:var(--sub);display:grid;justify-items:center;gap:2px;flex:1}
+#dl-home-preview nav button[aria-current=page]{color:var(--blue);font-weight:650}
+#dl-home-preview nav span{display:grid;place-items:center;border-radius:20px;width:60px;height:29px}
+#dl-home-preview nav button[aria-current=page] span{background:var(--pale)}
+#dl-home-preview nav canvas{width:20px;height:20px}
+#dl-home-preview .dl-overlay{position:absolute;inset:0;background:#08193870;display:grid;align-items:start;justify-items:center;padding:110px 15px 20px;z-index:3}
+#dl-home-preview .dl-pop{background:var(--paper);padding:23px;border-radius:22px;max-width:355px;width:100%;box-shadow:0 12px 50px #091a3b22}
+#dl-home-preview .dl-pop b{font-size:18px}
+#dl-home-preview #dl-pop-text{font-size:14px;color:var(--sub);white-space:pre-line;line-height:1.75;margin:14px 0 18px}
+#dl-home-preview .dl-pop .dl-row{justify-content:flex-end;gap:20px}
+@container (max-width:625px){
+  #dl-home-preview .dl-grid{grid-template-columns:1fr}
+  #dl-home-preview .dl-app{max-width:430px;padding:0 13px}
+  #dl-home-preview nav{margin-inline:-13px}
+  #dl-home-preview .dl-key,#dl-home-preview .dl-route{display:none}
+  #dl-home-preview .dl-demo{justify-content:center}
+  #dl-home-preview .dl-demo>span{display:none}
+  #dl-home-preview .dl-demo button{padding-inline:14px}
+  #dl-home-preview .dl-hero{min-height:218px;padding:17px}
+  #dl-home-preview .dl-step{padding:12px 0}
+}
+</style>
+<script>
+(() => {
+  const root=document.getElementById('dl-home-preview')
+  const $=selector=>root.querySelector(selector), all=selector=>[...root.querySelectorAll(selector)]
+  const put=(selector,text)=>{$(selector).textContent=text}
+  const nl=String.fromCharCode(10)
+  const flags={where:'home',page:'dashboard',remembered:true,enabled:true,auto:true,armed:true,connected:false,lan:false}
+  const events=['已在家庭网络，离家后恢复连接','已断开','已回家，正在断开隧道']
+  const message=text=>{if(events[0]!==text)events.unshift(text);events.splice(7)}
+  const local=()=>flags.enabled&&flags.where==='home'
+  const conflict=()=>flags.where==='collision'||flags.where==='home'&&!flags.enabled
+  const busy=()=>flags.armed||flags.connected
+  const pending=()=>flags.armed&&!local()
+  let accept=null
+  const dialog=(title,text,ok,callback)=>{
+    put('#dl-pop-title',title);put('#dl-pop-text',text);put('#dl-ok',ok)
+    $('[data-do=back]').hidden=!callback;accept=callback
+    $('.dl-overlay').hidden=false
+    $('#dl-ok').focus()
+  }
+  const close=()=>{$('.dl-overlay').hidden=true;accept=null}
+  function surface(c){
+    const w=c.clientWidth,h=c.clientHeight
+    if(!w||!h)return null
+    const d=Math.max(2,Math.min(3,window.devicePixelRatio||1))
+    c.width=Math.round(w*d);c.height=Math.round(h*d)
+    const g=c.getContext('2d')
+    g.scale(c.width/w,c.height/h)
+    g.lineJoin='round';g.lineCap='round'
+    return {g,w,h}
+  }
+  function router(c){
+    const env=surface(c);if(!env)return
+    const {g,w,h}=env
+    const gradient=g.createLinearGradient(0,0,w,h)
+    gradient.addColorStop(0,'#101f40');gradient.addColorStop(.5,'#153776');gradient.addColorStop(1,'#265be6')
+    g.fillStyle=gradient;g.fillRect(0,0,w,h)
+    const k=Math.min(w*.48/225,h/275)
+    g.translate(w-225*k,(h-220*k)/2);g.scale(k,k)
+    const path=(points,fill,stroke,width=1)=>{
+      g.beginPath();g.moveTo(points[0],points[1])
+      for(let j=2;j<points.length;j+=2)g.lineTo(points[j],points[j+1])
+      if(fill){g.fillStyle=fill;g.fill()}
+      if(stroke){g.lineWidth=width;g.strokeStyle=stroke;g.stroke()}
+    }
+    const line=(colour,width,...points)=>path(points,null,colour,width)
+    const dot=(colour,x,y,r)=>{g.fillStyle=colour;g.beginPath();g.arc(x,y,r,0,2*Math.PI);g.fill()}
+    for(let i=-7;i<=17;i++){
+      const x=i*32
+      line('#88bdff25',1,x,-95,x-880,345);line('#88bdff25',1,x-400,-95,x+480,345)
+    }
+    for(let i=0;i<18;i++)dot(i%2?'#ffffff70':'#5de0ff99',(29+i*79)%215,6+i*47%197,i%3===0?2:1)
+    g.translate(0,Math.max(0,(98-(h-220*k)/2)/k-37))
+    path([17,143,113,94,210,142,113,192],'#336dfa50')
+    for(let i=0;i<3;i++){
+      const d=11*i
+      line('#55a4ff9c',1,11-d,140,113,88-d/2,215+d,140,113,192+d/2,11-d,140)
+    }
+    path([30,112,118,73,198,112,198,134,113,177,30,135],'#3881e9')
+    path([113,154,198,112,198,134,113,177],'#1b4dc3')
+    for(let j=0;j<12;j++)line('#6cb9ff',1.3,137+4*j,148-2*j,137+4*j,156-2*j)
+    path([30,112,114,70,198,112,113,155,30,112],'#9ccaff','#f2faff',1.3)
+    path([34,110,114,70,194,110,113,150],'#d2e8ff')
+    for(let j=0;j<3;j++){
+      const x=47+j*9,y=132+j*4.5
+      dot('#174cad',x,y,2.6);dot(j?'#b8ffff':'#45f3dc',x,y,1.6)
+    }
+    for(const x of [56,171]){
+      line('#2466d8',7,x,95,x,43);line('#aed9ff',4,x-1,94,x-1,42);line('#ffffff',1,x-2,89,x-2,41)
+    }
+    line('#3b7af0',2,100,114,113,107,127,114,113,121,100,114);dot('#4a91fa',113,114,2.4)
+    for(const r of [17,30,43]){
+      g.lineWidth=5;g.strokeStyle='#75f5ed';g.beginPath();g.arc(113,81,r,Math.PI*1.25,Math.PI*1.75);g.stroke()
+    }
+    dot('#b5fff7',113,81,4)
+  }
+  function icon(c){
+    const type=c.dataset.art
+    if(type==='router'){router(c);return}
+    const env=surface(c);if(!env)return
+    const {g,w,h}=env;g.scale(w/24,h/24)
+    let colour=getComputedStyle($('.dl-link')).color
+    if(c.closest('nav,.dl-resume'))colour=getComputedStyle(c.parentElement).color
+    g.strokeStyle=colour;g.fillStyle=colour;g.lineWidth=1.85
+    const path=d=>g.stroke(new Path2D(d))
+    const disk=(x,y,r,fill=false)=>{g.beginPath();g.arc(x,y,r,0,Math.PI*2);fill?g.fill():g.stroke()}
+    const box=(x,y,a,b,r,fill=false)=>{g.beginPath();g.roundRect(x,y,a,b,r);fill?g.fill():g.stroke()}
+    if(type==='logo'){g.fillStyle='#245df4';box(0,0,24,24,6,true);g.strokeStyle=g.fillStyle='#fff';path('M6 9.5L12 5L18 9.5V16Q18 18 16.5 18H7.5Q6 18 6 16Z M9.5 13H14.5');disk(9.5,13,1.55,true);disk(14.5,13,1.55,true)}
+    if(type==='home')path('M3 10L12 3L21 10V19Q21 21 19 21H5Q3 21 3 19Z M9 15H15')
+    if(type==='config'){path('M3 7H7 M13 7H21 M3 17H12 M18 17H21');disk(10,7,3);disk(15,17,3)}
+    if(type==='lock'){box(4,10,16,11,3);path('M7 10V8A5 5 0 0 1 17 8V10 M12 14V17')}
+    if(type==='layers')path('M2 7L12 2L22 7L12 12Z M2 12L12 17L22 12 M2 17L12 22L22 17')
+    if(type==='dhcp'){box(3,4,18,13,2);path('M8 21H16 M12 17V21 M7 12H9')}
+    if(type==='gear'){
+      g.beginPath()
+      for(let i=0;i<8;i++)[-.30,-.17,.17,.30].forEach((a,j)=>{
+        const r=j===0||j===3?8:10.2
+        g.lineTo(12+r*Math.cos(i*Math.PI/4+a),12+r*Math.sin(i*Math.PI/4+a))
+      });g.closePath();g.stroke();disk(12,12,3.4)
+    }
+    if(type==='logs'){box(4,3,16,18,3);path('M8 8H16 M8 12H16 M8 16H13')}
+    if(type==='arrow')path('M9 6L15 12L9 18')
+    if(type==='back')path('M15 6L9 12L15 18')
+    if(type==='wifi'){for(const r of [5,9,13]){g.beginPath();g.arc(12,19,r,Math.PI*1.25,Math.PI*1.75);g.stroke()}disk(12,19,1.5,true)}
+    if(type==='key'){disk(16.5,7.5,5);path('M13 11L3 21V17H6V14H9V13')}
+  }
+  function render(){
+    const localNow=local(),blocked=conflict(),up=flags.connected,live=up||localNow
+    all('[data-where]').forEach(b=>b.setAttribute('aria-pressed',b.dataset.where===flags.where))
+    all('[data-screen]').forEach(e=>e.hidden=e.dataset.screen!==flags.page)
+    all('nav button').forEach(b=>{
+      if(b.dataset.page===flags.page)b.setAttribute('aria-current','page')
+      else b.removeAttribute('aria-current')
+    })
+    const editor=flags.page==='editor'
+    $('.dl-square canvas').dataset.art=editor?'back':'gear'
+    $('.dl-square').setAttribute('aria-label',editor?'返回':'网络连接配置')
+    $('.dl-profile').hidden=flags.page==='logs'
+    $('.dl-pagebar').hidden=flags.page!=='config'&&!editor
+    put('#dl-title',editor?'隧道配置':'配置');$('#dl-check').hidden=editor;$('#dl-check').disabled=busy()
+    put('#dl-caption',localNow?'家庭局域网  ·  Wi-Fi 直连':up?'家庭局域网  ·  已连接':'家庭局域网')
+    put('#dl-ip',localNow?'192.168.123.65':blocked?'网段重叠':up?'192.168.123.210':'未连接')
+    put('#dl-desc',localNow?'Home Wi-Fi'+nl+'192.168.123.0/24':blocked?'当前 Wi-Fi 与家庭网段重叠，请切换网络':up?'仅家庭网络  ·  192.168.123.0/24':'仅家庭网络  ·  IPv4')
+    put('#dl-cta',localNow?'已在家庭网络':pending()?'取消恢复':blocked?'查看配置':up?'断开连接':'连接家庭网络')
+    $('#dl-cta').classList.toggle('dl-local',localNow)
+    $('.dl-resume').hidden=!localNow||!flags.auto
+    put('#dl-resume-label',flags.armed?'离家后自动恢复':'本次离家未安排连接')
+    put('[data-do=arm]',flags.armed?'取消恢复':'离家时连接')
+    $('.dl-meters').hidden=localNow||flags.armed
+    all('.dl-meters b').forEach((b,i)=>b.textContent=up?['00:06:32','18.2 MB','2.4 MB'][i]:'—')
+    const info=localNow?['当前使用本地 Wi-Fi','无需二层隧道','192.168.123.65 · Wi-Fi']:['home.example.com:12121','VNI 210  ·  UDP 4789',up?'192.168.123.210/24':'自动获取家庭 IP 地址']
+    const stage=localNow?['已跳过','已跳过','本地']:up?['已握手','转发中','已分配']:['待连接','待连接','待连接']
+    all('.dl-step').forEach((e,i)=>{
+      e.querySelector('small').textContent=info[i];const label=e.querySelector('em')
+      label.textContent=stage[i];label.classList.toggle('dl-good',live)
+    })
+    put('#dl-detected',!flags.remembered?'尚未设置':!flags.enabled?'识别已关闭':localNow?'已在家庭网络':blocked?'当前 Wi-Fi 与家庭网段重叠':'当前不在家中')
+    $('#dl-detected').style.color=localNow?'var(--green)':flags.enabled&&blocked?'var(--red)':'var(--sub)'
+    $('#dl-enable').checked=flags.enabled;$('#dl-enable').disabled=busy()
+    $('#dl-auto').checked=flags.auto;$('#dl-auto').disabled=busy()||!flags.enabled
+    $('#dl-lan').checked=flags.lan;$('#dl-lan').disabled=busy()
+    $('#dl-identity').hidden=!flags.remembered;$('#dl-privacy').hidden=flags.remembered
+    put('[data-do=remember]',flags.remembered?'重新记住当前 Wi-Fi':'记住当前 Wi-Fi')
+    $('[data-do=forget]').hidden=!flags.remembered
+    all('.dl-edit button').forEach(b=>b.disabled=busy())
+    $('#dl-stop').hidden=!flags.armed
+    put('#dl-stop','取消本次离家恢复')
+    put('#dl-log',events.join(nl))
+    put('.dl-route small',flags.lan?'公网使用当前网络。全部私有 LAN 走 VXLAN。':'公网使用当前网络。其他私有 LAN 直连。')
+    all('canvas').forEach(icon)
+  }
+  function save(){
+    render()
+    if(window.openai?.setWidgetState)window.openai.setWidgetState({modelContent:{scenario:flags.where,page:flags.page},privateContent:{...flags}}).catch(()=>{})
+  }
+  function change(where){
+    if(where===flags.where)return
+    flags.where=where
+    if(where==='home'&&flags.enabled){
+      if(flags.connected){flags.armed=flags.auto;message('已回家，正在断开隧道')}
+      flags.connected=false;message(flags.armed?'已在家庭网络，离家后恢复连接':'已在家庭网络，使用 Wi-Fi 直连')
+    }else if(conflict()){
+      flags.connected=false;message('当前 Wi-Fi 与家庭网段重叠，请切换网络')
+    }else if(flags.armed){
+      flags.connected=true;flags.armed=false;message('已离开家庭网络，正在恢复连接');message('已连接 · 192.168.123.210/24')
+    }else message('已切换到外部网络')
+  }
+  function capture(){
+    if(flags.where!=='home'){
+      dialog('请先连接家庭 Wi-Fi','当前场景是外部网络。','知道了');return
+    }
+    dialog('设为家庭 Wi-Fi？',['Home Wi-Fi','网段　192.168.123.0/24','网关　192.168.123.1','网关 MAC　A2:14:62:8F:23:01','接入点　A0:11:22:33:44:55','','回到此网络时会自动断开隧道，使用 Wi-Fi 直连。'].join(nl),'记住并启用',()=>{
+      flags.remembered=true;flags.enabled=true;message('已记住家庭 Wi-Fi')
+    })
+  }
+  root.addEventListener('click',e=>{
+    const b=e.target.closest('button')
+    if(!b||b.disabled)return
+    const {page,where,do:action}=b.dataset
+    if(where){close();change(where)}
+    if(page)flags.page=page==='editor'&&flags.page==='editor'?'dashboard':page
+    if(b.id==='dl-ok'){const perform=accept;close();if(perform)perform()}
+    if(b.id==='dl-check')dialog('环境检测','界面预览不会调用设备的 Root 权限。','知道了')
+    if(action==='back')close()
+    if(action==='profiles')dialog('当前配置','家庭网络'+nl+'Home Wi-Fi  ·  VNI 210','关闭')
+    if(action==='key')dialog('本机公钥','预览使用示例配置，没有可复制的设备密钥。','关闭')
+    if(action==='remember')capture()
+    if(action==='forget')dialog('忘记家庭 Wi-Fi？','仅清除此配置记住的网络，并关闭自动识别和恢复。','忘记',()=>{
+      flags.remembered=false;flags.enabled=false;flags.auto=false
+    })
+    if(action==='arm'){
+      if(flags.connected){flags.connected=false;message('已断开')}
+      else{flags.armed=!flags.armed;message(flags.armed?'已在家庭网络，离家后恢复连接':'已取消离家恢复')}
+    }
+    if(action==='primary'){
+      if(pending()){flags.armed=false;message('已取消离家恢复')}
+      else if(local()||conflict())flags.page='config'
+      else{flags.connected=!flags.connected;message(flags.connected?'已连接 · 192.168.123.210/24':'已断开')}
+    }
+    save()
+  })
+  root.addEventListener('change',e=>{
+    if(e.target.id==='dl-auto')flags.auto=e.target.checked
+    if(e.target.id==='dl-lan')flags.lan=e.target.checked
+    if(e.target.id==='dl-enable'){
+      if(!flags.remembered)capture()
+      else{flags.enabled=e.target.checked;if(!flags.enabled)flags.auto=false}
+    }
+    save()
+  })
+  root.addEventListener('keydown',e=>{if(e.key==='Escape')close()})
+  function restore(saved){
+    const s=saved?.privateContent
+    if(s&&['home','away','collision'].includes(s.where)&&['dashboard','config','logs','editor'].includes(s.page)){
+      for(const key of Object.keys(flags))if(typeof s[key]===typeof flags[key])flags[key]=s[key]
+    }
+    render()
+  }
+  restore(window.openai?.widgetState)
+  window.addEventListener('openai:set_globals',e=>{if(e.detail?.globals?.widgetState)restore(e.detail.globals.widgetState)})
+  new ResizeObserver(()=>all('canvas').forEach(icon)).observe(root)
+  matchMedia('(prefers-color-scheme: dark)').addEventListener('change',render)
+})()
+</script>

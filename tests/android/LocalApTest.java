@@ -1,0 +1,240 @@
+package net.droidlan;
+
+import android.app.AlertDialog;
+import android.content.Context;
+import android.content.Intent;
+import android.net.wifi.SoftApConfiguration;
+import android.net.wifi.WifiManager;
+import android.os.Looper;
+import android.view.WindowManager;
+import android.widget.EditText;
+
+import com.google.zxing.Result;
+import com.google.zxing.BarcodeFormat;
+import com.google.zxing.client.result.ResultParser;
+import com.google.zxing.client.result.WifiParsedResult;
+import com.google.zxing.common.BitMatrix;
+import com.google.zxing.qrcode.decoder.Decoder;
+import com.google.zxing.qrcode.detector.Detector;
+
+import java.time.Duration;
+import org.junit.*;
+import org.junit.runner.RunWith;
+import org.robolectric.*;
+import org.robolectric.android.controller.*;
+import org.robolectric.annotation.Config;
+import org.robolectric.shadows.ShadowAlertDialog;
+import static org.junit.Assert.*;
+import static android.net.wifi.SoftApConfiguration.*;
+import static org.robolectric.Shadows.shadowOf;
+import static net.droidlan.TrafficUiTest.*;
+
+/** The API 35 test runtime never operates a radio. Reproduce Android callbacks explicitly. */
+@RunWith(RobolectricTestRunner.class)
+@Config(sdk=35,qualifiers="w360dp-h780dp-mdpi")
+public class LocalApTest {
+    public static class FakeService extends LocalApService {
+        Session asked;
+        Runnable ready;
+        @Override void startRadio(Session s,Runnable completed){asked=s;ready=completed;}
+    }
+    private Context context;
+    private ServiceController<FakeService> service;
+    private LocalApService.Config config;
+    private int closed;
+    @Before public void setup(){
+        context=RuntimeEnvironment.getApplication();
+        Profile p=new Profile(context);
+        p.prefs.edit().putString("public","test-public").commit();
+        config=new LocalApService.Config("小屋;5G,\\:","pass,;:123\\\"",SoftApConfiguration.BAND_5GHZ);
+    }
+    @After public void end(){
+        if(service!=null)service.destroy();
+        LocalApService.stop(context);LocalApService.failure="";
+    }
+    private LocalApService.Session start(){
+        LocalApService.enqueue(context,config,false);
+        Intent want=shadowOf(RuntimeEnvironment.getApplication()).getNextStartedService();
+        assertNotNull(want);assertNull(want.getExtras());
+        service=Robolectric.buildService(FakeService.class).create();
+        service.get().onStartCommand(want,0,1);
+        assertNotNull(service.get().asked);
+        assertSame(LocalApService.session(),service.get().asked);
+        return service.get().asked;
+    }
+    @Test public void validateAndDecode()throws Exception{
+        assertEquals("",config.problem());
+        assertEquals("5 GHz",config.bandLabel());
+        for(int i=0;i<20;i++)assertEquals("",LocalApService.Config.random().problem());
+        for(String name:new String[]{"","  ","a\nb","一二三四五六七八九十百"})
+            assertFalse(new LocalApService.Config(name,"12345678",1).problem().isEmpty());
+        for(String pass:new String[]{"","1234567","12345678\n","非英文密码123456","1".repeat(64)})
+            assertFalse(new LocalApService.Config("test",pass,1).problem().isEmpty());
+        assertFalse(new LocalApService.Config("test","12345678",3).problem().isEmpty());
+        BitMatrix image=LocalApPanel.code(config);
+        String wifi=new Decoder().decode(new Detector(image).detect().getBits()).getText();
+        WifiParsedResult decoded=(WifiParsedResult)ResultParser.parseResult(new Result(wifi,null,null,BarcodeFormat.QR_CODE));
+        assertEquals(config.name,decoded.getSsid());assertEquals(config.password,decoded.getPassword());
+        assertEquals("WPA",decoded.getNetworkEncryption());
+    }
+    @Test public void cancelThenLateSuccess(){
+        LocalApService.Session old=start();
+        LocalApService.stop(context);service.destroy();service=null;
+        LocalApService.Session next=start();
+        old.started(()->closed++,config.radio(SECURITY_TYPE_WPA2_PSK));
+        old.finish("stale");
+        assertEquals(1,closed);assertSame(next,LocalApService.session());assertEquals("",LocalApService.failure);
+        next.started(()->closed++,config.radio(SECURITY_TYPE_WPA3_SAE));
+        assertNull(LocalApService.session());assertEquals(2,closed);assertTrue(LocalApService.failure.contains("不符"));
+    }
+    @Test public void x70TransitionModeKeepsReservationAndShowsSecurity(){
+        LocalApService.Session running=start();
+        SoftApConfiguration actual=config.radio(SECURITY_TYPE_WPA3_SAE_TRANSITION);
+        assertEquals(2,actual.getSecurityType());
+        assertEquals("{2=0}",actual.getChannels().toString());
+        running.started(()->closed++,actual);service.get().ready.run();
+        assertSame(running,LocalApService.session());assertTrue(running.active());assertEquals(0,closed);
+        assertEquals("WPA2/WPA3",running.securityLabel());assertEquals("",LocalApService.failure);
+        try(ActivityController<MainActivity> ui=Robolectric.buildActivity(MainActivity.class).setup()){
+            MainActivity a=ui.get();view(a,"热点桥接").performClick();view(a,"运行中");
+            view(a,"连接二维码").performClick();
+            AlertDialog dialog=ShadowAlertDialog.getLatestAlertDialog();
+            assertNotNull(find(dialog.getWindow().getDecorView(),"WPA2/WPA3"));
+            dialog.dismiss();
+        }
+        LocalApService.stop(context);assertEquals(1,closed);
+    }
+    @Test public void x70AssignedCredentialsReachUiAndQr()throws Exception{
+        LocalApService.Session running=start();
+        LocalApService.Config issued=new LocalApService.Config("AndroidShare_5892","test;pw:7,9",config.band);
+        running.started(()->closed++,issued.radio(SECURITY_TYPE_WPA3_SAE_TRANSITION));service.get().ready.run();
+        assertTrue(running.active());assertEquals(0,closed);
+        assertEquals("名称和密码",running.changedFields());
+        String wifi=new Decoder().decode(new Detector(LocalApPanel.code(running.config)).detect().getBits()).getText();
+        WifiParsedResult decoded=(WifiParsedResult)ResultParser.parseResult(new Result(wifi,null,null,BarcodeFormat.QR_CODE));
+        assertEquals(issued.name,decoded.getSsid());assertEquals(issued.password,decoded.getPassword());
+        try(ActivityController<MainActivity> ui=Robolectric.buildActivity(MainActivity.class).setup()){
+            MainActivity a=ui.get();view(a,"热点桥接").performClick();view(a,"运行中");
+            view(a,"连接二维码").performClick();
+            AlertDialog dialog=ShadowAlertDialog.getLatestAlertDialog();
+            android.view.View root=dialog.getWindow().getDecorView();
+            assertNotNull(find(root,issued.name));assertNotNull(find(root,issued.password));
+            assertNull(find(root,config.password));dialog.dismiss();
+        }
+        assertFalse(TunnelService.logs().contains(issued.password));
+        LocalApService.stop(context);assertEquals(1,closed);
+    }
+    @Test public void rejectUnusableCredentials(){
+        android.net.wifi.WifiSsid name=android.net.wifi.WifiSsid.fromBytes(new byte[]{65});
+        assertNull(LocalApService.Config.issued(name,null,config.band));
+        assertNull(LocalApService.Config.issued(name,"short",config.band));
+        assertNull(LocalApService.Config.issued(null,config.password,config.band));
+        assertNull(LocalApService.Config.issued(android.net.wifi.WifiSsid.fromBytes(new byte[]{-1}),config.password,config.band));
+    }
+    @Test public void transitionModeStillRequiresProtectedVisibleSingleBand()throws Exception{
+        int mixed=SECURITY_TYPE_WPA3_SAE_TRANSITION;
+        assertEquals("热点频段不符",config.radioProblem(new LocalApService.Config(config.name,config.password,BAND_2GHZ).radio(mixed)));
+        assertEquals("热点配置缺失",config.radioProblem(null));
+        assertEquals("加密方式不符",config.radioProblem(new SoftApConfiguration.Builder().build()));
+        SoftApConfiguration.Builder hidden=SoftApConfiguration.Builder.class.getConstructor(SoftApConfiguration.class)
+                .newInstance(config.radio(mixed));
+        hidden.getClass().getMethod("setHiddenSsid",boolean.class).invoke(hidden,true);
+        assertEquals("热点可见性不符",config.radioProblem(hidden.build()));
+    }
+    @Test public void timeoutNeverLeavesAnAp(){
+        LocalApService.Session old=start();
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(31));
+        assertNull(LocalApService.session());assertTrue(LocalApService.failure.contains("超时"));
+        old.started(()->closed++,config.radio(SECURITY_TYPE_WPA2_PSK));assertEquals(1,closed);
+        assertTrue(LocalApService.reason(WifiManager.LocalOnlyHotspotCallback.ERROR_NO_CHANNEL).contains("频段"));
+    }
+    @Test public void refuseWhenBridgeSelected(){
+        Profile p=new Profile(context);p.hotspot=true;p.save();
+        LocalApService.enqueue(context,config,true);assertNull(LocalApService.session());
+        LocalApService.enqueue(context,config,false);assertNull(LocalApService.session());
+        assertTrue(LocalApService.failure.contains("桥接"));
+        assertNull(shadowOf(RuntimeEnvironment.getApplication()).getNextStartedService());
+    }
+    @Test public void rootChecksExactReservation(){
+        assertEquals("READY WPA2",RootAp.verify(config,config.radio(SECURITY_TYPE_WPA2_PSK)));
+        assertEquals("READY WPA2/WPA3",RootAp.verify(config,config.radio(SECURITY_TYPE_WPA3_SAE_TRANSITION)));
+        assertEquals("CREDENTIALS",RootAp.verify(config,new LocalApService.Config("changed",config.password,config.band).radio(SECURITY_TYPE_WPA2_PSK)));
+        assertEquals("CREDENTIALS",RootAp.verify(config,new LocalApService.Config(config.name,"changed1",config.band).radio(SECURITY_TYPE_WPA2_PSK)));
+        assertEquals("RADIO",RootAp.verify(config,new SoftApConfiguration.Builder().build()));
+        assertEquals("RADIO",RootAp.verify(config,new LocalApService.Config(config.name,config.password,BAND_2GHZ).radio(SECURITY_TYPE_WPA2_PSK)));
+    }
+    private LocalApService.Session rootSession(String name)throws Exception{
+        LocalApService.enqueue(context,new LocalApService.Config(name,"  \\a$; b!  ",BAND_5GHZ),true);
+        LocalApService.Session s=LocalApService.session();
+        assertTrue(s.root);
+        s.startRoot("/data/app/fake/base.apk",()->{});
+        for(int i=0;i<150&&!s.active()&&LocalApService.session()!=null;i++){
+            Thread.sleep(10);shadowOf(Looper.getMainLooper()).idle();
+        }
+        return s;
+    }
+    @Test public void rootPipeAndStop()throws Exception{
+        LocalApService.Session s=rootSession("  test$;屋  ");
+        assertTrue(LocalApService.failure,s.active());assertEquals("WPA2",s.securityLabel());
+        LocalApService.stop(context);
+        assertNull(LocalApService.session());assertFalse(s.active());assertEquals("",LocalApService.failure);
+    }
+    @Test public void rootDoesNotFallBack()throws Exception{
+        rootSession("assigned");assertNull(LocalApService.session());
+        assertTrue(LocalApService.failure.contains("未能保留"));
+        rootSession("stopped");
+        for(int i=0;i<100&&LocalApService.session()!=null;i++){
+            Thread.sleep(10);shadowOf(Looper.getMainLooper()).idle();
+        }
+        assertNull(LocalApService.session());assertTrue(LocalApService.failure.contains("系统已停止"));
+    }
+    @Test public void shareInspectAndStop()throws Exception{
+        LocalApService.Session running=start();running.started(()->closed++,config.radio(SECURITY_TYPE_WPA2_PSK));service.get().ready.run();
+        assertEquals("WPA2",running.securityLabel());
+        try(ActivityController<MainActivity> ui=Robolectric.buildActivity(MainActivity.class).setup()){
+            MainActivity a=ui.get();view(a,"热点桥接").performClick();
+            view(a,"运行中");assertFalse(view(a,"启用热点桥接").isEnabled());
+            view(a,"连接二维码").performClick();
+            AlertDialog dialog=ShadowAlertDialog.getLatestAlertDialog();
+            assertTrue(dialog.isShowing());assertTrue((dialog.getWindow().getAttributes().flags&WindowManager.LayoutParams.FLAG_SECURE)!=0);
+            assertNotNull(find(dialog.getWindow().getDecorView(),"Wi-Fi 连接二维码"));
+            dialog.dismiss();
+            view(a,"读取终端 · Root").performClick();
+            for(int i=0;i<100&&find(a.getWindow().getDecorView(),"192.168.44.3")==null;i++){
+                Thread.sleep(15);shadowOf(Looper.getMainLooper()).idle();
+            }
+            view(a,"192.168.44.3");view(a,"关联终端 · 1");
+            assertFalse(TunnelService.logs().contains(config.password));
+            ui.recreate();a=ui.get();view(a,"运行中");
+            assertNull(find(a.getWindow().getDecorView(),"192.168.44.3"));
+            view(a,"停止专用热点").performClick();
+            dialog=ShadowAlertDialog.getLatestAlertDialog();find(dialog.getWindow().getDecorView(),"停止热点").performClick();
+            assertEquals(1,closed);assertNull(LocalApService.session());assertFalse(TunnelService.busy);
+            assertFalse(view(a,"连接二维码").isShown());
+            service.destroy();service=null;assertEquals(1,closed);
+        }
+    }
+    @Test public void legacyAndForm(){
+        try(ActivityController<MainActivity> ui=Robolectric.buildActivity(MainActivity.class).setup()){
+            MainActivity a=ui.get();view(a,"热点桥接").performClick();
+            assertFalse(view(a,"创建专用热点").isEnabled());
+            LocalApPanel panel=new LocalApPanel(a,a.column());
+            panel.configure();
+            AlertDialog dialog=ShadowAlertDialog.getLatestAlertDialog();
+            android.view.View root=dialog.getWindow().getDecorView();
+            android.widget.CheckBox rootMode=(android.widget.CheckBox)find(root,"使用 Root 指定名称和密码");
+            assertTrue(rootMode.isChecked());rootMode.performClick();assertFalse(rootMode.isChecked());
+            EditText password=(EditText)find(root,"输入热点密码");
+            assertFalse(password.isSaveEnabled());
+            assertTrue(password.getTransformationMethod() instanceof android.text.method.PasswordTransformationMethod);
+            assertFalse(password.getText().toString().equals(password.getTransformationMethod().getTransformation(password.getText(),password).toString()));
+            find(root,"显示密码").performClick();assertNull(password.getTransformationMethod());
+            find(root,"显示密码").performClick();
+            assertTrue(password.getTransformationMethod() instanceof android.text.method.PasswordTransformationMethod);
+            password.setText("short");find(root,"5 GHz").performClick();find(root,"启动专用热点").performClick();
+            assertTrue(dialog.isShowing());assertNotNull(find(root, new LocalApService.Config("ssid","short",1).problem()));
+            panel.permissionResult(new int[]{-1});assertNull(LocalApService.session());
+            dialog.dismiss();
+        }
+    }
+}

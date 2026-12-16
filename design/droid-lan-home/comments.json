@@ -1,0 +1,174 @@
+{
+  "version": 1,
+  "nextNumber": 8,
+  "comments": [
+    {
+      "id": "c-417ff091e625",
+      "number": 1,
+      "body": "三页面不需要这么大的卡片,按钮放到文字右侧",
+      "anchor": {
+        "artboardId": "home",
+        "dcId": "status-illustration",
+        "path": "body > div:nth-of-type(1) > main:nth-of-type(1) > div:nth-of-type(1) > section:nth-of-type(1) > svg:nth-of-type(1)",
+        "tag": "svg",
+        "text": "",
+        "html": "<svg class=\"illustration\" data-dc-id=\"status-illustration\" viewBox=\"0 0 390 240\" preserveAspectRatio=\"xMaxYMid meet\" role=\"img\" aria-label=\"发出 Wi-Fi 信号的家庭路由器\" xmlns=\"http://www.w3.org/2000/svg\"><defs>\n  <linearGradient id=\"meshFade\"><stop stop-color=\"white\" stop-opacity=\"0\"></stop><stop offset=\".37\" stop-color=\"white\" stop-opacity=\"0\"></stop><stop offset=\"1\" stop-color=\"white\"></stop></linearGradient>\n  <mask id=\"fade\"><rect width=\"400\" height=\"260\" fill=\"url(#meshFade)\"></rect></mask>\n  <pattern id=\"mesh\" width=\"52\" height=\"26\" patternUnits=\"userSpaceOnUse\"><path d=\"M0 0 52 26M52 0 0 26\" fill=\"none\" stroke=\"currentColor\" stroke-width=\".75\"></path><circle cx=\"26\" cy=\"13\" r=\"1.35\" fill=\"currentColor\"></circle></pattern>\n  <linearGradient id=\"edge\" x1=\"0\" y1=\"0\" x2=\".8\" y2=\"1\"><stop stop-color=\"#d8eaff\"></stop><stop offset=\".4\" stop-color=\"#8ebdff\"></stop><stop offset=\"1\" stop-color=\"#3d73db\"></stop></linearGradient>\n  <linearGradient id=\"metal\" x1=\".2\" y1=\".1\" x2=\".8\" y2=\"1\"><stop stop-color=\"#fdffff\"></stop><stop offset=\".65\" stop-color=\"#eaf4ff\"></stop><stop offset=\"1\" stop-color=\"#bfd9ff\"></stop></linearGradient>\n  <linearGradient id=\"front\"><stop stop-color=\"#729aeb\"></stop><sto",
+        "rect": {
+          "x": 19.99187469482422,
+          "y": 109.97242736816406,
+          "width": 390.52618408203125,
+          "height": 236.0513153076172
+        }
+      },
+      "status": "resolved",
+      "createdAt": 1797318081799,
+      "sentAt": 1797318114858,
+      "resolvedAt": 1797318476929,
+      "resolution": "三张画板的状态卡片都从约 236 px 缩至 122 px，插画缩到左侧，主按钮移到状态文字右侧并垂直居中。"
+    },
+    {
+      "id": "c-55f799ec7f7d",
+      "number": 2,
+      "body": "增加暗色模式可选自动手动黑白",
+      "anchor": {
+        "artboardId": "home",
+        "dcId": "content",
+        "path": "body > div:nth-of-type(1) > main:nth-of-type(1)",
+        "tag": "main",
+        "text": "Wi-Fi 直连 已在家庭网络 192.168.123.65 识别详情 离家后自动恢复 网络可用后重新连接隧道 取消恢复 连接路径 编辑配置 WireGuard 使用本地 Wi-Fi 已跳过 VXLAN 无需建立二层隧道 已跳过 DHCP 192.168.123.65/24 本地分配 家庭网络识别 管理 Home Wi-Fi 网关 192.168.123.1 已匹配",
+        "html": "<main data-dc-id=\"content\">\n<div class=\"dashboard\" data-dc-id=\"dashboard\" data-page=\"dashboard\">\n<section class=\"hero\" data-dc-id=\"status-card\"><svg class=\"illustration\" data-dc-id=\"status-illustration\" viewBox=\"0 0 390 240\" preserveAspectRatio=\"xMaxYMid meet\" role=\"img\" aria-label=\"发出 Wi-Fi 信号的家庭路由器\" xmlns=\"http://www.w3.org/2000/svg\"><defs>\n  <linearGradient id=\"meshFade\"><stop stop-color=\"white\" stop-opacity=\"0\"></stop><stop offset=\".37\" stop-color=\"white\" stop-opacity=\"0\"></stop><stop offset=\"1\" stop-color=\"white\"></stop></linearGradient>\n  <mask id=\"fade\"><rect width=\"400\" height=\"260\" fill=\"url(#meshFade)\"></rect></mask>\n  <pattern id=\"mesh\" width=\"52\" height=\"26\" patternUnits=\"userSpaceOnUse\"><path d=\"M0 0 52 26M52 0 0 26\" fill=\"none\" stroke=\"currentColor\" stroke-width=\".75\"></path><circle cx=\"26\" cy=\"13\" r=\"1.35\" fill=\"currentColor\"></circle></pattern>\n  <linearGradient id=\"edge\" x1=\"0\" y1=\"0\" x2=\".8\" y2=\"1\"><stop stop-color=\"#d8eaff\"></stop><stop offset=\".4\" stop-color=\"#8ebdff\"></stop><stop offset=\"1\" stop-color=\"#3d73db\"></stop></linearGradient>\n  <linearGradient id=\"metal\" x1=\".2\" y1=\".1\" x2=\".8\" y2=\"1\"><stop stop-color=\"#fdffff\"></stop><stop offset=\".65\" stop-color=\"#e",
+        "rect": {
+          "x": 0,
+          "y": 100.9863510131836,
+          "width": 430.50994873046875,
+          "height": 737.251708984375
+        }
+      },
+      "status": "resolved",
+      "createdAt": 1797318108657,
+      "sentAt": 1797318114858,
+      "resolvedAt": 1797318476929,
+      "resolution": "三页首页和配置页都可选择自动跟随系统、浅色或深色，日志和弹窗同步切换，画布侧栏也能设置默认外观。"
+    },
+    {
+      "id": "c-86591fc6f9a9",
+      "number": 3,
+      "body": "底栏改为左侧侧拉栏,可最小化只保留图标或展开",
+      "anchor": {
+        "artboardId": "overlap",
+        "dcId": "tabs",
+        "path": "body > div:nth-of-type(1) > footer:nth-of-type(1) > nav:nth-of-type(1)",
+        "tag": "nav",
+        "text": "连接 配置 日志",
+        "html": "<nav class=\"row\" data-dc-id=\"tabs\" aria-label=\"主导航\"><button type=\"button\" data-dc-id=\"nav-dashboard\" data-act=\"dashboard\" aria-current=\"page\" class=\"tab\"><span><svg class=\"i\" aria-hidden=\"true\" width=\"23\" height=\"23\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.85\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"m3 10 9-7.5 9 7.5v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z\"></path><path d=\"M9 16h6\"></path></svg></span><b>连接</b></button><button type=\"button\" data-dc-id=\"nav-config\" data-act=\"config\" class=\"tab\"><span><svg class=\"i\" aria-hidden=\"true\" width=\"23\" height=\"23\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.85\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M2.4 7.2h3.8m6.2 0h9.2M2.4 16.8h9.2m6.2 0h3.8\"></path><circle cx=\"9.3\" cy=\"7.2\" r=\"3.1\"></circle><circle cx=\"14.7\" cy=\"16.8\" r=\"3.1\"></circle></svg></span><b>配置</b></button><button type=\"button\" data-dc-id=\"nav-logs\" data-act=\"logs\" class=\"tab\"><span><svg class=\"i\" aria-hidden=\"true\" width=\"23\" height=\"23\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.85\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M6 2.8h12a2.5 2.5 0 0 1 2.5 2.5",
+        "rect": {
+          "x": 0,
+          "y": 839.33349609375,
+          "width": 430.50994873046875,
+          "height": 71.99128723144531
+        }
+      },
+      "status": "resolved",
+      "createdAt": 1797318801726,
+      "sentAt": 1797318834202,
+      "resolvedAt": 1797319359182,
+      "resolution": "三张画板的底栏已改为左侧导航，点左上角按钮或在侧栏左右滑动即可展开和收起，收起时只保留图标。"
+    },
+    {
+      "id": "c-5188650f7aac",
+      "number": 4,
+      "body": "外观修改移动到侧拉栏单图标切换",
+      "anchor": {
+        "artboardId": "overlap",
+        "dcId": "appearance",
+        "path": "body > div:nth-of-type(1) > main:nth-of-type(1) > div:nth-of-type(1) > section:nth-of-type(5)",
+        "tag": "section",
+        "text": "外观 自动 浅色 深色",
+        "html": "<section class=\"appearance card row\" data-dc-id=\"appearance\" aria-labelledby=\"appearance-label\">\n  <h2 id=\"appearance-label\" data-dc-id=\"appearance-label\">外观</h2>\n  <div class=\"modes\" role=\"radiogroup\" aria-labelledby=\"appearance-label\" data-dc-id=\"theme-picker\">\n    <label data-dc-id=\"theme-auto\">\n      <input type=\"radio\" name=\"theme\" value=\"auto\" data-dc-id=\"theme-auto-input\" aria-label=\"自动，跟随系统\" checked=\"\">\n      <span data-dc-id=\"theme-auto-caption\"><svg data-dc-id=\"theme-auto-icon\" aria-hidden=\"true\" width=\"17\" height=\"17\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.85\"><circle cx=\"12\" cy=\"12\" r=\"9.25\"></circle><path d=\"M12 2.75a9.25 9.25 0 0 0 0 18.5Z\" fill=\"currentColor\" stroke=\"none\"></path></svg>自动</span>\n    </label>\n    <label data-dc-id=\"theme-light\">\n      <input type=\"radio\" name=\"theme\" value=\"light\" data-dc-id=\"theme-light-input\" aria-label=\"浅色\">\n      <span data-dc-id=\"theme-light-caption\"><svg data-dc-id=\"theme-light-icon\" aria-hidden=\"true\" width=\"17\" height=\"17\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.85\" stroke-linecap=\"round\"><circle cx=\"12\" cy=\"12\" r=\"4.3\"></circle><path d=\"M12 1.5v2.2M12 20.3v2.2M1.5 1",
+        "rect": {
+          "x": 19.99187469482422,
+          "y": 749.233154296875,
+          "width": 390.52618408203125,
+          "height": 71.99128723144531
+        }
+      },
+      "status": "resolved",
+      "createdAt": 1797318826234,
+      "sentAt": 1797318834202,
+      "resolvedAt": 1797319359182,
+      "resolution": "外观已移至侧栏底部，点同一个图标可在自动、浅色和深色之间循环切换，展开侧栏可查看当前模式。"
+    },
+    {
+      "id": "c-022284cdb709",
+      "number": 5,
+      "body": "这里放设置",
+      "anchor": {
+        "artboardId": "overlap",
+        "dcId": "theme-auto-icon",
+        "path": "#side-navigation > section:nth-of-type(1) > button:nth-of-type(1) > span:nth-of-type(1) > span:nth-of-type(1) > svg:nth-of-type(1)",
+        "tag": "svg",
+        "text": "",
+        "html": "<svg data-dc-id=\"theme-auto-icon\" aria-hidden=\"true\" width=\"22\" height=\"22\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.85\"><circle cx=\"12\" cy=\"12\" r=\"9.25\"></circle><path d=\"M12 2.75a9.25 9.25 0 0 0 0 18.5Z\" fill=\"currentColor\" stroke=\"none\"></path></svg>",
+        "rect": {
+          "x": 18.982009887695312,
+          "y": 865.2305297851562,
+          "width": 21.994483947753906,
+          "height": 21.994483947753906
+        }
+      },
+      "status": "resolved",
+      "createdAt": 1797319261509,
+      "sentAt": 1797319447519,
+      "resolvedAt": 1797319673267,
+      "resolution": "三张画板的侧栏底部都已换成设置齿轮，展开时显示「设置」，点击打开「网络连接配置」。"
+    },
+    {
+      "id": "c-c6ac496bb8aa",
+      "number": 6,
+      "body": "这里放主题切换",
+      "anchor": {
+        "artboardId": "overlap",
+        "dcId": "transport-settings",
+        "path": "body > div:nth-of-type(1) > header:nth-of-type(1) > button:nth-of-type(2)",
+        "tag": "button",
+        "text": "",
+        "html": "<button type=\"button\" data-dc-id=\"transport-settings\" data-act=\"editor\" class=\"gear\" aria-label=\"网络连接配置\"><svg class=\"i\" aria-hidden=\"true\" width=\"23\" height=\"23\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.85\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"m9.48 3.65.74-1.51h3.56l.74 1.51 1.9.8 1.6-.53 2.52 2.52-.53 1.6.8 1.9 1.32.72v3.08l-1.32.72-.8 1.9.53 1.6-2.52 2.52-1.6-.53-1.9.8-.74 1.51h-3.56l-.74-1.51-1.9-.8-1.6.53-2.52-2.52.53-1.6-.8-1.9-1.32-.72v-3.08l1.32-.72.8-1.9-.53-1.6 2.52-2.52 1.6.53Z\"></path><circle cx=\"12\" cy=\"12.3\" r=\"3.55\"></circle></svg></button>",
+        "rect": {
+          "x": 376.5421447753906,
+          "y": 48.9869384765625,
+          "width": 39.98374938964844,
+          "height": 39.98374938964844
+        }
+      },
+      "status": "resolved",
+      "createdAt": 1797319271356,
+      "sentAt": 1797319447519,
+      "resolvedAt": 1797319673267,
+      "resolution": "右上角已换成主题图标，点击可循环切换自动、浅色和深色，图标下方会短暂显示当前模式。"
+    },
+    {
+      "id": "c-25cbabf7f9b1",
+      "number": 7,
+      "body": "点击这里不直接跳转设置页面,直接弹出选单设定分流方式",
+      "anchor": {
+        "artboardId": "requests",
+        "dcId": "routing-option",
+        "path": "body > div:nth-of-type(1) > main:nth-of-type(1) > div:nth-of-type(1) > section:nth-of-type(4) > button:nth-of-type(1)",
+        "tag": "button",
+        "text": "仅家庭网络 公网直连 · mDNS、SSDP 走隧道",
+        "html": "<button type=\"button\" data-dc-id=\"routing-option\" data-act=\"config\" class=\"row summary option\"><span data-dc-id=\"routes-icon\" class=\"tile \"><svg class=\"i\" aria-hidden=\"true\" width=\"21\" height=\"21\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.85\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><circle cx=\"5.5\" cy=\"5\" r=\"2.5\"></circle><circle cx=\"5.5\" cy=\"19\" r=\"2.5\"></circle><circle cx=\"18.5\" cy=\"5\" r=\"2.5\"></circle><path d=\"M5.5 7.5v9m13-9c0 7.5-13 2-13 9\"></path></svg></span><span class=\"grow\"><b data-dc-id=\"routing-mode\">仅家庭网络</b><span class=\"small\" data-dc-id=\"routing-detail\">公网直连 · mDNS、SSDP 走隧道</span></span><svg data-dc-id=\"routing-arrow\" class=\"i\" aria-hidden=\"true\" width=\"17\" height=\"17\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.85\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"m9.5 5.5 6.5 6.5-6.5 6.5\"></path></svg></button>",
+        "rect": {
+          "x": 91.05887603759766,
+          "y": 752.2798461914062,
+          "width": 308.3849182128906,
+          "height": 61.84130096435547
+        }
+      },
+      "status": "resolved",
+      "createdAt": 1797382186944,
+      "sentAt": 1797383136115,
+      "resolvedAt": 1797383467672,
+      "resolution": "点击分流卡片会在当前页弹出四种分流方式并标出当前选项，点选后立即更新摘要，「管理」仍可进入完整设置。"
+    }
+  ]
+}

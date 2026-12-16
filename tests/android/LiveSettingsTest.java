@@ -1,0 +1,386 @@
+package net.droidlan;
+
+import android.app.AlertDialog;
+import android.content.Context;
+import android.content.Intent;
+import android.os.Looper;
+import android.view.View;
+import android.widget.EditText;
+import java.time.Duration;
+import java.util.Arrays;
+import java.util.function.BooleanSupplier;
+import org.junit.After;
+import org.junit.Test;
+import org.junit.runner.RunWith;
+import org.robolectric.Robolectric;
+import org.robolectric.RobolectricTestRunner;
+import org.robolectric.RuntimeEnvironment;
+import org.robolectric.android.controller.ActivityController;
+import org.robolectric.android.controller.ServiceController;
+import org.robolectric.annotation.Config;
+import org.robolectric.shadows.ShadowAlertDialog;
+import static net.droidlan.TrafficUiTest.*;
+import static net.droidlan.TunnelService.*;
+import static org.junit.Assert.*;
+import static org.robolectric.Shadows.shadowOf;
+
+/** Exercise actual Activity commands, the foreground service and the fake-su pipe. */
+@RunWith(RobolectricTestRunner.class)
+@Config(sdk=35,qualifiers="w412dp-h900dp-mdpi")
+public final class LiveSettingsTest {
+    private ActivityController<MainActivity> ui;
+    private ServiceController<TunnelService> service;
+    private Profile p;
+    private MainActivity a;
+    private int seq;
+
+    private void waitFor(BooleanSupplier test)throws Exception{
+        for(int i=0;i<300;i++){
+            shadowOf(Looper.getMainLooper()).idle();
+            if(test.getAsBoolean())return;
+            Thread.sleep(20);
+        }
+        fail("timeout: "+phase+" "+fault+" "+applyError+" "+logs());
+    }
+    private void call(String action){service.get().onStartCommand(new Intent(action),0,++seq);}
+    private void deliver(String expected){
+        Intent event=shadowOf(a.getApplication()).getNextStartedService();
+        assertNotNull("not sent: "+expected,event);
+        assertEquals(expected,event.getAction());
+        service.get().onStartCommand(event,0,++seq);
+    }
+    private void start(int host)throws Exception{
+        clear();
+        Context ctx=RuntimeEnvironment.getApplication();
+        p=new Profile(ctx);p.generate();
+        p.v[0]="203.0.113."+host;
+        byte[] key=new byte[32];key[0]=55;p.v[1]=Profile.b64(key);p.save();
+        ui=Robolectric.buildActivity(MainActivity.class).setup();a=ui.get();
+        service=Robolectric.buildService(TunnelService.class).create();
+        call(START);
+        if(host==94){waitFor(()->phase.contains("正在获取 DHCP 地址"));return;}
+        waitFor(()->phase.startsWith("已连接"));
+        a.show(3);
+    }
+    @Test public void networkChangePreservesRejectedDraft()throws Exception{
+        start(99);
+        toggle("代理全部 LAN");waitFor(()->!applying);
+        assertFalse(effective(p).allLan);
+        String rejection=applyError;assertFalse(rejection.isEmpty());
+        Context ctx=RuntimeEnvironment.getApplication();
+        android.net.ConnectivityManager cm=ctx.getSystemService(android.net.ConnectivityManager.class);
+        android.net.LinkProperties prop=new android.net.LinkProperties();
+        prop.setInterfaceName("rmnet_data3");
+        prop.setDnsServers(java.util.Collections.singletonList(java.net.InetAddress.getByName("192.0.2.58")));
+        shadowOf(cm).setLinkProperties(cm.getActiveNetwork(),prop);
+        HomeWatch.get(ctx).refresh();
+        waitFor(()->!applying&&logs().split("command ",-1).length>=3);
+        assertTrue(new Profile(a).allLan);
+        assertFalse("network refresh silently reapplied a rejected edit",effective(p).allLan);
+        assertEquals(rejection,applyError);
+        assertTrue(logs().contains("upstream 192.0.2.58 rmnet_data3"));
+    }
+
+    @Test public void applyProfileDuringHomePause()throws Exception{
+        start(22);
+        p.home=new HomeNetwork("Home","192.168.123.0/24");
+        p.homeEnabled=p.resumeAway=true;p.save();
+        Profile other=Profile.fresh(a);other.generate();other.name("工作室");
+        other.v[0]="203.0.113.25";other.v[1]=p.v[1];other.save();
+        Profile.publish(a,Arrays.asList(p.id,other.id),p.id);
+        a.showProfiles();sheet("工作室");
+        java.lang.reflect.Method publish=HomeWatch.class.getDeclaredMethod("publish",HomeNetwork.State.class);
+        publish.setAccessible(true);publish.invoke(HomeWatch.get(a),HomeNetwork.State.HOME);
+        assertTrue(phase.contains("正在断开"));
+        sheet("应用并重连");deliver(RECONNECT);
+        waitFor(()->waiting||phase.startsWith("已连接")||!busy);
+        assertFalse("profile lost during cleanup",waiting);
+        assertEquals(other.id,effective(p).id);
+    }
+
+    @Test public void cleanupConfirmationBeforeLease()throws Exception{
+        start(94);
+        assertTrue(address.isEmpty());
+        call(RECONNECT);
+        waitFor(()->!busy||logs().split("fixture ",-1).length>2);
+        assertTrue(fault,fault.contains("未确认旧连接"));
+        assertEquals(1,logs().split("fixture ",-1).length-1);
+    }
+
+    @Test public void changedListsAndRetry()throws Exception{
+        start(22);select("黑名单模式");waitFor(()->!applying);
+        Context ctx=RuntimeEnvironment.getApplication();
+        byte[] bundled=TunnelService.asset(ctx,RouteRules.GFW).getBytes("UTF-8");
+        assertFalse(RouteRules.install(ctx,RouteRules.GFW,bundled));
+        clear();
+        call(RELOAD);waitFor(()->!applying);
+        assertTrue(logs().contains("dns-applied follow - keep"));
+        clear();
+        Intent changed=new Intent(RULES_CHANGED).putStringArrayListExtra("modes",new java.util.ArrayList<>(Arrays.asList("white")));
+        service.get().onStartCommand(changed,0,++seq);
+        assertFalse(applying);
+        changed.putStringArrayListExtra("modes",new java.util.ArrayList<>(Arrays.asList("black")));
+        service.get().onStartCommand(changed,0,++seq);
+        waitFor(()->!applying);
+        assertTrue(logs().contains("dns-applied follow - keep"));
+        assertEquals(1,logs().split("command ",-1).length-1);
+    }
+    @Test public void pendingEditAlsoAppliesNewList()throws Exception{
+        start(22);select("黑名单模式");waitFor(()->!applying);
+        clear();
+        // Main looper is paused. Hold the first acknowledgement until both events are queued.
+        toggle("mDNS");toggle("SSDP");
+        Intent changed=new Intent(RULES_CHANGED).putStringArrayListExtra("modes",new java.util.ArrayList<>(Arrays.asList("black")));
+        service.get().onStartCommand(changed,0,++seq);
+        waitFor(()->!applying);
+        assertTrue(effective(p).mdns&&effective(p).ssdp);
+        assertEquals(logs(),2,logs().split("command ",-1).length-1);
+        assertFalse(logs(),logs().contains("dns-applied follow - fresh"));
+    }
+    @After public void end()throws Exception{
+        if(service!=null){
+            if(busy){call(STOP);waitFor(()->!busy);}
+            service.destroy();
+        }
+        if(ui!=null)ui.close();
+        clear();
+    }
+    private boolean hasSheet(String label){
+        AlertDialog d=ShadowAlertDialog.getLatestAlertDialog();
+        return d!=null&&d.isShowing()&&find(d.getWindow().getDecorView(),label)!=null;
+    }
+    private void sheet(String label){
+        AlertDialog d=ShadowAlertDialog.getLatestAlertDialog();
+        assertTrue(d.isShowing());
+        View v=find(d.getWindow().getDecorView(),label);
+        assertNotNull(label,v);
+        while(!v.isClickable()&&v.getParent() instanceof View)v=(View)v.getParent();
+        assertTrue(v.performClick());
+    }
+    private void select(String label){
+        view(a,"选择公网分流模式").performClick();sheet(label);deliver(APPLY);
+    }
+    private void toggle(String label){
+        View t=view(a,label);
+        while(!t.isClickable()&&t.getParent() instanceof View)t=(View)t.getParent();
+        assertTrue(t.isEnabled());assertTrue(t.performClick());deliver(APPLY);
+    }
+
+    @Test public void x70PreflightBlocksWithoutDisconnectOrPermission()throws Exception{
+        start(22);
+        view(a,"热点桥接").performClick();
+        java.nio.file.Path file=java.nio.file.Paths.get(System.getenv("DROIDLAN_TEST_SSID_FILE")+".probe");
+        String before=address;
+        try{
+            org.json.JSONObject x70=new org.json.JSONObject().put("Status","blocked").put("Config","开启").put("Coordinator","开启")
+                .put("Radio","当前没有 SoftAP").put("HAL","当前未启动").put("Reason","BPF 配置开启");
+            java.nio.file.Files.write(file,x70.toString().getBytes("UTF-8"));
+            view(a,"热点桥接预检").performClick();
+            waitFor(()->hasSheet("当前未启动")&&hasSheet("BPF 配置开启"));
+            sheet("关闭");
+            view(a,"启用热点桥接").performClick();sheet("允许并启用");
+            waitFor(()->hasSheet("暂不能桥接"));sheet("关闭");
+            assertFalse(new Profile(a).hotspot);
+            Profile other=Profile.fresh(a);other.generate();other.name("工作室");
+            other.v[0]="203.0.113.25";other.v[1]=p.v[1];other.hotspot=true;other.save();
+            Profile.publish(a,Arrays.asList(p.id,other.id),p.id);
+            a.showProfiles();sheet("工作室");sheet("应用并重连");
+            waitFor(()->hasSheet("暂不能桥接"));sheet("关闭");
+            assertEquals(p.id,Profile.selected(a));
+            // An earlier APK could already have saved consent. Do not tear
+            // down a healthy session if a new preflight finds a blocker.
+            Profile old=new Profile(a);old.hotspot=true;old.save();
+            a.confirmApply();sheet("应用并重连");waitFor(()->hasSheet("暂不能桥接"));
+            java.nio.file.Files.write(file,new byte[0]);
+            sheet("重新检查");waitFor(()->hasSheet("暂不能桥接"));
+            assertFalse(hasSheet("当前未启动"));sheet("关闭");
+            assertEquals(before,address);assertTrue(busy);assertFalse(restarting);
+            assertNull(shadowOf(a.getApplication()).getNextStartedService());
+            assertTrue(new Profile(a).hotspot);
+            assertFalse(logs().contains("BPF 配置开启"));
+        }finally{java.nio.file.Files.deleteIfExists(file);}
+    }
+
+    @Test public void hotspotLossNeedsExplicitRelease()throws Exception{
+        start(92);
+        view(a,"热点桥接").performClick();
+        view(a,"启用热点桥接").performClick();sheet("允许并启用");waitFor(()->hasSheet("应用并重连"));
+        sheet("应用并重连");waitFor(()->shadowOf(a.getApplication()).peekNextStartedService()!=null);deliver(RECONNECT);
+        waitFor(()->!restarting&&hotspotReport.contains("ap-test")&&!address.isEmpty());
+        call(RELOAD);
+        waitFor(()->address.isEmpty()&&phase.startsWith("热点已隔离"));
+        assertTrue(busy);assertFalse(hotspotReport.contains("02:77:02:00:00:01"));
+        a.refresh();view(a,"结束隔离").performClick();sheet("继续隔离");assertTrue(busy);
+        view(a,"结束隔离").performClick();sheet("结束隔离");deliver(STOP);waitFor(()->!busy);
+        assertTrue(hotspotReport.isEmpty());
+    }
+
+    @Test public void hotspotConsentReconnectAndPrivacy()throws Exception{
+        start(22);
+        assertNull(find(a.getWindow().getDecorView(),"启用热点桥接"));
+        view(a,"热点桥接").performClick();
+        assertFalse(new Profile(a).hotspot);
+        view(a,"启用热点桥接").performClick();sheet("取消");
+        assertFalse(new Profile(a).hotspot);
+        view(a,"启用热点桥接").performClick();sheet("允许并启用");waitFor(()->hasSheet("应用并重连"));
+        sheet("稍后应用");
+        assertTrue(new Profile(a).hotspot);assertFalse(effective(p).hotspot);
+        assertTrue(view(a,"应用并重连").isShown());
+        view(a,"配置").performClick();
+        select("黑名单模式");waitFor(()->!applying);
+        assertFalse(effective(p).hotspot);assertTrue(transportChanged(a,new Profile(a)));
+        view(a,"热点桥接").performClick();
+        view(a,"应用并重连").performClick();sheet("应用并重连");waitFor(()->shadowOf(a.getApplication()).peekNextStartedService()!=null);deliver(RECONNECT);
+        waitFor(()->!restarting&&hotspotReport.contains("ap-test")&&!address.isEmpty());
+        a.refresh();view(a,"已桥接 · ap-test");view(a,"关联终端 · 2");view(a,"192.168.123.56");view(a,"IP 未确认");
+        assertFalse(view(a,"应用并重连").isShown());
+        assertFalse(logs().contains("02:77:02:00:00:01"));
+        hotspotReport="{\"State\":\"blocked\",\"Detail\":\"BPF 未关闭\"}";
+        a.refresh();view(a,"已拒绝桥接");
+        assertNull(find(a.getWindow().getDecorView(),"192.168.123.56"));
+        call(STOP);waitFor(()->!busy);assertTrue(hotspotReport.isEmpty());
+        assertTrue(new Profile(a).hotspot);
+    }
+
+    @Test public void livePolicyCoalescesAndPreservesLease()throws Exception{
+        start(22);
+        long original=since;String cidr=address;
+        view(a,"切换").performClick();sheet("全局模式");deliver(APPLY);
+        assertTrue(applying);assertEquals("home",effective(p).routeMode);
+        toggle("代理全部 LAN");toggle("mDNS");toggle("SSDP");toggle("广播");toggle("其他多播");
+        select("白名单模式");
+        waitFor(()->!applying);
+        assertEquals("",applyError);assertEquals("white 1 1 1 1 1",effective(p).routingArgs());
+        assertEquals(effective(p).routingArgs(),new Profile(a).routingArgs());
+        assertEquals(2,logs().split("command ",-1).length-1);
+        assertEquals(1,logs().split("fixture ",-1).length-1);
+        assertEquals(original,since);assertEquals(cidr,address);
+        a.show(0);view(a,"白名单模式");a.show(4);view(a,"分流配置，白名单模式");
+        call(RELOAD);waitFor(()->!applying);assertEquals(3,logs().split("command ",-1).length-1);
+    }
+    @Test public void rejectionKeepsDisplayedModeThenRetry()throws Exception{
+        start(99);select("全局模式");waitFor(()->!applying);
+        assertEquals("测试规则安装失败",applyError);assertFalse(address.isEmpty());
+        assertEquals("global",new Profile(a).routeMode);assertEquals("home",effective(p).routeMode);
+        a.show(4);view(a,"分流配置，仅家庭网络");a.show(0);view(a,"仅家庭网络");
+        a.show(3);view(a,"重新应用").performClick();deliver(RELOAD);
+        waitFor(()->!applying);assertEquals("",applyError);
+        assertEquals("global",effective(p).routeMode);assertTrue(busy);
+        select("黑名单模式");waitFor(()->!applying);
+        // A missing IPv4 resolver no longer prevents IPv6-capable DNS policies.
+        assertEquals("",applyError);assertEquals("black",effective(p).routeMode);
+        select("全局模式");waitFor(()->!applying);assertEquals("",applyError);
+    }
+    @Test public void independentDnsChoicesAndCacheRefresh()throws Exception{
+        start(22);assertEquals("follow",effective(p).dnsMode);
+        select("全局模式");waitFor(()->!applying);
+        a.show(0);view(a,"192.168.123.254");view(a,"255.255.255.0");
+        view(a,"198.18.0.2\n192.168.123.20");view(a,"跟随分流 · 全部用家庭");
+        view(a,"限制应用公网直连\n普通 DNS 已接管");a.show(3);
+        for(String[] pick:new String[][]{{"智能 DNS","smart"},{"全部使用家庭 DNS","home"},{"全部使用本地 DNS","local"},{"跟随分流模式","follow"}}){
+            view(a,"选择 DNS 策略").performClick();sheet(pick[0]);deliver(APPLY);
+            waitFor(()->!applying);
+            assertEquals("global",effective(p).routeMode);
+            assertEquals(pick[1],effective(p).dnsMode);assertEquals(pick[1],new Profile(a).dnsMode);
+            assertTrue(logs().contains("dns-applied "+pick[1]+" - fresh"));
+        }
+        view(a,"选择 DNS 策略").performClick();sheet("自定义 DNS");
+        AlertDialog dialog=ShadowAlertDialog.getLatestAlertDialog();
+        EditText field=(EditText)find(dialog.getWindow().getDecorView(),"自定义 DNS 地址");
+        field.setText("invalid.test");sheet("保存并应用");assertTrue(dialog.isShowing());assertNotNull(field.getError());
+        sheet("通过家庭网络查询");
+        field.setText("198.18.0.2");sheet("保存并应用");deliver(APPLY);
+        waitFor(()->!applying&&!ResolverFlush.pending);
+        assertEquals("custom",effective(p).dnsMode);assertTrue(effective(p).customViaHome);
+        assertTrue(logs().contains("dns-applied custom-home 198.18.0.2 fresh"));
+        long original=since;a.refresh();view(a,"刷新 DNS 缓存").performClick();deliver(FLUSH);
+        waitFor(()->!applying&&!ResolverFlush.pending);
+        assertTrue(ResolverFlush.result.contains("Droid LAN 已刷新"));
+        assertFalse(ResolverFlush.result.contains("Android 已确认"));
+        assertEquals(original,since);assertFalse(address.isEmpty());
+        assertTrue(ResolverFlush.validId("102"));assertFalse(ResolverFlush.validId("1;id"));assertFalse(ResolverFlush.validId("65536"));
+        call(STOP);waitFor(()->!busy);
+        assertSame(LeaseInfo.EMPTY,lease);assertTrue(dnsWarning.isEmpty()&&ipv6.isEmpty());
+        a.show(0);assertNull(find(a.getWindow().getDecorView(),"192.168.123.254"));
+    }
+    @Test public void privateDnsAndIpv6UplinkAreReported()throws Exception{
+        Context ctx=RuntimeEnvironment.getApplication();
+        android.net.ConnectivityManager cm=ctx.getSystemService(android.net.ConnectivityManager.class);
+        android.net.LinkProperties prop=new android.net.LinkProperties();
+        prop.setInterfaceName("rmnet_data3");
+        prop.setDnsServers(java.util.Collections.singletonList(java.net.InetAddress.getByName("2001:db8:2::53")));
+        prop.getClass().getMethod("setUsePrivateDns",boolean.class).invoke(prop,true);
+        shadowOf(cm).setLinkProperties(cm.getActiveNetwork(),prop);
+        assertTrue(RouteRules.privateDns(ctx).contains("系统私人 DNS 已启用"));
+        Profile target=new Profile(ctx);target.dnsMode="local";
+        String fields=RouteRules.resolver(ctx,target);
+        assertTrue(fields.contains(":")&&fields.endsWith(" rmnet_data3 local -"));
+        target.dnsMode="custom";target.customDns="fe80::2";
+        assertTrue(RouteRules.resolver(ctx,target).endsWith(" custom fe80::2%rmnet_data3"));
+        prop.setDnsServers(java.util.Arrays.asList(java.net.InetAddress.getByName("2001:db8:2::53"),java.net.InetAddress.getByName("192.0.2.5")));
+        shadowOf(cm).setLinkProperties(cm.getActiveNetwork(),prop);
+        assertTrue(RouteRules.resolver(ctx,target).startsWith("192.0.2.5 rmnet_data3 "));
+    }
+    @Test public void renewClearsOldDnsAndDisplaysFailure()throws Exception{
+        start(95);select("全局模式");waitFor(()->!applying);
+        a.show(0);view(a,"192.168.123.253");view(a,"未提供");
+        view(a,"家庭 DHCP 未提供可用 DNS，家庭查询将失败");
+        view(a,"限制应用公网直连\n普通 DNS 已阻止");
+        assertNull(find(a.getWindow().getDecorView(),"198.18.0.2\n192.168.123.20"));
+        assertEquals("global",effective(p).routeMode);
+    }
+    @Test public void stagedEditsThenSingleReconnect()throws Exception{
+        start(22);a.openConnection();
+        EditText entry=(EditText)view(a,EditText.class);
+        assertTrue(entry.isEnabled());entry.setText("203.0.113.76");
+        view(a,"VXLAN").performClick();
+        EditText vni=(EditText)find(a.getWindow().getDecorView(),p.v[5]);
+        assertTrue(vni.isEnabled());vni.setText("205");
+        view(a,"应用").performClick();sheet("稍后应用");
+        assertTrue(transportChanged(a,new Profile(a)));assertEquals("100",effective(p).v[5]);
+        assertEquals("205",new Profile(a).v[5]);a.show(0);view(a,"VNI 100  ·  UDP 4789");
+        a.show(3);select("全局模式");waitFor(()->!applying);
+        assertEquals("100",effective(p).v[5]);
+        view(a,"应用").performClick();sheet("应用并重连");deliver(RECONNECT);
+        waitFor(()->logs().contains("fixture 203.0.113.76 205 global")&&phase.startsWith("已连接"));
+        assertEquals("",fault);assertFalse(transportChanged(a,new Profile(a)));
+        assertEquals("205",effective(p).v[5]);assertEquals(2,logs().split("fixture ",-1).length-1);
+    }
+    @Test public void switchProfileAndStopDuringReconnect()throws Exception{
+        start(22);
+        Profile other=Profile.fresh(a);other.generate();other.name("工作室");
+        other.v[0]="203.0.113.25";other.v[1]=p.v[1];other.v[5]="71";other.routeMode="white";other.save();
+        Profile.publish(a,Arrays.asList(p.id,other.id),p.id);
+        a.showProfiles();sheet("工作室");sheet("应用并重连");deliver(RECONNECT);
+        waitFor(()->logs().contains("fixture 203.0.113.25 71 white")&&phase.startsWith("已连接"));
+        assertEquals(other.id,Profile.selected(a));assertEquals(other.id,effective(p).id);
+        call(RECONNECT);call(STOP);
+        waitFor(()->!busy);assertEquals(2,logs().split("fixture ",-1).length-1);
+        call(APPLY);call(RECONNECT);assertFalse(busy);
+    }
+    @Test public void interruptedCleanupPreventsReconnect()throws Exception{
+        start(96);call(RECONNECT);waitFor(()->!busy);
+        assertTrue(fault.contains("未确认旧连接"));assertEquals(1,logs().split("fixture ",-1).length-1);
+    }
+    @Test public void changesDuringStartupUseLatestChoice()throws Exception{
+        start(22);
+        call(RECONNECT);waitFor(()->!restarting);
+        p.routeMode="global";p.mdns=true;p.save();call(APPLY);
+        waitFor(()->!applying&&phase.startsWith("已连接"));
+        assertEquals("global 0 1 0 0 0",effective(p).routingArgs());
+        assertEquals("",applyError);assertEquals(2,logs().split("fixture ",-1).length-1);
+    }
+    @Test public void cleanupErrorPreventsOverlap()throws Exception{
+        start(97);call(RECONNECT);waitFor(()->!busy);
+        assertEquals("旧规则未清理",fault);assertEquals(1,logs().split("fixture ",-1).length-1);
+    }
+    @Test public void missingAckDoesNotClaimSuccess()throws Exception{
+        start(98);select("全局模式");waitFor(()->logs().contains("command global"));
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(32));
+        assertTrue(policyUnknown);assertFalse(applying);assertTrue(busy);
+        assertEquals("home",effective(p).routeMode);assertTrue(view(a,"应用并重连").isShown());
+        assertFalse(view(a,"重新应用").isShown());
+        a.show(4);view(a,"分流配置，待确认");
+        a.show(0);view(a,"分流状态待确认");
+    }
+}

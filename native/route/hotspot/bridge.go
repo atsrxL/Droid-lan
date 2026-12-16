@@ -1,0 +1,488 @@
+package hotspot
+
+import (
+	"bytes"
+	"crypto/rand"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net"
+	"os"
+	"os/signal"
+	"sort"
+	"strconv"
+	"strings"
+	"syscall"
+	"time"
+
+	"github.com/vishvananda/netlink"
+	"github.com/vishvananda/netlink/nl"
+	"golang.org/x/sys/unix"
+)
+
+const (
+	bridgeName = "dltap0"
+	transport  = "dlvx0"
+	edge       = "dlap0"
+)
+
+func disable6(name string) error {
+	f := "/proc/sys/net/ipv6/conf/" + name + "/disable_ipv6"
+	if err := os.WriteFile(f, []byte("1"), 0600); err != nil && !os.IsNotExist(err) {
+		return err
+	}
+	return nil
+}
+func owned(alias string) bool {
+	v, err := os.ReadFile("/sys/class/net/" + bridgeName + "/ifalias")
+	return err == nil && len(alias) > 10 && strings.TrimSpace(string(v)) == alias
+}
+func setup(phone net.HardwareAddr, mtu int) error {
+	vx, err := netlink.LinkByName(transport)
+	if err != nil {
+		return err
+	}
+	if vx.Attrs().MTU != 1500 || vx.Attrs().MasterIndex != 0 || bytes.Equal(vx.Attrs().HardwareAddr, phone) {
+		return errors.New("传输 TAP 状态错误")
+	}
+	if err = disable6(transport); err != nil {
+		return err
+	}
+	var tag [12]byte
+	if _, err = rand.Read(tag[:]); err != nil {
+		return err
+	}
+	alias := fmt.Sprintf("droidlan-%x", tag)
+	if err = os.WriteFile("hotspot-owner", []byte(alias), 0600); err != nil {
+		return err
+	}
+	snoop := false
+	br := &netlink.Bridge{LinkAttrs: netlink.LinkAttrs{Name: bridgeName, HardwareAddr: phone}, MulticastSnooping: &snoop}
+	if err = netlink.LinkAdd(br); err != nil {
+		return fmt.Errorf("无法创建手机网桥: %w", err)
+	}
+	if err = netlink.LinkSetAlias(br, alias); err != nil || !owned(alias) {
+		netlink.LinkDel(br)
+		return errors.New("无法为临时网桥设置所有权标记")
+	}
+	if err = disable6(bridgeName); err != nil {
+		return err
+	}
+	if err = os.WriteFile("/proc/sys/net/ipv4/conf/"+bridgeName+"/forwarding", []byte("0"), 0600); err != nil {
+		return err
+	}
+	if err = netlink.LinkSetMaster(vx, br); err != nil {
+		return err
+	}
+	if err = netlink.LinkSetMTU(br, mtu); err != nil {
+		return err
+	}
+	if err = netlink.LinkSetUp(br); err != nil {
+		return err
+	}
+	link, err := netlink.LinkByName(bridgeName)
+	if err != nil {
+		return err
+	}
+	if !owned(alias) || link.Attrs().MTU != mtu || !bytes.Equal(link.Attrs().HardwareAddr, phone) {
+		return fmt.Errorf("网桥身份核对失败 · 标记 %t，MTU %d，MAC %t", owned(alias), link.Attrs().MTU, bytes.Equal(link.Attrs().HardwareAddr, phone))
+	}
+	return os.WriteFile("hotspot-ready", []byte("1"), 0600)
+}
+
+// Cleanup also runs from the supervisor after abnormal helper exit.
+func Cleanup() error {
+	var cleanup error
+	if raw, e := os.ReadFile("hotspot-guard"); e == nil {
+		var g guard
+		if e = json.Unmarshal(raw, &g); e != nil {
+			return e
+		}
+		cleanup = g.release()
+	} else if !os.IsNotExist(e) {
+		return e
+	}
+	if raw, e := os.ReadFile("hotspot-owner"); e == nil {
+		br, err := netlink.LinkByName(bridgeName)
+		var absent netlink.LinkNotFoundError
+		if err != nil && !errors.As(err, &absent) {
+			return errors.Join(cleanup, err)
+		}
+		if err == nil && br.Type() == "bridge" && owned(string(raw)) {
+			if err = netlink.LinkDel(br); err != nil {
+				return errors.Join(cleanup, err)
+			}
+		}
+		os.Remove("hotspot-owner")
+	} else if !os.IsNotExist(e) {
+		return errors.Join(cleanup, e)
+	}
+	return cleanup
+}
+
+type linkPort struct {
+	guard
+	switchPort
+	ap, tap         int
+	verifiedIngress bool
+}
+
+func (l *linkPort) isolate() {
+	if l.tap >= 0 {
+		unix.Close(l.tap)
+		l.tap = -1
+	}
+	if l.ap >= 0 {
+		unix.Close(l.ap)
+		l.ap = -1
+	}
+	l.clients = nil
+}
+
+// The real AP never becomes a kernel bridge member. Only this non-persistent
+// TAP can inject validated frames into the phone bridge. Closing it cuts both
+// directions before restoring any tethering rules.
+func (l *linkPort) attach() error {
+	if err := l.check(); err != nil {
+		return err
+	}
+	if err := l.probe(); err != nil {
+		return err
+	}
+	l.verifiedIngress = false
+	fd, err := unix.Socket(unix.AF_PACKET, unix.SOCK_RAW|unix.SOCK_NONBLOCK|unix.SOCK_CLOEXEC, 0)
+	if err != nil {
+		return err
+	}
+	l.ap = fd
+	// AF_PACKET receives before TC ingress. Only this dedicated radio writer
+	// transmits directly; ordinary stack egress remains quarantined by clsact.
+	for _, option := range []int{unix.PACKET_IGNORE_OUTGOING, unix.PACKET_QDISC_BYPASS, unix.PACKET_AUXDATA} {
+		if err = unix.SetsockoptInt(fd, unix.SOL_PACKET, option, 1); err != nil {
+			return err
+		}
+	}
+	if err = unix.Bind(fd, &unix.SockaddrLinklayer{Ifindex: l.Index, Protocol: nl.Swap16(unix.ETH_P_ALL)}); err != nil {
+		return err
+	}
+	m := &unix.PacketMreq{Ifindex: int32(l.Index), Type: unix.PACKET_MR_PROMISC}
+	if err = unix.SetsockoptPacketMreq(fd, unix.SOL_PACKET, unix.PACKET_ADD_MEMBERSHIP, m); err != nil {
+		return err
+	}
+	l.tap, err = unix.Open("/dev/tun", unix.O_RDWR|unix.O_NONBLOCK|unix.O_CLOEXEC, 0)
+	if errors.Is(err, unix.ENOENT) {
+		l.tap, err = unix.Open("/dev/net/tun", unix.O_RDWR|unix.O_NONBLOCK|unix.O_CLOEXEC, 0)
+	}
+	if err != nil {
+		return err
+	}
+	req, err := unix.NewIfreq(edge)
+	if err != nil {
+		return err
+	}
+	req.SetUint16(unix.IFF_TAP | unix.IFF_NO_PI | unix.IFF_TUN_EXCL)
+	if err = unix.IoctlIfreq(l.tap, unix.TUNSETIFF, req); err != nil {
+		return err
+	}
+	tap, err := netlink.LinkByName(edge)
+	if err != nil {
+		return err
+	}
+	if err = disable6(edge); err != nil {
+		return err
+	}
+	br, err := netlink.LinkByName(bridgeName)
+	if err != nil {
+		return err
+	}
+	if err = netlink.LinkSetMasterByIndex(tap, br.Attrs().Index); err != nil {
+		return err
+	}
+	if err = netlink.LinkSetUp(tap); err != nil {
+		return err
+	}
+	if err = netlink.LinkSetMTU(br, l.mtu); err != nil {
+		return err
+	}
+	return l.check()
+}
+
+func (l *linkPort) relay(deadline time.Time, stop <-chan os.Signal) error {
+	buf := make([]byte, 1518)
+	aux := make([]byte, 128)
+	fds := []unix.PollFd{{Fd: int32(l.ap), Events: unix.POLLIN}, {Fd: int32(l.tap), Events: unix.POLLIN}}
+	verify := time.Now()
+	for time.Now().Before(deadline) {
+		select {
+		case <-stop:
+			return errStop
+		default:
+		}
+		if time.Now().After(verify) {
+			if !exists("hotspot-on") {
+				return nil
+			}
+			if err := l.check(); err != nil {
+				return err
+			}
+			verify = time.Now().Add(250 * time.Millisecond)
+		}
+		_, err := unix.Poll(fds, 100)
+		if errors.Is(err, unix.EINTR) {
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		for i, entry := range fds {
+			if entry.Revents&(unix.POLLERR|unix.POLLHUP|unix.POLLNVAL) != 0 {
+				return errors.New("热点端口已重建")
+			}
+			if entry.Revents&unix.POLLIN == 0 {
+				continue
+			}
+			up := i == 0
+			n := 0
+			if up {
+				var an, flags int
+				var from unix.Sockaddr
+				n, an, flags, from, err = unix.Recvmsg(l.ap, buf, aux, unix.MSG_TRUNC)
+				if err == nil {
+					src, ok := from.(*unix.SockaddrLinklayer)
+					if !ok || src.Ifindex != l.Index || src.Pkttype == unix.PACKET_OUTGOING || flags&(unix.MSG_TRUNC|unix.MSG_CTRUNC) != 0 {
+						continue
+					}
+					cmsg, e := unix.ParseSocketControlMessage(aux[:an])
+					if e != nil || len(cmsg) != 1 || len(cmsg[0].Data) < 4 || u32(cmsg[0].Data)&unix.TP_STATUS_VLAN_VALID != 0 {
+						continue
+					}
+				}
+			} else {
+				n, err = unix.Read(l.tap, buf)
+			}
+			if err == unix.EAGAIN || err == unix.EINTR {
+				continue
+			}
+			if err != nil {
+				return err
+			}
+			if n > 1514 {
+				continue
+			}
+			b := buf[:n]
+			// A stale Android hotspot gateway is not a home destination. Do not
+			// flood its unknown unicast to the VXLAN as the client changes leases.
+			if up && len(b) >= 6 && net.HardwareAddr(b[:6]).String() == l.MAC {
+				continue
+			}
+			if !up && (!l.verifiedIngress || len(l.clients) == 0) {
+				continue
+			}
+			c, ok := l.admit(b, up)
+			if !ok {
+				continue
+			}
+			if up {
+				if !l.verifiedIngress {
+					if !l.dropped(1) {
+						return errors.New("无法确认热点接收隔离")
+					}
+					l.verifiedIngress = true
+				}
+				_, err = unix.Write(l.tap, b)
+			} else {
+				err = unix.Sendto(l.ap, b, 0, &unix.SockaddrLinklayer{Ifindex: l.Index, Protocol: nl.Swap16(be.Uint16(b[12:]))})
+			}
+			if err == unix.EAGAIN || err == unix.ENOBUFS || err == unix.EINTR {
+				continue
+			}
+			if err != nil {
+				return err
+			}
+			if c != nil {
+				if up {
+					c.Up += uint64(n)
+				} else {
+					c.Down += uint64(n)
+				}
+			}
+		}
+	}
+	return nil
+}
+
+var errStop = errors.New("stop")
+
+func exists(file string) bool { _, e := os.Stat(file); return e == nil }
+
+type report struct {
+	State, Detail string
+	Clients       []*client
+	Guard         int `json:",omitempty"`
+}
+
+func (l *linkPort) publish(state, detail string) {
+	msg := report{State: state, Detail: detail}
+	if state == "ready" || state == "active" {
+		msg.Guard = l.Token
+	}
+	for _, c := range l.clients {
+		msg.Clients = append(msg.Clients, c)
+	}
+	sort.Slice(msg.Clients, func(i, j int) bool { return msg.Clients[i].MAC < msg.Clients[j].MAC })
+	raw, _ := json.Marshal(msg)
+	fmt.Printf("HOTSPOT %s\n", raw)
+}
+
+func Run(mac, mtu string) error {
+	phone, err := net.ParseMAC(mac)
+	if err != nil || len(phone) != 6 {
+		return errors.New("手机 MAC 无效")
+	}
+	size, err := strconv.Atoi(mtu)
+	if err != nil || size < 576 || size > 1370 {
+		return errors.New("手机 MTU 无效")
+	}
+	endpoint, err := os.ReadFile("endpoint")
+	if err != nil {
+		return err
+	}
+	return supervise(phone, size, func() (radio, error) { return androidRadio(strings.TrimSpace(string(endpoint))) })
+}
+func supervise(phone net.HardwareAddr, mtu int, scan discover) (result error) {
+	parent := os.Getppid()
+	stop := make(chan os.Signal, 1)
+	signal.Notify(stop, syscall.SIGTERM, syscall.SIGHUP, syscall.SIGINT)
+	defer signal.Stop(stop)
+	port := &linkPort{ap: -1, tap: -1, switchPort: switchPort{phone: phone.String(), mtu: mtu}}
+	defer func() {
+		port.isolate()
+		if result != nil && exists("hotspot-guard") && parent == os.Getppid() {
+			return
+		}
+		result = errors.Join(result, Cleanup())
+	}()
+	if err := setup(phone, mtu); err != nil {
+		return err
+	}
+	// A slow Android binder query must not block the packet path. Expire old
+	// evidence on timeout. Only a fresh matching inventory can open the gate.
+	type snapshot struct {
+		radio
+		err error
+		at  time.Time
+	}
+	updates := make(chan snapshot, 1)
+	done := make(chan struct{})
+	defer close(done)
+	go func() {
+		for {
+			start := time.Now()
+			r, err := scan()
+			select {
+			case updates <- snapshot{r, err, start}:
+			case <-done:
+				return
+			}
+			select {
+			case <-time.After(time.Second):
+			case <-done:
+				return
+			}
+		}
+	}()
+	var until time.Time
+	for parent == os.Getppid() {
+		if !exists("hotspot-on") {
+			port.isolate()
+			if exists("hotspot-hold") && !exists("hotspot-quiet") {
+				if err := os.WriteFile("hotspot-quiet", []byte("1"), 0600); err != nil {
+					return err
+				}
+			}
+			select {
+			case <-stop:
+				return nil
+			case <-time.After(60 * time.Millisecond):
+				continue
+			}
+		}
+		select {
+		case <-stop:
+			return nil
+		case s := <-updates:
+			if time.Since(s.at) > 3*time.Second {
+				continue
+			}
+			until = s.at.Add(4 * time.Second)
+			changed := s.index != port.Index || s.name != port.Name
+			if s.err == nil && port.Index != 0 && !changed {
+				iface, err := net.InterfaceByIndex(port.Index)
+				changed = err == nil && iface.HardwareAddr.String() != port.MAC
+			}
+			if port.Index != 0 && (errors.Is(s.err, noAP) || s.err == nil && changed) {
+				port.isolate()
+				if err := port.release(); err != nil {
+					return err
+				}
+				port.guard = guard{}
+			}
+			if s.err != nil {
+				port.isolate()
+				state := "blocked"
+				if errors.Is(s.err, noAP) {
+					state = "waiting"
+				} else if port.Index != 0 {
+					state = "isolated"
+				}
+				port.publish(state, s.err.Error())
+				continue
+			}
+			if port.Index == 0 {
+				g, e := protect(s.radio)
+				if e != nil {
+					if err := g.release(); err != nil {
+						return err
+					}
+					port.publish("blocked", e.Error())
+					continue
+				}
+				port.guard = g
+			}
+			if port.tap < 0 {
+				if err := port.attach(); err != nil {
+					port.isolate()
+					port.publish("isolated", "端口无法启用 · "+err.Error())
+					continue
+				}
+			}
+			if raw, err := os.ReadFile("lease"); err == nil {
+				port.phoneIP = strings.SplitN(string(raw), "/", 2)[0]
+			}
+			port.stations(s.stations)
+			if !port.verifiedIngress || len(port.clients) == 0 {
+				port.publish("ready", port.Name)
+			} else {
+				port.publish("active", port.Name)
+			}
+		default:
+			if port.tap < 0 {
+				time.Sleep(60 * time.Millisecond)
+				continue
+			}
+			if time.Now().After(until) {
+				port.isolate()
+				port.publish("isolated", "热点状态确认超时，已隔离")
+				continue
+			}
+			if err := port.relay(time.Now().Add(180*time.Millisecond), stop); err != nil {
+				if errors.Is(err, errStop) {
+					return nil
+				}
+				port.isolate()
+				port.publish("isolated", "转发已停止 · "+err.Error())
+			}
+		}
+	}
+	return nil
+}
