@@ -4,9 +4,9 @@
 
 [下载签名 APK 或查看发布说明](https://github.com/atsrxL/Droid-lan/releases) · ARM64 · Android 13 及以上
 
-## 连接家庭网络 · 0.10.0-experimental
+## 连接家庭网络 · 0.10.1-experimental
 
-当前实验版的 `versionCode` 为 `28`。在外部网络上，点首页上方的 **「连接家庭网络」** 即可依次建立 WireGuard（WG）、VXLAN，并通过 DHCP 获取家庭地址。完整连接后点主按钮「断开连接」，确认后同时断开两层隧道。
+当前实验版的 `versionCode` 为 `29`。在外部网络上，点首页上方的 **「连接家庭网络」** 即可依次建立 WireGuard（WG）、VXLAN，并通过 DHCP 获取家庭地址。完整连接后点主按钮「断开连接」，确认后同时断开两层隧道。
 
 主按钮下方还有两个小按钮，方便单独使用 WG 或分步连接。
 
@@ -93,8 +93,9 @@ Android 界面与 [Design 画板](design/droid-lan-home/home.html) 共用状态�
 
 连接页显示本次 VXLAN 的 IPv4 地址、子网掩码、家庭网关和 DHCP 下发的 DNS 列表。续租时同步更新，断开 VXLAN 后移除租约信息。家庭 DHCP 需提供同一网段内的有效网关，家庭路由器需支持转发和公网访问。
 
-- 本机非 Root 应用的普通 UDP / TCP 53 查询经 `dltap0` 发给可用的家庭 DNS。有多个地址时，按下发顺序尝试。若缺少可用地址或全部失败，查询会失败，不会回落到运营商 DNS。系统私人 DNS 和应用内 DoH / DoT 可能使用自己的解析服务。应用和浏览器缓存也会影响已有域名的解析结果。
+- 本机应用和 Android 系统解析器发起的普通 UDP / TCP 53 查询统一由 Droid LAN 接管，包括由 UID 0 发起的查询。转发器给自己的上游套接字设置标记，经 `dltap0` 发给可用的家庭 DNS。有多个地址时，按下发顺序尝试。若缺少可用地址或全部失败，查询会失败，不会回落到运营商 DNS。系统私人 DNS 和应用内 DoH / DoT 可能使用自己的解析服务。应用和浏览器缓存也会影响已有域名的解析结果。
 - 本机隧道提供 IPv4 访问。VXLAN 连接期间阻止公网 IPv6 和标准 NAT64 前缀绕行，保留链路本地、组播和本地 ULA 通信。若系统无法转发普通 IPv6 DNS，将阻止这类查询直接外发。
+- 当热点下发带接口范围的 IPv6 DNS（如 `fe80::1%wlan0`）时，Droid LAN 根据 Android 当前默认网络提供的地址单独接管这些查询。即使内核缺少 IPv6 NAT，仍可经家庭 IPv4 DNS 解析。更换上行网络时同步更新，断开 VXLAN 时释放。可在日志中查找「已接管链路本地 DNS」。
 - WireGuard 的公网入口继续使用原网络，对端隧道地址通过 `dlwg0` 访问。接入 VXLAN 后仍保留这两条路径，才能持续传输封装报文。
 
 ## 家庭网络识别 · 0.8.2
@@ -182,7 +183,7 @@ Android 界面与 [Design 画板](design/droid-lan-home/home.html) 共用状态�
 - 保留系统原有路由表。外层 WireGuard UDP 仍依赖设备网络，已有 VPN、代理或防火墙可能影响握手。家庭网由 DHCP 给出，只接受 RFC 1918 私有网段，前缀长度 8 到 30。发现地址冲突会拒绝添加家庭路由。
 - 显式绑定物理 Wi-Fi 或只枚举 Android 系统网络的应用可能无法发现家庭设备。没有启用系统 IP 转发、开机自启或任意断线重试。离家恢复只在当次前台服务存活时生效。
 - 握手超时先查端点、防火墙、公钥与对端允许地址。握手成功但 DHCP 无响应时检查 VXLAN 远端、网桥、VLAN 和 DHCP 池。小包正常但大包异常时，可尝试减少 TAP MTU。锁屏省电策略可能影响时延和后台连接，连接时的短时唤醒锁会在获取地址后释放。
-- 专用接口为 `dlwg0`、`dltap0`。启用热点桥接时还有 `dlvx0` 和临时的 `dlap0`。表 41980 用于 WG 对端，41981 用于家庭网段、默认网关和隧道入口例外，41985 用于透明 DNS 转发。需要 iptables 的 owner 和 REJECT 支持，IPv4 兼容路径还需 REDIRECT。正常关闭时释放租约，移除本次连接的接口、路由和 DNS 转发设置。强制终止所有 Root 子进程可能绕过清理，出现占用提示时请先检查同名资源来源。
+- 专用接口为 `dlwg0`、`dltap0`。启用热点桥接时还有 `dlvx0` 和临时的 `dlap0`。表 41980 用于 WG 对端，41981 用于家庭网段、默认网关和隧道入口例外，41985 用于透明 DNS 转发，41986 用于链路本地 DNS。需要 iptables 的 owner、mark 和 REJECT 支持，IPv4 兼容路径还需 REDIRECT。接管链路本地 DNS 需要 IPv6 透明套接字和 ip6tables mangle 的 MARK 支持。正常关闭时释放租约，移除本次连接的接口、路由和 DNS 转发设置。强制终止所有 Root 子进程可能绕过清理，出现占用提示时请先检查同名资源来源。
 - 应用日志只保留最近 100 条，不记录私钥。Android 设置中直接停掉应用与点击应用内的断开不同，优先使用应用提供的断开入口。
 
 ## Linux 构建
@@ -219,7 +220,7 @@ java -cp build/ros-tests net.droidlan.RouterConfigTest
 - `./build.sh` 运行 VXLAN 自检、Go 单元测试并验证 APK 签名。`bash tests/lease.sh` 需要 Linux BusyBox，使用模拟 ip 命令检查续租、网段冲突、地址校验和网关变更，无需 Root。
 - 构建后用 JDK 21、Maven 和 Android SDK Platform 36（可用 `ANDROID_TEST_PLATFORM` 指定测试用 android.jar）运行 `bash tests/android.sh`。Robolectric 在 Android 15（API 35）环境模拟 Wi-Fi 变化和 Root 子进程。检查家庭网络识别、回家断开、离家恢复、手动取消、屏幕旋转、配置切换、延迟重连和清理失败。界面检查包括不同屏幕尺寸、侧栏、深浅主题、配置草稿和环境检测结果。厂商 ROM 的 Wi-Fi 输出、Root 实际授权和后台保活仍需实机确认。
 - 在支持网络命名空间、内核 WireGuard、VXLAN 和 TAP 的隔离 Linux 构建机上，以 Root 运行 `bash tests/tunnel.sh`。通过临时密钥和 BusyBox DHCP 服务检查完整连接、WG 单独运行、反复连接与断开 VXLAN、连接失败后保留 WG、隧道入口和断开清理。先运行 `bash tests/android.sh` 准备测试类后，可用 `bash tests/tunnel.sh --android` 将 Robolectric 界面接入隔离网络。测试环境不包含 Android 的 netd、SELinux 或实际家庭路由器。
-- 在同一隔离环境运行 `bash tests/routes.sh`，核对家庭 DNS 转发、续租时地址与网关变化、DNS 失效、IPv6 防绕行和中断清理。需要 iproute2、iptables、util-linux 和 Python 3。
+- 在同一隔离环境运行 `bash tests/routes.sh`，核对系统与普通应用的家庭 DNS 转发、链路本地 DNS 切换、物理出口计数、续租时地址与网关变化、DNS 失效、IPv6 防绕行和中断清理。需要 iproute2、iptables、util-linux 和 Python 3。
 - 在隔离 Linux 主机运行 `bash tests/hotspot.sh --local` 和 `bash tests/hotspot.sh`，检查专用热点及系统共享模式的多终端和双 DHCP 场景。用 `bash tests/tunnel.sh --hotspot` 核对桥接期间的租约、计数和异常隔离。依赖和限制见[热点实验说明](docs/hotspot-bridge.md)。
 - `bash tests/preview.sh` 在单独的构建目录生成 `net.droidlan.preview` 测试包。它校验密钥与表单，绘制自己的 Activity 视图并退出。只在测试设备安装该包，验证后卸载。
 - 以下两项为 0.8.0 之前的实机记录。2026-12-15 在 Y700 上用当时的安装包和 KernelSU 授权完成界面联调。对端为隔离的 Linux 网络命名空间，提供 WireGuard、内核 VXLAN 和 DHCP。平板从界面连接两次，均拿到 172.25.233.22/24，90 秒租约自动续租成功。平板退到后台时，平板到网关的 3 次 ping 和反向的 2 次 ping 都收到响应。另测了 3 个总长 1360 字节的 IPv4 包，全部成功。

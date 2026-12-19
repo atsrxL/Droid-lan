@@ -1,4 +1,4 @@
-# X70 热点桥接预检 · 0.10.0-experimental
+# X70 热点桥接预检 · 0.10.1-experimental
 
 **X70 的普通共享热点仍拒绝接桥。新版本允许本应用持有的 Root 专用热点进入隔离网测试，尚未完成 X70 实机接桥验收。** 0.9.4 沿用原有的桥接拒绝机制。首次只读检查时热点未开，Android 17 报告 `enableBpfOffload: true`、`mIsBpfEnabled: true` 和 `Offload HALs not started`。这说明系统允许软件卸载，观察时硬件 HAL 未启动。缺少开启热点后的实际挂载、转发计数和厂商路径证据，不能认定流量已经经过 BPF，也不能确认不存在旁路。
 

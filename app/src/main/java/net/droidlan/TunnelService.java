@@ -38,6 +38,8 @@ public final class TunnelService extends Service {
     private volatile boolean cancelled;
     private volatile Process child;
     private HomeWatch watch;
+    private volatile String sentScope="-";
+    private android.net.Network scopeNetwork;
     private Profile selected;
     private boolean running,pauseAfter;
     private final Runnable layerTimeout=()->{
@@ -327,14 +329,38 @@ public final class TunnelService extends Service {
         Profile cfg=selected;
         String wg=activeWG,owner=activeOwner;
         boolean standalone=onlyWG&&!checking;
-        new Thread(()->runTunnel(cfg,wg,owner,standalone),"droid-lan").start();
+        scopeNetwork=watch==null?null:watch.uplinkNetwork();
+        String scope=sentScope=watch==null?"-":watch.dnsScope;
+        new Thread(()->runTunnel(cfg,wg,owner,standalone,scope),"droid-lan").start();
     }
     private HomePolicy.Action decision(){
         return HomePolicy.decide(watch.state,running,waiting,selected.resumeAway,watch.internet);
     }
+    private void syncDnsScope(){
+        Process session=child;
+        if(watch==null||session==null||!wgReady||cancelled)return;
+        // Two different uplinks can both advertise fe80::1 on wlan0.
+        android.net.Network network=watch.uplinkNetwork();
+        if(sentScope.equals(watch.dnsScope)&&(sentScope.equals("-")||Objects.equals(scopeNetwork,network)))return;
+        scopeNetwork=network;
+        String scope=sentScope=watch.dnsScope;
+        new Thread(()->{
+            OutputStream input=session.getOutputStream();
+            synchronized(input){
+                if(child!=session||cancelled||!scope.equals(sentScope))return;
+                try{
+                    input.write(("SCOPE "+scope+"\n").getBytes("US-ASCII"));
+                    input.flush();
+                }catch(IOException failure){
+                    main.post(()->{if(child==session&&!cancelled)log("更新链路本地 DNS 失败，请重新连接");});
+                }
+            }
+        },"dns-scope").start();
+    }
     private void reconcile(){
         if(watch==null||!busy||checking||running&&cancelled)return;
         if(!selected.id.equals(Profile.selected(this)))return; // switching profiles
+        syncDnsScope();
         selected.resumeAway=selected.prefs.getBoolean("resumeAway",false);
         if(waiting&&!selected.resumeAway){log("已取消离家恢复");finishService();return;}
         main.removeCallbacks(resume);
@@ -410,7 +436,7 @@ public final class TunnelService extends Service {
         endTakeover();requestedOwner="";
         detachWatch();pauseAfter=false;restarting=false;cancel();super.onDestroy();
     }
-    private void runTunnel(Profile config,String network,String owner,boolean standalone){
+    private void runTunnel(Profile config,String network,String owner,boolean standalone,String scope){
         String error="无法启动 Root，请在 KernelSU 授权 Droid LAN";
         String cleanupError="";
         boolean completed=false,closed=false,started=false;
@@ -449,6 +475,7 @@ public final class TunnelService extends Service {
                     "start-bridge-local\n"+owner:config.hotspot?"start-bridge":"start")+"\n";
             if(repairing)fields=getApplicationInfo().nativeLibraryDir+"\nrepair\n"+config.mac()+"\n";
             if(!checking) fields+=args+"\n"+key+"\n";
+            if(!checking&&!scope.equals("-"))fields+="SCOPE "+scope+"\n";
             input.write(fields.getBytes("UTF-8"));
             input.flush();
             fields=null; key=null;
@@ -502,6 +529,7 @@ public final class TunnelService extends Service {
                         }else{
                             changingLayer=true;wgReady=true;update();
                         }
+                        main.post(()->{if(child==p)syncDnsScope();});
                         continue;
                     }
                     if(line.equals("WG_ONLY")||line.startsWith("VX_ERROR ")){

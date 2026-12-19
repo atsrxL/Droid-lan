@@ -59,8 +59,11 @@ public class TunnelLiveTest {
         assertTrue(v.performClick());
     }
     private void checkDns(String name,String expected)throws Exception{
+        checkDns("probe",name,expected);
+    }
+    private void checkDns(String kind,String name,String expected)throws Exception{
         Process probe=new ProcessBuilder("setpriv","--reuid=nobody","--regid=nogroup","--clear-groups",
-                "python3","-","probe",name,expected).redirectErrorStream(true).start();
+                "python3","-",kind,name,expected).redirectErrorStream(true).start();
         try(java.io.OutputStream out=probe.getOutputStream()){
             Files.copy(Path.of(System.getenv("BASE"),"tests","dns_fixture.py"),out);
         }
@@ -91,7 +94,7 @@ public class TunnelLiveTest {
         ConnectivityManager cm=ctx.getSystemService(ConnectivityManager.class);
         LinkProperties lp=new LinkProperties();
         lp.setInterfaceName("wan0");
-        lp.setDnsServers(Collections.singletonList(InetAddress.getByName("192.0.2.53")));
+        lp.setDnsServers(java.util.Arrays.asList(InetAddress.getByName("192.0.2.53"),InetAddress.getByName("fe80::53")));
         shadowOf(cm).setLinkProperties(cm.getActiveNetwork(),lp);
         ServiceController<TunnelService> control=Robolectric.buildService(TunnelService.class).create();
         session=control.get();
@@ -101,6 +104,7 @@ public class TunnelLiveTest {
             a.getPreferences(0).edit().putBoolean("asked",true).commit();
             press("连接家庭网络",START);
             until(()->!address.isEmpty()&&!changingLayer);
+            until(()->logs().contains("已接管链路本地 DNS"));
             String lease=address;
             assertTrue(lease.startsWith("192.168.125."));
             NotificationManager notifications=a.getSystemService(NotificationManager.class);
@@ -123,6 +127,17 @@ public class TunnelLiveTest {
             checkPath("172.19.5.6","dltap0");
             checkDns("household.test","93.184.216.34");
             checkDns("www.youtube.com","198.18.1.58");
+            checkDns("scope","www.youtube.com","198.18.1.58");
+            LinkProperties withoutScope=new LinkProperties();
+            withoutScope.setInterfaceName("wan0");
+            withoutScope.setDnsServers(Collections.singletonList(InetAddress.getByName("192.0.2.53")));
+            shadowOf(cm).setLinkProperties(cm.getActiveNetwork(),withoutScope);
+            HomeWatch.get(a).refresh();
+            until(()->logs().contains("已清除链路本地 DNS"));
+            shadowOf(cm).setLinkProperties(cm.getActiveNetwork(),lp);
+            HomeWatch.get(a).refresh();
+            until(()->logs().indexOf("已接管链路本地 DNS")<logs().indexOf("已清除链路本地 DNS"));
+            checkDns("scope","www.youtube.com","198.18.1.58");
             assertEquals("limited",ipv6);
             press("断开 VXLAN",VX_STOP);
             until(TunnelService::wgOnly);
@@ -133,6 +148,7 @@ public class TunnelLiveTest {
             press("连接 VXLAN",VX_START);
             until(()->!address.isEmpty()&&!changingLayer);
             assertEquals(wg,NetworkInterface.getByName("dlwg0").getIndex());
+            checkDns("scope","www.youtube.com","198.18.1.58");
             checkPath("93.184.216.34","dltap0");
             int link=NetworkInterface.getByName("dltap0").getIndex();
             a.openConnection();view(a,"VXLAN").performClick();

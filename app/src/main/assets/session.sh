@@ -59,9 +59,13 @@ D=$("$B" mktemp -d /data/adb/droidlan.XXXXXXXX) || fail "无法创建会话目�
 cd "$D"
 owned=0
 
+# Keep in sync with dnsUpstreamMark in dns6.go. Android's resolver also
+# creates uid 0 sockets, so exempt only the relay's marked TAP traffic.
+dnsMark=0x444c0000
 dns_rule() {
-    # The DNS relay runs as root. Its upstream sockets must not be redirected again.
-    iptables -w "${3:-2}" -t nat "$1" OUTPUT -p "$2" --dport 53 ! -d 127.0.0.0/8 -m owner ! --uid-owner 0 -j REDIRECT --to-ports "$dnsPort"
+    match="-m mark ! --mark $dnsMark"
+    if [ ! -f marked-dns ]; then match="-m owner ! --uid-owner 0"; fi
+    iptables -w "${3:-2}" -t nat "$1" OUTPUT -p "$2" --dport 53 ! -d 127.0.0.0/8 $match -j REDIRECT --to-ports "$dnsPort"
 }
 remove_dns() {
     dns_rule -D "$1" && return 0
@@ -100,16 +104,18 @@ dns4_stop() {
 # Route queries and local transparent replies through lo. No NAT state
 # survives a disconnect. Source port 53 alone never selects another link.
 transparent_stop() {
+    oldUID=
+    if [ ! -f marked-dns ]; then oldUID="uidrange 1-4294967294"; fi
     for proto in tcp udp; do
         if [ "$1" = 6 ] && [ -f "dns6-deny-$proto" ]; then
-            if ip -6 rule del pref 8841 iif lo uidrange 1-4294967294 ipproto "$proto" dport 53 unreachable 2>/dev/null; then
+            if ip -6 rule del pref 8841 iif lo $oldUID ipproto "$proto" dport 53 unreachable 2>/dev/null; then
                 rm -f "dns6-deny-$proto"
             else
                 echo "CLEANUP_ERROR 未能移除 $proto IPv6 DNS 出口限制"
             fi
         fi
         if [ -f "dns$1-$proto-rule" ]; then
-            if ip "-$1" rule del pref 8840 iif lo uidrange 1-4294967294 ipproto "$proto" dport 53 lookup 41985 2>/dev/null; then
+            if ip "-$1" rule del pref 8840 iif lo $oldUID ipproto "$proto" dport 53 lookup 41985 2>/dev/null; then
                 rm -f "dns$1-$proto-rule"
             else
                 echo "CLEANUP_ERROR 未能移除 $proto IPv$1 DNS 规则"
@@ -123,6 +129,13 @@ transparent_stop() {
             fi
         fi
     done
+    if [ "$1" = 4 ] && [ -f dns4-upstream-rule ]; then
+        if ip -4 rule del pref 8839 iif lo oif "$T" fwmark "$dnsMark" lookup 41981 2>/dev/null; then
+            rm -f dns4-upstream-rule
+        else
+            echo "CLEANUP_ERROR 未能移除家庭 DNS 上游规则"
+        fi
+    fi
     if [ -f "dns$1-table" ]; then
         if ip "-$1" route del local default dev lo table 41985 proto 198 2>/dev/null; then
             rm -f "dns$1-table"
@@ -139,7 +152,7 @@ transparent_stop() {
 }
 transparent_start() {
     [ -z "$(ip "-$1" route show table 41985 2>/dev/null)" ] || return 1
-    if [ "$1" = 6 ] && ip -6 rule show | grep -q '^8841:'; then return 1; fi
+    if [ "$1" = 4 ] && ip -4 rule show | grep -q '^8839:'; then return 1; fi
     if ip "-$1" rule show | grep -Eq '^8840:|lookup 41985([[:space:]]|$)'; then return 1; fi
     "$routebin" "--dns$1" </dev/null > "dns$1-log" 2>&1 &
     relayPid=$!
@@ -156,6 +169,13 @@ transparent_start() {
     preferred=
     if [ "$1" = 4 ]; then preferred="src 127.0.0.1"; fi
     if ! ip "-$1" route add local default dev lo $preferred table 41985 proto 198 2>/dev/null; then rm -f "dns$1-table"; return 1; fi
+    if [ "$1" = 4 ]; then
+        : > dns4-upstream-rule
+        if ! ip -4 rule add pref 8839 iif lo oif "$T" fwmark "$dnsMark" lookup 41981; then
+            rm -f dns4-upstream-rule
+            return 1
+        fi
+    fi
     for proto in udp tcp; do
         : > "dns$1-return-$proto"
         if ! ip "-$1" rule add pref 8840 iif lo oif lo ipproto "$proto" sport 53 lookup 41985 2>/dev/null; then
@@ -163,17 +183,9 @@ transparent_start() {
             return 1
         fi
         : > "dns$1-$proto-rule"
-        if ! ip "-$1" rule add pref 8840 iif lo uidrange 1-4294967294 ipproto "$proto" dport 53 lookup 41985 2>/dev/null; then
+        if ! ip "-$1" rule add pref 8840 iif lo ipproto "$proto" dport 53 lookup 41985 2>/dev/null; then
             rm -f "dns$1-$proto-rule"
             return 1
-        fi
-        if [ "$1" = 6 ]; then
-            # A socket bound to a physical device can reject the loopback route.
-            : > "dns6-deny-$proto"
-            if ! ip -6 rule add pref 8841 iif lo uidrange 1-4294967294 ipproto "$proto" dport 53 unreachable 2>/dev/null; then
-                rm -f "dns6-deny-$proto"
-                return 1
-            fi
         fi
     done
 }
@@ -188,10 +200,15 @@ dns_protect() {
     chain="DLAN$1_$$"
     : > "$chain"
     if ! dns_filter "$1" -N "$chain"; then rm -f "$chain"; return 1; fi
+    if [ "$1" = 4 ]; then
+        dns_filter 4 -A "$chain" -o "$T" -m mark --mark "$dnsMark" -j RETURN || return 1
+    fi
     for proto in udp tcp; do
         dns_filter "$1" -A "$chain" -p "$proto" --dport 53 -j REJECT || return 1
     done
     if [ "$1" = 4 ]; then
+        # Preserve the existing treatment of non-DNS system traffic.
+        dns_filter 4 -A "$chain" -m owner --uid-owner 0 -j RETURN || return 1
         # A socket pinned to the underlay can bypass a failed route lookup.
         # Keep transport, local DHCP and the endpoint usable, reject other leaks.
         dns_filter 4 -A "$chain" -o "$T" -j RETURN || return 1
@@ -201,7 +218,7 @@ dns_protect() {
         dns_filter 4 -A "$chain" -j REJECT || return 1
     fi
     : > "$chain-jump"
-    if ! dns_filter "$1" -I OUTPUT ! -o lo -m owner ! --uid-owner 0 -j "$chain"; then
+    if ! dns_filter "$1" -I OUTPUT ! -o lo -j "$chain"; then
         rm -f "$chain-jump"
         return 1
     fi
@@ -209,9 +226,11 @@ dns_protect() {
 dns_unprotect() {
     chain="DLAN$1_${sessionPid:-$$}"
     [ -f "$chain" ] || return 0
+    oldOwner=
+    if [ ! -f marked-dns ]; then oldOwner="-m owner ! --uid-owner 0"; fi
     if [ -f "$chain-jump" ]; then
-        if dns_filter "$1" -D OUTPUT ! -o lo -m owner ! --uid-owner 0 -j "$chain" 2>/dev/null ||
-           dns_filter "$1" -D OUTPUT ! -o lo -m owner ! --uid-owner 0 -j "$chain" 2>/dev/null; then
+        if dns_filter "$1" -D OUTPUT ! -o lo $oldOwner -j "$chain" 2>/dev/null ||
+           dns_filter "$1" -D OUTPUT ! -o lo $oldOwner -j "$chain" 2>/dev/null; then
             rm -f "$chain-jump"
         else
             echo "CLEANUP_ERROR 未能移除 IPv$1 DNS 出口规则"
@@ -226,9 +245,125 @@ dns_unprotect() {
 }
 dns6_block() {
     transparent_stop 6
-    dns_protect 6 || return 1
     echo "DNS6 blocked"
-    echo "LOG 此系统无法转发 IPv6 DNS，已阻止普通 IPv6 DNS 绕行"
+    echo "LOG 已阻止未接管的 IPv6 DNS 直接外发"
+}
+# Scoped DNS (e.g. fe80::1%wlan0) requires the original interface on
+# the local route. Re-route only outgoing DNS packets, never LAN traffic.
+# OUTPUT can still report the pre-MARK interface. Permit the marked
+# lookup only with a final egress check on the actual output interface.
+scope_guard() {
+    ip6tables -w 2 -t mangle "$1" POSTROUTING ! -o lo -d fe80::/10 -m mark --mark 0x444c0001 -j DROP
+}
+scope_allow() {
+    dns_filter 6 "$1" "DLAN6_${sessionPid:-$$}" -d fe80::/10 -m mark --mark 0x444c0001 -j RETURN
+}
+scope_mark() {
+    ip6tables -w 2 -t mangle "$1" OUTPUT -o "$scopeDev" -d fe80::/10 -p "$2" --dport 53 -j MARK --set-mark 0x444c0001
+}
+scope_stop() {
+    if [ -f scope-device ]; then
+        read -r scopeDev < scope-device || return 1
+        for proto in tcp udp; do
+            [ -f "scope-$proto" ] || continue
+            if scope_mark -D "$proto" 2>/dev/null || scope_mark -D "$proto" 2>/dev/null; then
+                rm -f "scope-$proto"
+            else
+                echo "CLEANUP_ERROR 未能移除链路本地 DNS 标记"
+            fi
+        done
+        if [ -f scope-allow ]; then
+            if scope_allow -D 2>/dev/null || scope_allow -D 2>/dev/null || [ ! -f "DLAN6_${sessionPid:-$$}" ]; then
+                rm -f scope-allow
+            else
+                echo "CLEANUP_ERROR 未能移除链路本地 DNS 放行规则"
+            fi
+        fi
+        if [ -f scope-guard ] && [ ! -f scope-allow ]; then
+            if scope_guard -D 2>/dev/null || scope_guard -D 2>/dev/null; then
+                rm -f scope-guard
+            else
+                echo "CLEANUP_ERROR 未能移除链路本地 DNS 出口限制"
+            fi
+        fi
+        if [ -f scope-rule ]; then
+            if ip -6 rule del pref 8838 iif lo fwmark 0x444c0001 lookup 41986 2>/dev/null; then
+                rm -f scope-rule
+            else
+                echo "CLEANUP_ERROR 未能移除链路本地 DNS 规则"
+            fi
+        fi
+        if [ -f scope-route ]; then
+            # A disappearing uplink also removes its local route.
+            if ip -6 route del local fe80::/10 dev "$scopeDev" table 41986 proto 198 2>/dev/null ||
+               { routes6=$(ip -6 route show table all proto 198) && ! printf '%s\n' "$routes6" | grep -q ' table 41986 '; }; then
+                rm -f scope-route
+            else
+                echo "CLEANUP_ERROR 未能移除链路本地 DNS 路由"
+            fi
+        fi
+    fi
+    if [ -n "${scopePid:-}" ]; then
+        kill "$scopePid" 2>/dev/null || :
+        wait "$scopePid" 2>/dev/null || :
+        scopePid=
+    fi
+    rm -f scope-ready scope-failed
+    for f in scope-udp scope-tcp scope-rule scope-route scope-guard scope-allow; do [ ! -f "$f" ] || return 1; done
+    rm -f scope-device
+}
+scope_start() {
+    [ "$#" -ge 2 ] && [ "$#" -le 5 ] || return 1
+    scopeDev=$1
+    case "$scopeDev" in ''|lo|dlwg0|dltap0|*[!a-zA-Z0-9_.-]*) return 1;; esac
+    [ -z "$(ip -6 route show table 41986 2>/dev/null)" ] || return 1
+    if ip -6 rule show | grep -Eq '^8838:|lookup 41986([[:space:]]|$)'; then return 1; fi
+    "$routebin" --scope "$@" </dev/null >scope-log 2>&1 &
+    scopePid=$!
+    j=0
+    while [ ! -s scope-ready ]; do
+        kill -0 "$scopePid" 2>/dev/null || return 1
+        j=$((j+1)); [ "$j" -lt 40 ] || return 1
+        "$B" usleep 50000
+    done
+    echo "$scopeDev" > scope-device
+    : > scope-route
+    if ! ip -6 route add local fe80::/10 dev "$scopeDev" table 41986 proto 198; then rm -f scope-route; return 1; fi
+    : > scope-rule
+    if ! ip -6 rule add pref 8838 iif lo fwmark 0x444c0001 lookup 41986; then rm -f scope-rule; return 1; fi
+    : > scope-guard
+    if ! scope_guard -I; then rm -f scope-guard; return 1; fi
+    : > scope-allow
+    if ! scope_allow -I; then rm -f scope-allow; return 1; fi
+    for proto in udp tcp; do
+        : > "scope-$proto"
+        if ! scope_mark -I "$proto"; then rm -f "scope-$proto"; return 1; fi
+    done
+}
+scope_update() {
+    if [ -f scope-request ]; then
+        mv scope-request scope-active-new || return 1
+    elif [ "${1:-}" = resume ] && [ -s scope-active ]; then
+        # A new network notification may arrive while VXLAN is starting.
+        # Keep its request separate from the previous layer's saved scope.
+        mv scope-active scope-active-new || return 1
+    else
+        return 0
+    fi
+    read -r requestedScope < scope-active-new || return 1
+    scope_stop || return 1
+    if [ "$requestedScope" = - ]; then
+        echo "LOG 已清除链路本地 DNS"
+    else
+        case "$requestedScope" in *[!a-zA-Z0-9_:.\ -]*) return 1;; esac
+        if scope_start $requestedScope; then
+            echo "LOG 已接管链路本地 DNS · 使用家庭 DHCP 上游"
+        else
+            scope_stop || return 1
+            echo "LOG 未能接管链路本地 DNS，已阻止直连"
+        fi
+    fi
+    mv scope-active-new scope-active
 }
 # Only locally generated public IPv6 and NAT64, retaining link-local, ULA and multicast.
 guard6_stop() {
@@ -343,6 +478,7 @@ release_vx() {
             echo "CLEANUP_ERROR 未能移除 WireGuard 入口例外"
         fi
     fi
+    scope_stop || echo "CLEANUP_ERROR 未能清理链路本地 DNS"
     transparent_stop 6
     dns_unprotect 6
     dns4_stop
@@ -400,7 +536,7 @@ cleanup() {
     # Keep a failed operation's marker for the next repair. A clean session
     # leaves only the static metadata, logs and hook in its private directory.
     for mark in wg-rule tap-lookup endpoint-route hotspot-guard hotspot-owner guard6-rules \
-                dns4-udp dns4-tcp dns?-*-rule dns?-return-* dns?-table dns6-deny-* DLAN*; do
+                dns4-udp dns4-tcp dns?-*-rule dns?-return-* dns?-table dns6-deny-* scope-device DLAN*; do
         if [ -e "$D/$mark" ]; then echo CLOSED; return; fi
     done
     cd /
@@ -465,6 +601,7 @@ if ip -4 rule show | grep -Eq '^8841:|lookup 41980([[:space:]]|$)'; then fail "W
 if [ "$mode" != start-wg ]; then check_tap || fail "$issue"; fi
 if [ "$mode" = repair ]; then echo REPAIRED; exit 0; fi
 : > fixed-route
+: > marked-dns
 echo "$host" > endpoint
 echo "$wgnet" > wgnet
 echo "$peer/32" > wg-route
@@ -495,6 +632,9 @@ watch_pipe() {
     seq=0
     while IFS= read -r line; do
         case "$line" in
+            "SCOPE "*)
+                printf '%s\n' "${line#SCOPE }" > scope-request.tmp || break
+                mv scope-request.tmp scope-request || break ;;
             WG|"VXLAN "*)
                 seq=$((seq+1))
                 printf '%s\n' "$line" > command.tmp || break
@@ -585,7 +725,7 @@ report_dns() {
     warning=-
     if [ "$usable" = - ]; then
         warning="家庭 DHCP 未提供可用 DNS，普通查询将失败"
-    elif [ -s dns4-failed ] || [ -s dns6-failed ]; then
+    elif [ -s dns4-failed ] || [ -s dns6-failed ] || [ -s scope-failed ]; then
         warning="家庭 DNS 查询失败，未回落到本地 DNS"
     fi
     if [ "$warning" != "$previousHealth" ]; then
@@ -605,6 +745,7 @@ take_over() {
     fi
     issue="无法阻止普通 DNS 绕行"
     dns_protect 4 || return 1
+    dns_protect 6 || return 1
     if ! transparent_start 4; then
         transparent_stop 4
         issue="无法接管本机 DNS"
@@ -617,6 +758,8 @@ take_over() {
         issue="无法接管或阻止 IPv6 DNS"
         dns6_block || return 1
     fi
+    issue="无法更新链路本地 DNS"
+    scope_update resume || return 1
     issue="无法启用公网 IPv6 限制"
     guard6_start || return 1
     issue="无法接管 IPv4 默认路由"
@@ -652,7 +795,7 @@ apply_lease() {
         ip -4 addr del "$oldAddress" dev "$T" || return 1
     fi
     mv renewal lease || return 1
-    rm -f dns4-failed dns6-failed
+    rm -f dns4-failed dns6-failed scope-failed
     if [ "$phase" = dhcp ]; then
         echo "STEP 正在应用家庭网关和 DNS"
         take_over || return 1
@@ -719,6 +862,11 @@ while :; do
         fi
     fi
     if [ "$phase" = online ]; then
+        scope_update || fail "无法更新链路本地 DNS"
+        if [ -n "${scopePid:-}" ] && ! kill -0 "$scopePid" 2>/dev/null; then
+            scope_stop || fail "无法清理链路本地 DNS"
+            echo "LOG 链路本地 DNS 转发已停止，已阻止直连"
+        fi
         if [ -n "${dns6pid:-}" ] && ! kill -0 "$dns6pid" 2>/dev/null; then
             dns6_block || fail "IPv6 DNS 转发已停止，无法阻止绕行"
         fi

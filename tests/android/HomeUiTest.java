@@ -38,6 +38,16 @@ public final class HomeUiTest {
         p.home=new HomeNetwork("Test Wi-Fi","192.168.123.0/24");
         p.homeEnabled=true;p.resumeAway=true;p.save();return p;
     }
+    @Test public void scopeUsesOnlyCurrentLinkLocalServers()throws Exception{
+        assertEquals("-",HomeWatch.dnsScope(null));
+        LinkProperties link=new LinkProperties();
+        link.setInterfaceName("wlan0");
+        link.setDnsServers(java.util.Arrays.asList(InetAddress.getByName("192.0.2.53"),
+                InetAddress.getByName("2001:db8::53"),InetAddress.getByName("fe80::53%15")));
+        assertEquals("wlan0 "+InetAddress.getByName("fe80::53").getHostAddress(),HomeWatch.dnsScope(link));
+        link.setDnsServers(Collections.singletonList(InetAddress.getByName("192.0.2.1")));
+        assertEquals("-",HomeWatch.dnsScope(link));
+    }
     @Test public void dashboardAndSwitches(){
         setup();
         try(ActivityController<MainActivity> c=Robolectric.buildActivity(MainActivity.class).setup()){

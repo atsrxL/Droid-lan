@@ -64,15 +64,22 @@ router ip addr add 192.168.125.2/24 dev rvx
 router ip addr add 10.55.0.10/32 dev lo
 router ip addr add 192.0.2.53/32 dev lo
 router ip -6 addr add 2001:db8:1::53/64 dev wan1 nodad
+router ip -6 addr add fe80::53/64 dev wan1 nodad
 ip -6 addr add 2001:db8:1::2/64 dev wan0 nodad
+ip -6 addr add fe80::2/64 dev wan0 nodad
 ip -6 addr add fd28:ac::2/64 dev wan0 nodad
-ip -6 route add default via 2001:db8:1::53 dev wan0
+ip -6 route add default via fe80::53 dev wan0
 nsenter -t "$gw" -n python3 "$BASE/tests/dns_fixture.py" tunnel &
 dns=$!
 for i in $(seq 1 50);do if [ -s dns.ready ];then break;fi;sleep .05;done
 test -s dns.ready
 client_dns(){ setpriv --reuid=nobody --regid=nogroup --clear-groups python3 - "$@" < "$BASE/tests/dns_fixture.py"; }
-probe(){ client_dns probe "$@"; }
+root_dns(){ python3 - "$@" < "$BASE/tests/dns_fixture.py"; }
+both_dns(){
+    root_dns "$@"
+    client_dns "$@"
+}
+probe(){ both_dns probe "$@"; }
 cat > dhcp.conf <<EOF
 start 192.168.125.50
 end 192.168.125.60
@@ -116,15 +123,24 @@ export REAL_IPTABLES TEST_DIR=$D
 cat > bin/iptables <<'SH'
 #!/bin/sh
 set -eu
-if [ "$3" = -t ] && [ "$4" = nat ] && [ "$5" = -D ] && [ ! -f "$TEST_DIR/contended" ]; then
-    touch "$TEST_DIR/contended"
-    exit 4
-fi
+case " $* " in
+    *" -t nat "*)
+        case " $* " in
+            *" -D "*)
+                if [ ! -f "$TEST_DIR/contended" ]; then
+                    touch "$TEST_DIR/contended"
+                    exit 4
+                fi ;;
+        esac ;;
+esac
 "$REAL_IPTABLES" "$@"
-if [ "$4" = nat ] && [ "$5" = -I ] && [ "$8" = udp ] && [ -f "$TEST_DIR/pause_nat" ]; then
-    touch "$TEST_DIR/installed"
-    sleep 1
-fi
+case " $* " in
+    *" -I "*" -j REDIRECT "*|*" -A "*" -j REDIRECT "*)
+        if [ -f "$TEST_DIR/pause_nat" ]; then
+            touch "$TEST_DIR/installed"
+            sleep 1
+        fi ;;
+esac
 SH
 chmod 700 bin/iptables
 mkfifo pipe
@@ -167,10 +183,12 @@ await_file(){
 no_tap(){
     for name in dlvx0 dltap0 dlap0;do test ! -e "/sys/class/net/$name";done
     if ip -4 rule show | grep -Eq '^884[0234]:|lookup 4198[1235]';then exit 1;fi
-    if ip -6 rule show | grep -Eq '^884[015]:|lookup 41985';then exit 1;fi
+    if ip -6 rule show | grep -Eq '^8838:|^884[015]:|lookup 4198[56]';then exit 1;fi
+    test -z "$(ip -6 route show table 41986 2>/dev/null || :)"
     test -z "$(ip -4 route show table 41981 2>/dev/null || :)"
-    if iptables -t nat -S OUTPUT | grep -q REDIRECT;then exit 1;fi
+    if iptables -t nat -S | grep -q REDIRECT;then exit 1;fi
     if iptables -S | grep -q DLAN4_ || ip6tables -S | grep -q DLAN6_;then exit 1;fi
+    if ip -4 rule show |grep -q fwmark || ip -6 rule show |grep -q fwmark;then exit 1;fi
     ip route get 172.19.5.6 |grep -q 'dev wan0'
     ip -6 route get 2001:db8:1::53 |grep -q 'dev wan0'
 }
@@ -417,7 +435,7 @@ STUB
     timeout 75 java -Xmx700m -cp "$LIVE_CLASSES" org.junit.runner.JUnitCore net.droidlan.TunnelLiveTest
     if ip -4 rule show |grep -qE 'lookup 4198[012]';then exit 1;fi
     if ip link show |grep -qE 'dlwg0|dltap0';then exit 1;fi
-    if "$REAL_IPTABLES" -t nat -S OUTPUT |grep -q REDIRECT;then exit 1;fi
+    no_tap
     echo 'Android UI to real WG + VXLAN + DHCP, WG/VXLAN transitions OK'
 fi
 ISOLATED

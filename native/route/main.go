@@ -36,6 +36,9 @@ func run() error {
 	if len(os.Args) == 2 && (os.Args[1] == "--dns6" || os.Args[1] == "--dns4" || os.Args[1] == "--redirect") {
 		return dnsRelay(os.Args[1])
 	}
+	if len(os.Args) >= 4 && os.Args[1] == "--scope" {
+		return dnsRelay("--scope", os.Args[2:]...)
+	}
 	return errors.New("未知操作")
 }
 

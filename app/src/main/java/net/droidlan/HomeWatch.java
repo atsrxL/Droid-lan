@@ -6,6 +6,8 @@ import android.os.Handler;
 import android.os.Looper;
 import java.io.*;
 import java.net.Inet4Address;
+import java.net.Inet6Address;
+import java.net.InetAddress;
 import java.nio.charset.StandardCharsets;
 import java.util.*;
 import java.util.concurrent.TimeUnit;
@@ -31,7 +33,7 @@ final class HomeWatch {
     private Link last;
     State state=State.OFF;
     boolean internet;
-    String address="",network="";
+    String address="",network="",dnsScope="-";
     // Cleared whenever the monitored link changes. Only expose the latest completed match.
     HomeNetwork observed;
     static String warning(State value){
@@ -67,9 +69,10 @@ final class HomeWatch {
         if(!listeners.remove(listener)||!listeners.isEmpty())return;
         cm.unregisterNetworkCallback(wifi);cm.unregisterNetworkCallback(uplink);
         main.removeCallbacks(sample);serial++;last=null;state=State.OFF;internet=false;
-        address=network="";observed=null;wifiChanged=false;
+        address=network="";dnsScope="-";observed=null;wifiChanged=false;
     }
     void refresh(){scan(true);}
+    Network uplinkNetwork(){return last==null?null:last.active;}
     boolean settled(){
         // A new callback may still be inside the debounce window when recovery is due.
         if(!wifiChanged&&link().same(last))return true;
@@ -89,7 +92,7 @@ final class HomeWatch {
                 &&last!=null&&Objects.equals(last.wifi,link.wifi);
         wifiChanged=false;
         int ticket=++serial;
-        selection=id;last=link;internet=link.online;address=link.address;network=link.network;
+        selection=id;last=link;internet=link.online;address=link.address;network=link.network;dnsScope=link.dnsScope;
         Profile p=new Profile(app,id);
         HomeNetwork saved=p.homeEnabled?p.home:null;
         String tunnel=TunnelService.subnet;
@@ -119,16 +122,31 @@ final class HomeWatch {
     private static final class Link {
         Network wifi,active;
         boolean online;
-        String address="",network="";
+        String address="",network="",dnsScope="-";
         boolean same(Link other){
             return other!=null&&Objects.equals(wifi,other.wifi)&&Objects.equals(active,other.active)&&online==other.online
-                    &&network.equals(other.network)&&address.equals(other.address);
+                    &&network.equals(other.network)&&address.equals(other.address)&&dnsScope.equals(other.dnsScope);
         }
+    }
+    // Link-local DNS addresses belong to a specific interface. Send only
+    // these numeric addresses, never the configured search domains.
+    static String dnsScope(LinkProperties lp){
+        String device=lp==null?null:lp.getInterfaceName();
+        if(device==null||!device.matches("[A-Za-z0-9_.-]{1,15}")||device.equals("lo"))return "-";
+        Set<String> servers=new LinkedHashSet<>();
+        for(InetAddress address:lp.getDnsServers()){
+            if(!(address instanceof Inet6Address)||!address.isLinkLocalAddress())continue;
+            String ip=address.getHostAddress().split("%",2)[0];
+            if(ip.matches("[0-9a-fA-F:]+"))servers.add(ip);
+            if(servers.size()==4)break;
+        }
+        return servers.isEmpty()?"-":device+" "+String.join(" ",servers);
     }
     private Link link(){
         Link result=new Link();
         Network active=cm.getActiveNetwork();
         result.active=active;
+        if(active!=null)result.dnsScope=dnsScope(cm.getLinkProperties(active));
         NetworkCapabilities caps=cm.getNetworkCapabilities(active);
         result.online=caps!=null&&caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED);
         // A local-only Wi-Fi can still own the home subnet while cellular is the default.

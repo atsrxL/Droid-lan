@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"net/netip"
 	"os"
 	"strings"
 	"sync"
@@ -34,50 +35,101 @@ func listenDNS(config net.ListenConfig, family, host string, movable bool) (net.
 	}
 }
 
-// The port 53 rules only deliver local queries to these loopback
-// sockets. Transparent replies retain the DNS address selected by the app.
-// A single redirect port remains a fallback for older IPv4 kernels.
-func dnsRelay(mode string) error {
-	family, host := "4", "127.0.0.1:41985"
-	var config net.ListenConfig
-	if mode != "--redirect" {
-		host = "0.0.0.0:53"
-		level, optionName := unix.IPPROTO_IP, unix.IP_TRANSPARENT
-		if mode == "--dns6" {
-			family, host = "6", "[::]:53"
-			level, optionName = unix.IPPROTO_IPV6, unix.IPV6_TRANSPARENT
-		}
-		config.Control = func(_, _ string, raw syscall.RawConn) error {
-			var option error
-			err := raw.Control(func(fd uintptr) {
-				option = unix.SetsockoptString(int(fd), unix.SOL_SOCKET, unix.SO_BINDTODEVICE, "lo")
-				if option == nil {
-					option = unix.SetsockoptInt(int(fd), level, optionName, 1)
-				}
-			})
-			if err != nil {
-				return err
+// A link-local resolver has an interface scope. A listener bound only to lo
+// cannot accept that traffic, even when the kernel routes it locally.
+func transparentDNS(family, device string) net.ListenConfig {
+	level, optionName := unix.IPPROTO_IP, unix.IP_TRANSPARENT
+	if family == "6" {
+		level, optionName = unix.IPPROTO_IPV6, unix.IPV6_TRANSPARENT
+	}
+	return net.ListenConfig{Control: func(_, _ string, raw syscall.RawConn) error {
+		var option error
+		err := raw.Control(func(fd uintptr) {
+			option = unix.SetsockoptString(int(fd), unix.SOL_SOCKET, unix.SO_BINDTODEVICE, device)
+			if option == nil {
+				option = unix.SetsockoptInt(int(fd), level, optionName, 1)
 			}
-			return option
+		})
+		if err != nil {
+			return err
+		}
+		return option
+	}}
+}
+
+// Only bind to the exact remote DNS addresses announced on the current
+// network. Never open a wildcard resolver on the physical interface.
+func scopedDNS(device string, servers []string) ([]string, error) {
+	link, err := net.InterfaceByName(device)
+	if err != nil {
+		return nil, err
+	}
+	local, err := link.Addrs()
+	if err != nil {
+		return nil, err
+	}
+	var hosts []string
+	for _, server := range servers {
+		ip, err := netip.ParseAddr(server)
+		if err != nil || !ip.Is6() || ip.Zone() != "" || !ip.IsLinkLocalUnicast() {
+			return nil, errors.New("invalid link-local resolver")
+		}
+		for _, addr := range local {
+			if a, ok := addr.(*net.IPNet); ok && a.IP.Equal(net.IP(ip.AsSlice())) {
+				return nil, errors.New("refusing local interface address")
+			}
+		}
+		hosts = append(hosts, net.JoinHostPort(ip.WithZone(device).String(), "53"))
+	}
+	return hosts, nil
+}
+
+func dnsRelay(mode string, scope ...string) error {
+	family, device := "4", "lo"
+	hosts := []string{"0.0.0.0:53"}
+	var config net.ListenConfig
+	switch mode {
+	case "--redirect":
+		hosts[0] = "127.0.0.1:41985"
+	case "--dns6":
+		family, hosts[0] = "6", "[::]:53"
+	case "--scope":
+		if len(scope) < 2 || len(scope) > 5 {
+			return errors.New("invalid DNS scope")
+		}
+		family, device = "6", scope[0]
+		var err error
+		hosts, err = scopedDNS(device, scope[1:])
+		if err != nil {
+			return err
 		}
 	}
-	tcp, udp, err := listenDNS(config, family, host, mode == "--redirect")
-	if err != nil {
-		return err
+	if mode != "--redirect" {
+		config = transparentDNS(family, device)
 	}
-	defer tcp.Close()
-	defer udp.Close()
-	failures := make(chan error, 2)
-	relay := &dhcpDNS{slots: make(chan struct{}, 64), warning: "dns" + family + "-failed"}
-	for _, server := range []*dns.Server{
-		{Net: "udp" + family, PacketConn: udp, Handler: relay, UDPSize: 4096},
-		{Net: "tcp" + family, Listener: tcp, Handler: relay, IdleTimeout: func() time.Duration { return 5 * time.Second }},
-	} {
-		go func() { failures <- server.ActivateAndServe() }()
+	ready, warning := "dns"+family+"-ready", "dns"+family+"-failed"
+	if mode == "--scope" {
+		ready, warning = "scope-ready", "scope-failed"
 	}
-	ready := "dns" + family + "-ready"
-	port := []byte(fmt.Sprintf("%d\n", tcp.Addr().(*net.TCPAddr).Port))
-	if err := os.WriteFile(ready+".tmp", port, 0600); err != nil {
+	failures := make(chan error, 2*len(hosts))
+	relay := &dhcpDNS{slots: make(chan struct{}, 64), warning: warning}
+	var port int
+	for _, host := range hosts {
+		tcp, udp, err := listenDNS(config, family, host, mode == "--redirect")
+		if err != nil {
+			return err
+		}
+		defer tcp.Close()
+		defer udp.Close()
+		port = tcp.Addr().(*net.TCPAddr).Port
+		for _, server := range []*dns.Server{
+			{Net: "udp" + family, PacketConn: udp, Handler: relay, UDPSize: 4096},
+			{Net: "tcp" + family, Listener: tcp, Handler: relay, IdleTimeout: func() time.Duration { return 5 * time.Second }},
+		} {
+			go func() { failures <- server.ActivateAndServe() }()
+		}
+	}
+	if err := os.WriteFile(ready+".tmp", []byte(fmt.Sprintf("%d\n", port)), 0600); err != nil {
 		return err
 	}
 	if err := os.Rename(ready+".tmp", ready); err != nil {
@@ -113,10 +165,17 @@ func (r *dhcpDNS) health(lease string, failed bool) bool {
 	return true
 }
 
+// Only sockets dialing a DHCP server through dltap0 bypass the DNS
+// intercept. Android's resolver can also run as uid 0.
+const dnsUpstreamMark = 0x444c0000
+
 func bindTAP(_, _ string, raw syscall.RawConn) error {
 	var option error
 	if err := raw.Control(func(fd uintptr) {
 		option = unix.SetsockoptString(int(fd), unix.SOL_SOCKET, unix.SO_BINDTODEVICE, "dltap0")
+		if option == nil {
+			option = unix.SetsockoptInt(int(fd), unix.SOL_SOCKET, unix.SO_MARK, dnsUpstreamMark)
+		}
 	}); err != nil {
 		return err
 	}

@@ -5,21 +5,112 @@ if [[ "${BASH_SOURCE[0]}" = "$0" ]]; then
     exec bash "$(dirname "$0")/tunnel.sh" --routes
 fi
 [[ "$suite" = --routes && "$(readlink /proc/self/ns/net)" != "$(readlink /proc/1/ns/net)" ]]
-begin start
-await_line '^WG_READY$'
-idx=$(cat /sys/class/net/dlwg0/ifindex)
-check_online
+
+# Count on the opposite end of the physical veth, before routing or local
+# delivery. A blocked call must not merely time out after sending a packet.
+# Count TCP opens only so late FINs from the positive control do not count.
+for fw in iptables ip6tables; do
+    router "$fw" -t raw -N WAN_DNS
+    router "$fw" -t raw -A PREROUTING -i wan1 -p udp --dport 53 -j WAN_DNS
+    router "$fw" -t raw -A PREROUTING -i wan1 -p tcp --syn --dport 53 -j WAN_DNS
+done
+wan_dns(){
+    local fw
+    for fw in iptables ip6tables; do
+        router "$fw" -t raw -nvxL PREROUTING >wan.count
+        awk -v expected="$1" '
+            $3=="WAN_DNS" {
+                n++
+                if (($1>0) != (expected=="physical")) {print; bad=1}
+            }
+            END {exit (n!=2 || bad)}
+        ' wan.count || { echo "Unexpected $fw physical DNS counters ($1)";cat wan.count;exit 1; }
+        router "$fw" -t raw -Z PREROUTING
+    done
+}
+physical_dns(){
+    probe physical.test 93.184.216.35
+    both_dns bound physical
+    wan_dns physical
+}
+online(){
+    begin start
+    await_line '^WG_READY$'
+    idx=$(cat /sys/class/net/dlwg0/ifindex)
+    check_online
+}
+# Observe the actual root relay sockets with the test answer held in flight.
+# The mark is private to the implementation. Require a nonzero value and a
+# bound interface on the same socket, not just a matching default route.
+relay_sockets(){
+    local family=$1 proto flag pid
+    for proto in udp tcp; do
+        flag=-u
+        if [ "$proto" = tcp ]; then flag=-t; fi
+        root_dns mark "$proto" "$family" &
+        pid=$!
+        await_file dns.held
+        ss -H -4 -n -a -e "$flag" >sockets
+        rm dns.held
+        wait "$pid"
+        awk '/%dltap0:[0-9]+/ && /198[.]18[.]0[.]2:53[[:space:]]/ &&
+             /fwmark:(0x)?[0-9a-fA-F]*[1-9a-fA-F]/ {found=1} END {exit !found}' sockets ||
+            { echo "Missing marked $proto relay on dltap0 (client $family)";cat sockets;exit 1; }
+    done
+}
+# A link-local destination carries the physical interface's scope even on
+# an otherwise unbound socket. Test it separately from SO_BINDTODEVICE.
+scope_on(){
+    local mark proto
+    echo 'SCOPE wan0 fe80::53' >&8
+    await_line '^LOG 已接管链路本地 DNS ' "${1:-1}"
+    mark=$(ip -6 rule show |awk '$1=="8838:" && /lookup 41986/ {
+        for(i=1;i<NF;i++) if($i=="fwmark") {split($(i+1),a,"/");print a[1];exit}
+    }')
+    [[ -n "$mark" && "$mark" != 0 && "$mark" != 0x0 ]]
+    for proto in tcp udp;do
+        ip6tables -t mangle -C OUTPUT -o wan0 -d fe80::/10 -p "$proto" --dport 53 -j MARK --set-mark "$mark"
+    done
+    ip -6 route show table 41986 |grep -q '^local fe80::/10 dev wan0 '
+    both_dns scope scoped.test 93.184.216.34
+    both_dns scope broken.test SERVFAIL
+    wan_dns quiet
+}
+scope_gone(){
+    if ip -6 rule show |grep -Eq '^8838:|lookup 41986';then exit 1;fi
+    test -z "$(ip -6 route show table 41986 2>/dev/null || :)"
+    ip6tables -t mangle -S >mangle.after
+    cmp mangle.before mangle.after
+    if ss -6 -H -l -n -t -u |grep -q 'fe80::53%wan0';then exit 1;fi
+}
+scope_off(){
+    echo 'SCOPE -' >&8
+    await_line '^LOG 已清除链路本地 DNS'
+    scope_gone
+}
+ip6tables -t mangle -S >mangle.before
+physical_dns
+online
 grep -qx 'DNS6 1' output
+if iptables -t nat -S |grep -q REDIRECT;then exit 1;fi
 probe www.baidu.com 93.184.216.34
 probe www.youtube.com 198.18.1.58
 probe nas.home.arpa 192.168.125.42
-client_dns records
-client_dns bound
+relay_sockets 4
+relay_sockets 6
+both_dns records
+both_dns bound home
 probe broken.test SERVFAIL
 await_line '^DNSWARN 家庭 DNS 查询失败'
 probe healthy.test 93.184.216.34
 await_line '^DNSWARN -$' 2
-echo 'IPv4/IPv6 UDP+TCP DNS forced to DHCP resolver, transport failure has no local fallback OK'
+wan_dns quiet
+scope_on
+scope_off
+probe transparent.test 93.184.216.34
+both_dns bound home
+wan_dns quiet
+echo 'Unmarked root + app UDP/TCP DNS, scoped gateway, marked DHCP-only upstream OK'
 
 # Drive the actual hook while both interfaces and the relay are live.
 hook=$(echo "$D"/session.*/hook)
@@ -51,22 +142,82 @@ probe valid.test 93.184.216.34
 if renew 192.168.125.75 192.168.125.127 198.18.0.2 "$mask"; then exit 1;fi
 await_line '^ERROR .*网关'
 finish
-probe restored.test 93.184.216.35
+wan_dns quiet
+physical_dns
 echo 'Address, subnet, gateway, DNS renewal, missing DNS and invalid gateway teardown OK'
 
-# Fall back to IPv4 REDIRECT + IPv6 DNS denial when the DNS tables belong
-# to another application. Do not flush those foreign routes.
+# Force the IPv4 fallback, keeping transparent IPv6. Do not flush a foreign
+# route in either family's DNS table. Inspect the live redirects and port
+# listeners instead of depending on a particular mark or port number.
+redirect_listener(){
+    local proto port flag
+    iptables -t nat -S >redirects
+    for proto in tcp udp; do
+        flag=-u
+        if [ "$proto" = tcp ];then flag=-t;fi
+        port=$(awk -v proto="$proto" '
+            /-j REDIRECT/ && /--dport 53 / && index($0,"-p " proto " ") {
+                for(i=1;i<NF;i++) if($i=="--to-ports") print $(i+1)
+            }
+        ' redirects)
+        [[ "$port" =~ ^[0-9]+$ ]] || { cat redirects;exit 1; }
+        ss -H -n -l -4 "$flag" |sed 's/%lo//g' |grep -Fq "127.0.0.1:$port "
+    done
+}
 ip -4 route add unreachable 192.0.2.1/32 table 41985 proto 198
-ip -6 route add unreachable fd00::1/128 table 41985 proto 198
-begin start
-await_line '^WG_READY$'
-idx=$(cat /sys/class/net/dlwg0/ifindex)
-check_online
-grep -qx 'DNS6 blocked' output
-grep -q 'IPv4 DNS 使用兼容重定向' output
-client_dns v4 fallback.test 93.184.216.34
+online
+redirect_listener
+grep -qx 'DNS6 1' output
+probe fallback.test 93.184.216.34
+relay_sockets 4
+both_dns bound home
+probe broken.test SERVFAIL
+hook=$(echo "$D"/session.*/hook)
+renew 192.168.125.75 192.168.125.1 198.18.0.3 255.255.255.0
+await_line '^RENEW .* 198.18.0.3 '
+probe renewed.test 93.184.216.36
 finish
 test -f contended
+wan_dns quiet
+physical_dns
+echo 'IPv4 REDIRECT + transparent IPv6, root/app renewal and disconnect OK'
+
+# Neither transparent DNS table is available. Simulate netd's link-local
+# resolver, leaving all other ordinary IPv6 DNS blocked throughout.
+ip -6 route add unreachable fd00::1/128 table 41985 proto 198
+online
+grep -qx 'DNS6 blocked' output
+redirect_listener
+both_dns v4 fallback.test 93.184.216.34
+both_dns v4 broken.test SERVFAIL
+both_dns blocked
+both_dns bound blocked
+wan_dns quiet
+scope_on
+both_dns blocked
+relay_sockets scope
+# Simulate a disappearing uplink's local route, keeping the physical
+# resolver reachable. Even a marked DNS request must never escape.
+ip -6 route del local fe80::/10 dev wan0 table 41986 proto 198
+both_dns bound blocked
+wan_dns quiet
+scope_off
+both_dns bound blocked
+both_dns blocked
+both_dns v4 cleared.test 93.184.216.34
+wan_dns quiet
+scope_on 2
+hook=$(echo "$D"/session.*/hook)
+renew 192.168.125.75 192.168.125.1 198.18.0.3 255.255.255.0
+await_line '^RENEW .* 198.18.0.3 '
+both_dns scope renewed.test 93.184.216.36
+both_dns v4 renewed.test 93.184.216.36
+# Disconnect with the scope still installed. No SCOPE - on this path.
+finish
+scope_gone
+wan_dns quiet
+physical_dns
+echo 'Scoped IPv6 DNS takeover, clear, rebind, lease change and active disconnect OK'
 touch pause_nat
 begin start
 await_file installed
@@ -103,3 +254,31 @@ ip -4 route show table 41982 |grep -q 'unreachable 192.0.2.9'
 test -z "$(ip -4 route show table 41982 proto 198)"
 no_tap
 echo 'Old version repair only removed owned routing resources OK'
+
+# A 0.10.0 session has fixed-route but predates socket marks. Exercise its
+# UID-excluding NAT jump, transparent v6 and old owner-based filter jump.
+legacy="$D/session.dns01000"
+mkdir -m 700 "$legacy"
+echo "999998 $(cat /proc/sys/kernel/random/boot_id)" > "$legacy/supervisor"
+touch "$legacy/fixed-route" "$legacy/dns6-table"
+echo 41985 > "$legacy/dns4-ready"
+ip -6 route add local default dev lo table 41985 proto 198
+for proto in udp tcp;do
+    touch "$legacy/dns4-$proto" "$legacy/dns6-$proto-rule" "$legacy/dns6-return-$proto" "$legacy/dns6-deny-$proto"
+    iptables -w 2 -t nat -I OUTPUT -p "$proto" --dport 53 ! -d 127.0.0.0/8 -m owner ! --uid-owner 0 -j REDIRECT --to-ports 41985
+    ip -6 rule add pref 8840 iif lo oif lo ipproto "$proto" sport 53 lookup 41985
+    ip -6 rule add pref 8840 iif lo uidrange 1-4294967294 ipproto "$proto" dport 53 lookup 41985
+    ip -6 rule add pref 8841 iif lo uidrange 1-4294967294 ipproto "$proto" dport 53 unreachable
+done
+touch "$legacy/DLAN4_999998" "$legacy/DLAN4_999998-jump"
+iptables -N DLAN4_999998
+iptables -I OUTPUT ! -o lo -m owner ! --uid-owner 0 -j DLAN4_999998
+printf '%s\nrepair\n%s\n' "$BIN" "$mac" |sh session > recovery 2>&1 || { cat recovery;exit 1; }
+grep -qx REPAIRED recovery
+grep -qx CLOSED recovery
+if grep -q '^CLEANUP_ERROR' recovery;then cat recovery;exit 1;fi
+test ! -d "$legacy"
+test -z "$(ip -6 route show table 41985 2>/dev/null || :)"
+no_tap
+physical_dns
+echo 'Pre-mark 0.10.0 DNS and filter cleanup, original DNS reachability restored OK'
