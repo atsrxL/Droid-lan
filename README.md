@@ -4,9 +4,9 @@
 
 [下载签名 APK 或查看发布说明](https://github.com/atsrxL/Droid-lan/releases) · ARM64 · Android 13 及以上
 
-## 连接家庭网络 · 0.10.1-experimental
+## 连接家庭网络 · 0.10.2-experimental
 
-当前实验版的 `versionCode` 为 `29`。在外部网络上，点首页上方的 **「连接家庭网络」** 即可依次建立 WireGuard（WG）、VXLAN，并通过 DHCP 获取家庭地址。完整连接后点主按钮「断开连接」，确认后同时断开两层隧道。
+当前实验版的 `versionCode` 为 `30`。在外部网络上，点首页上方的 **「连接家庭网络」** 即可依次建立 WireGuard（WG）、VXLAN，并通过 DHCP 获取家庭地址。完整连接后点主按钮「断开连接」，确认后同时断开两层隧道。
 
 主按钮下方还有两个小按钮，方便单独使用 WG 或分步连接。
 
@@ -28,6 +28,7 @@
 - **安装**　选择「下载更新」。应用校验文件大小、GitHub 提供的 SHA-256、包名、签名、版本名称和递增的版本号。可先用隧道下载，验证完成后断开隧道，若专用热点正在运行也请关闭，再点「检查更新」使用已验证的本机缓存。Android 可能要求授权此来源安装，最后由系统安装器确认。旧版请从发布页下载并覆盖安装，无需卸载。
 - **发布约定**　标签使用 `vX.Y.Z` 或 `vX.Y.Z-experimental`，对应 APK 名为 `DroidLAN-X.Y.Z.apk` 或 `DroidLAN-X.Y.Z-experimental.apk`。同一版本号优先正式版。请继续使用原签名并上传校验文件。
 - **接口占用**　连接前自动检查上次会话。也可以在未连接时使用「配置 → 环境检测 → 清理隧道残留」，它不会启动热点或连接隧道。运行中的会话不会被抢占。对旧版遗留的 `dltap0`，须同时匹配本机配置的 MAC、Droid LAN 随机标记和空网桥状态，且其余隧道接口均已退出。遇到来源不明的同名接口，应用会指出接口名并停止，先确认其他连接已经退出。
+- **Wi-Fi 已连接但显示无互联网**　如果 Android 系统服务在隧道运行时重启，DNS 转发进程可能已经退出，拦截规则仍在生效。从 0.10.2 起，应用会在启动隧道前记录清理状态。上次清理未经确认时，再次打开应用会先尝试清理，即使已在家庭网络、路由器域名暂时无法解析，也无需先连隧道。清理成功后，应用会刷新当前网络的 DNS 缓存，必要时请求 Android 重新验证联网。旧版本没有清理记录，升级后若未自动处理，请使用「清理隧道残留」。
 - **异常中止恢复**　新会话在 Root 私有目录记录本次启动标识、监督进程和网卡索引，沿用已有的路由、DNS 和热点隔离记录。恢复时只向工作目录和可执行程序均匹配的辅助进程发送停止信号。内核缺少所需的进程句柄支持且仍有辅助进程时，自动回收可能失败。请查看日志，必要时重启设备。不要手动清空系统路由表或防火墙。
 
 ## 状态栏和隧道网速
@@ -220,7 +221,7 @@ java -cp build/ros-tests net.droidlan.RouterConfigTest
 - `./build.sh` 运行 VXLAN 自检、Go 单元测试并验证 APK 签名。`bash tests/lease.sh` 需要 Linux BusyBox，使用模拟 ip 命令检查续租、网段冲突、地址校验和网关变更，无需 Root。
 - 构建后用 JDK 21、Maven 和 Android SDK Platform 36（可用 `ANDROID_TEST_PLATFORM` 指定测试用 android.jar）运行 `bash tests/android.sh`。Robolectric 在 Android 15（API 35）环境模拟 Wi-Fi 变化和 Root 子进程。检查家庭网络识别、回家断开、离家恢复、手动取消、屏幕旋转、配置切换、延迟重连和清理失败。界面检查包括不同屏幕尺寸、侧栏、深浅主题、配置草稿和环境检测结果。厂商 ROM 的 Wi-Fi 输出、Root 实际授权和后台保活仍需实机确认。
 - 在支持网络命名空间、内核 WireGuard、VXLAN 和 TAP 的隔离 Linux 构建机上，以 Root 运行 `bash tests/tunnel.sh`。通过临时密钥和 BusyBox DHCP 服务检查完整连接、WG 单独运行、反复连接与断开 VXLAN、连接失败后保留 WG、隧道入口和断开清理。先运行 `bash tests/android.sh` 准备测试类后，可用 `bash tests/tunnel.sh --android` 将 Robolectric 界面接入隔离网络。测试环境不包含 Android 的 netd、SELinux 或实际家庭路由器。
-- 在同一隔离环境运行 `bash tests/routes.sh`，核对系统与普通应用的家庭 DNS 转发、链路本地 DNS 切换、物理出口计数、续租时地址与网关变化、DNS 失效、IPv6 防绕行和中断清理。需要 iproute2、iptables、util-linux 和 Python 3。
+- 在同一隔离环境运行 `bash tests/routes.sh`，核对系统与普通应用的家庭 DNS 转发、链路本地 DNS 切换、物理出口计数、续租时地址与网关变化、DNS 失效、IPv6 防绕行和中断清理。测试还模拟系统服务重启后部分规则消失、重复清理和删除失败后重试，检查其他服务的规则是否保留。需要 iproute2、iptables、util-linux 和 Python 3。
 - 在隔离 Linux 主机运行 `bash tests/hotspot.sh --local` 和 `bash tests/hotspot.sh`，检查专用热点及系统共享模式的多终端和双 DHCP 场景。用 `bash tests/tunnel.sh --hotspot` 核对桥接期间的租约、计数和异常隔离。依赖和限制见[热点实验说明](docs/hotspot-bridge.md)。
 - `bash tests/preview.sh` 在单独的构建目录生成 `net.droidlan.preview` 测试包。它校验密钥与表单，绘制自己的 Activity 视图并退出。只在测试设备安装该包，验证后卸载。
 - 以下两项为 0.8.0 之前的实机记录。2026-12-15 在 Y700 上用当时的安装包和 KernelSU 授权完成界面联调。对端为隔离的 Linux 网络命名空间，提供 WireGuard、内核 VXLAN 和 DHCP。平板从界面连接两次，均拿到 172.25.233.22/24，90 秒租约自动续租成功。平板退到后台时，平板到网关的 3 次 ping 和反向的 2 次 ping 都收到响应。另测了 3 个总长 1360 字节的 IPv4 包，全部成功。

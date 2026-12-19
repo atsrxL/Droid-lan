@@ -234,6 +234,18 @@ await_file in_guard
 finish
 echo 'STOP during IPv6 guard install, no stale rules OK'
 
+repair_session(){
+    local recovered=no
+    if [ -d "$1" ];then recovered=yes;fi
+    printf '%s\nrepair\n%s\n' "$BIN" "$mac" |sh session > recovery 2>&1 || { cat recovery;exit 1; }
+    if [ "$recovered" = yes ];then grep -qx RECOVERED recovery
+    elif grep -qx RECOVERED recovery;then exit 1;fi
+    grep -qx REPAIRED recovery
+    grep -qx CLOSED recovery
+    if grep -q '^CLEANUP_ERROR' recovery;then cat recovery;exit 1;fi
+    test ! -d "$1"
+}
+
 # Simulate a supervisor killed on the old dual-table release. A claimed
 # directory may own an old lookup, but must not flush other protocols.
 legacy="$D/session.old12345"
@@ -245,11 +257,7 @@ ip -4 route add unreachable 192.0.2.9/32 table 41982 proto 199
 ip -4 rule add pref 8844 iif lo lookup 41982
 echo '2000::/3' > "$legacy/guard6-rules"
 ip -6 rule add pref 8845 iif lo uidrange 10000-4294967294 to 2000::/3 unreachable
-printf '%s\nrepair\n%s\n' "$BIN" "$mac" |sh session > recovery 2>&1
-grep -qx REPAIRED recovery
-grep -qx CLOSED recovery
-if grep -q '^CLEANUP_ERROR' recovery;then exit 1;fi
-test ! -d "$legacy"
+repair_session "$legacy"
 ip -4 route show table 41982 |grep -q 'unreachable 192.0.2.9'
 test -z "$(ip -4 route show table 41982 proto 198)"
 no_tap
@@ -273,12 +281,85 @@ done
 touch "$legacy/DLAN4_999998" "$legacy/DLAN4_999998-jump"
 iptables -N DLAN4_999998
 iptables -I OUTPUT ! -o lo -m owner ! --uid-owner 0 -j DLAN4_999998
-printf '%s\nrepair\n%s\n' "$BIN" "$mac" |sh session > recovery 2>&1 || { cat recovery;exit 1; }
-grep -qx REPAIRED recovery
-grep -qx CLOSED recovery
-if grep -q '^CLEANUP_ERROR' recovery;then cat recovery;exit 1;fi
-test ! -d "$legacy"
+repair_session "$legacy"
 test -z "$(ip -6 route show table 41985 2>/dev/null || :)"
 no_tap
 physical_dns
 echo 'Pre-mark 0.10.0 DNS and filter cleanup, original DNS reachability restored OK'
+
+# Y700 after a framework restart in the same boot. netd already removed
+# policy rules, the scoped route and mangle OUTPUT rules. The redirect
+# still points at a dead relay and both filter jumps still reject traffic.
+orphan="$D/session.y700dead"
+orphan_markers(){
+    mkdir -m 700 "$orphan"
+    echo "999997 $(cat /proc/sys/kernel/random/boot_id)" > "$orphan/supervisor"
+    echo 41985 > "$orphan/dns4-ready"
+    echo wan0 > "$orphan/scope-device"
+    printf '%s\n' 2000::/3 64:ff9b::/96 64:ff9b:1::/48 > "$orphan/guard6-rules"
+    touch "$orphan"/{marked-dns,fixed-route,tap-lookup,dns4-udp,dns4-tcp} \
+          "$orphan"/scope-{tcp,udp,rule,route,allow,guard} "$orphan"/DLAN{4,6}_999997{,-jump}
+}
+orphan_markers
+ip link add dlwg0 type wireguard
+"$wg" set dlwg0 private-key client.key
+ip link set dlwg0 up
+cat /sys/class/net/dlwg0/ifindex > "$orphan/wg-index"
+echo 10.20.20.1/32 > "$orphan/wg-route"
+echo 198.51.100.1 > "$orphan/endpoint"
+touch "$orphan/wg-rule" "$orphan/endpoint-route"
+ip -4 route add 10.20.20.1/32 dev dlwg0 table 41980
+ip -4 route add throw 198.51.100.1/32 table 41981 proto 198
+for proto in udp tcp;do
+    iptables -t nat -I OUTPUT -p "$proto" --dport 53 ! -d 127.0.0.0/8 -m mark ! --mark 0x444c0000 -j REDIRECT --to-ports 41985
+done
+iptables -N DLAN4_999997
+iptables -A DLAN4_999997 -j REJECT
+iptables -I OUTPUT ! -o lo -j DLAN4_999997
+ip6tables -N DLAN6_999997
+ip6tables -A DLAN6_999997 -d fe80::/10 -m mark --mark 0x444c0001 -j RETURN
+ip6tables -A DLAN6_999997 -p udp --dport 53 -j REJECT
+ip6tables -I OUTPUT ! -o lo -j DLAN6_999997
+ip6tables -t mangle -I POSTROUTING ! -o lo -d fe80::/10 -m mark --mark 0x444c0001 -j DROP
+
+# Similar rules under a different mark belong to another service.
+foreign_nat=(OUTPUT -p udp --dport 53 ! -d 127.0.0.0/8 -m mark --mark 0x444c0002 -j REDIRECT --to-ports 41985)
+foreign_mark=(OUTPUT -o wan0 -d fe80::/10 -p udp --dport 53 -j MARK --set-mark 0x444c0002)
+repair_orphan(){
+    iptables -t nat -A "${foreign_nat[@]}"
+    ip6tables -t mangle -A "${foreign_mark[@]}"
+    repair_session "$orphan"
+    # The exact deletes must succeed. Then compare with the clean baseline.
+    iptables -t nat -D "${foreign_nat[@]}"
+    ip6tables -t mangle -D "${foreign_mark[@]}"
+    test ! -e /sys/class/net/dlwg0
+    test -z "$(ip -4 route show table 41980 2>/dev/null || :)"
+    scope_gone
+    no_tap
+    physical_dns
+}
+repair_orphan
+
+# A second restart can leave only the journal, including transparent DNS
+# entries. Missing kernel resources must not poison subsequent repairs.
+orphan_markers
+touch "$orphan"/dns6-{table,tcp-rule,udp-rule,return-tcp,return-udp}
+repair_orphan
+repair_orphan
+echo 'Framework restart, partial DNS/filter state, repeat repair and unrelated marks preserved OK'
+
+# A failed deletion is not evidence of absence. A real, still installed
+# redirect must keep its port and marker until the next successful repair.
+orphan_markers
+owned_nat=(OUTPUT -p udp --dport 53 ! -d 127.0.0.0/8 -m mark ! --mark 0x444c0000 -j REDIRECT --to-ports 41985)
+iptables -t nat -I "${owned_nat[@]}"
+touch deny_dns_cleanup
+if printf '%s\nrepair\n%s\n' "$BIN" "$mac" |sh session > recovery 2>&1;then exit 1;fi
+grep -q '^CLEANUP_ERROR .*udp' recovery
+if grep -Eq '^(RECOVERED|REPAIRED)$' recovery;then exit 1;fi
+iptables -t nat -C "${owned_nat[@]}"
+test -f "$orphan/dns4-udp"
+test "$(cat "$orphan/dns4-ready")" = 41985
+rm deny_dns_cleanup
+repair_orphan
+echo 'Failed deletion preserves an installed DNS redirect for the next repair OK'

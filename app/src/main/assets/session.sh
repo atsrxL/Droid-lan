@@ -62,15 +62,38 @@ owned=0
 # Keep in sync with dnsUpstreamMark in dns6.go. Android's resolver also
 # creates uid 0 sockets, so exempt only the relay's marked TAP traffic.
 dnsMark=0x444c0000
+# A framework restart can reset only some netd chains and policy rules.
+# Delete by exact specification. Accept a missing rule only after a fresh
+# check of the same rule and a successful read of its containing chain.
+xt_rule() {
+    xt=$1 table=$2 op=$3
+    shift 3
+    if [ "$op" != -D ]; then "$xt" -w 2 -t "$table" "$op" "$@"; return; fi
+    "$xt" -w 2 -t "$table" -D "$@" 2>/dev/null && return 0
+    if [ "$?" = 4 ]; then
+        "$xt" -w 1 -t "$table" -D "$@" 2>/dev/null && return 0
+    fi
+    "$xt" -w 2 -t "$table" -C "$@" 2>/dev/null && return 1
+    [ "$?" = 1 ] && "$xt" -w 2 -t "$table" -S "$1" >/dev/null 2>&1
+}
+chain_gone() {
+    chains=$(dns_filter "$1" -S) || return 1
+    # Both the chain and any jumps to it must be absent. Some backends
+    # report a missing jump target as a syntax error for -C and -D.
+    ! printf '%s\n' "$chains" | grep -Fwq -- "$2"
+}
+policy_gone() {
+    policies=$(ip "-$1" rule show) || return 1
+    # Several TCP/UDP and request/reply entries can share a priority.
+    ! printf '%s\n' "$policies" | grep "^$2:" | grep -Eq "${3:-.}"
+}
 dns_rule() {
     match="-m mark ! --mark $dnsMark"
     if [ ! -f marked-dns ]; then match="-m owner ! --uid-owner 0"; fi
-    iptables -w "${3:-2}" -t nat "$1" OUTPUT -p "$2" --dport 53 ! -d 127.0.0.0/8 $match -j REDIRECT --to-ports "$dnsPort"
+    xt_rule iptables nat "$1" OUTPUT -p "$2" --dport 53 ! -d 127.0.0.0/8 $match -j REDIRECT --to-ports "$dnsPort"
 }
 remove_dns() {
     dns_rule -D "$1" && return 0
-    # xtables returns 4 on lock contention. Retry once, never flush unrelated rules.
-    if [ "$?" = 4 ] && dns_rule -D "$1" 1; then return 0; fi
     echo "CLEANUP_ERROR 未能移除 $1 DNS 重定向（端口 $dnsPort）"
     return 1
 }
@@ -107,22 +130,27 @@ transparent_stop() {
     oldUID=
     if [ ! -f marked-dns ]; then oldUID="uidrange 1-4294967294"; fi
     for proto in tcp udp; do
+        if [ "$proto" = tcp ]; then number=6; else number=17; fi
+        protocol="ipproto ($proto|$number) "
         if [ "$1" = 6 ] && [ -f "dns6-deny-$proto" ]; then
-            if ip -6 rule del pref 8841 iif lo $oldUID ipproto "$proto" dport 53 unreachable 2>/dev/null; then
+            if ip -6 rule del pref 8841 iif lo $oldUID ipproto "$proto" dport 53 unreachable 2>/dev/null ||
+               policy_gone 6 8841 "$protocol.*dport 53 "; then
                 rm -f "dns6-deny-$proto"
             else
                 echo "CLEANUP_ERROR 未能移除 $proto IPv6 DNS 出口限制"
             fi
         fi
         if [ -f "dns$1-$proto-rule" ]; then
-            if ip "-$1" rule del pref 8840 iif lo $oldUID ipproto "$proto" dport 53 lookup 41985 2>/dev/null; then
+            if ip "-$1" rule del pref 8840 iif lo $oldUID ipproto "$proto" dport 53 lookup 41985 2>/dev/null ||
+               policy_gone "$1" 8840 "$protocol.*dport 53 "; then
                 rm -f "dns$1-$proto-rule"
             else
                 echo "CLEANUP_ERROR 未能移除 $proto IPv$1 DNS 规则"
             fi
         fi
         if [ -f "dns$1-return-$proto" ]; then
-            if ip "-$1" rule del pref 8840 iif lo oif lo ipproto "$proto" sport 53 lookup 41985 2>/dev/null; then
+            if ip "-$1" rule del pref 8840 iif lo oif lo ipproto "$proto" sport 53 lookup 41985 2>/dev/null ||
+               policy_gone "$1" 8840 "$protocol.*sport 53 "; then
                 rm -f "dns$1-return-$proto"
             else
                 echo "CLEANUP_ERROR 未能移除 $proto IPv$1 DNS 回包规则"
@@ -130,14 +158,16 @@ transparent_stop() {
         fi
     done
     if [ "$1" = 4 ] && [ -f dns4-upstream-rule ]; then
-        if ip -4 rule del pref 8839 iif lo oif "$T" fwmark "$dnsMark" lookup 41981 2>/dev/null; then
+        if ip -4 rule del pref 8839 iif lo oif "$T" fwmark "$dnsMark" lookup 41981 2>/dev/null ||
+           policy_gone 4 8839; then
             rm -f dns4-upstream-rule
         else
             echo "CLEANUP_ERROR 未能移除家庭 DNS 上游规则"
         fi
     fi
     if [ -f "dns$1-table" ]; then
-        if ip "-$1" route del local default dev lo table 41985 proto 198 2>/dev/null; then
+        if ip "-$1" route del local default dev lo table 41985 proto 198 2>/dev/null ||
+           { remaining=$(ip "-$1" route show table all proto 198) && ! printf '%s\n' "$remaining" | grep -q ' table 41985 '; }; then
             rm -f "dns$1-table"
         else
             echo "CLEANUP_ERROR 未能移除 IPv$1 DNS 路由"
@@ -229,15 +259,17 @@ dns_unprotect() {
     oldOwner=
     if [ ! -f marked-dns ]; then oldOwner="-m owner ! --uid-owner 0"; fi
     if [ -f "$chain-jump" ]; then
-        if dns_filter "$1" -D OUTPUT ! -o lo $oldOwner -j "$chain" 2>/dev/null ||
-           dns_filter "$1" -D OUTPUT ! -o lo $oldOwner -j "$chain" 2>/dev/null; then
+        if [ "$1" = 4 ]; then tool=iptables; else tool=ip6tables; fi
+        if xt_rule "$tool" filter -D OUTPUT ! -o lo $oldOwner -j "$chain" ||
+           chain_gone "$1" "$chain"; then
             rm -f "$chain-jump"
         else
             echo "CLEANUP_ERROR 未能移除 IPv$1 DNS 出口规则"
             return 1
         fi
     fi
-    if dns_filter "$1" -F "$chain" && dns_filter "$1" -X "$chain"; then
+    if { dns_filter "$1" -F "$chain" 2>/dev/null && dns_filter "$1" -X "$chain" 2>/dev/null; } ||
+       chain_gone "$1" "$chain"; then
         rm -f "$chain"
     else
         echo "CLEANUP_ERROR 未能清理 IPv$1 DNS 过滤链"
@@ -253,41 +285,42 @@ dns6_block() {
 # OUTPUT can still report the pre-MARK interface. Permit the marked
 # lookup only with a final egress check on the actual output interface.
 scope_guard() {
-    ip6tables -w 2 -t mangle "$1" POSTROUTING ! -o lo -d fe80::/10 -m mark --mark 0x444c0001 -j DROP
+    xt_rule ip6tables mangle "$1" POSTROUTING ! -o lo -d fe80::/10 -m mark --mark 0x444c0001 -j DROP
 }
 scope_allow() {
-    dns_filter 6 "$1" "DLAN6_${sessionPid:-$$}" -d fe80::/10 -m mark --mark 0x444c0001 -j RETURN
+    xt_rule ip6tables filter "$1" "DLAN6_${sessionPid:-$$}" -d fe80::/10 -m mark --mark 0x444c0001 -j RETURN
 }
 scope_mark() {
-    ip6tables -w 2 -t mangle "$1" OUTPUT -o "$scopeDev" -d fe80::/10 -p "$2" --dport 53 -j MARK --set-mark 0x444c0001
+    xt_rule ip6tables mangle "$1" OUTPUT -o "$scopeDev" -d fe80::/10 -p "$2" --dport 53 -j MARK --set-mark 0x444c0001
 }
 scope_stop() {
     if [ -f scope-device ]; then
         read -r scopeDev < scope-device || return 1
         for proto in tcp udp; do
             [ -f "scope-$proto" ] || continue
-            if scope_mark -D "$proto" 2>/dev/null || scope_mark -D "$proto" 2>/dev/null; then
+            if scope_mark -D "$proto"; then
                 rm -f "scope-$proto"
             else
                 echo "CLEANUP_ERROR 未能移除链路本地 DNS 标记"
             fi
         done
         if [ -f scope-allow ]; then
-            if scope_allow -D 2>/dev/null || scope_allow -D 2>/dev/null || [ ! -f "DLAN6_${sessionPid:-$$}" ]; then
+            if scope_allow -D || chain_gone 6 "DLAN6_${sessionPid:-$$}"; then
                 rm -f scope-allow
             else
                 echo "CLEANUP_ERROR 未能移除链路本地 DNS 放行规则"
             fi
         fi
         if [ -f scope-guard ] && [ ! -f scope-allow ]; then
-            if scope_guard -D 2>/dev/null || scope_guard -D 2>/dev/null; then
+            if scope_guard -D; then
                 rm -f scope-guard
             else
                 echo "CLEANUP_ERROR 未能移除链路本地 DNS 出口限制"
             fi
         fi
         if [ -f scope-rule ]; then
-            if ip -6 rule del pref 8838 iif lo fwmark 0x444c0001 lookup 41986 2>/dev/null; then
+            if ip -6 rule del pref 8838 iif lo fwmark 0x444c0001 lookup 41986 2>/dev/null ||
+               policy_gone 6 8838 'lookup 41986'; then
                 rm -f scope-rule
             else
                 echo "CLEANUP_ERROR 未能移除链路本地 DNS 规则"
@@ -573,6 +606,7 @@ done
 while read -r previous; do
     echo "STEP 正在清理上次中断的连接"
     recover_session "$previous" || fail "旧连接未能清理，请关闭热点并查看日志"
+    echo RECOVERED
     echo "LOG 已清理 Droid LAN 中断会话"
 done < stale
 # 0.9.11 and earlier could lose the APK path before --hotspot-clean.

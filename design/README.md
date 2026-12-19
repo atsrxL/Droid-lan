@@ -3,7 +3,7 @@
 This folder holds designs shown on the Design canvas in Paseo. The user looks at them there,
 points at elements and writes comments, and asks you to revise.
 
-## Droid LAN · 0.10.1-experimental (versionCode 29)
+## Droid LAN · 0.10.2-experimental (versionCode 30)
 
 The [three artboards](droid-lan-home/design.json) use offline examples. Each page starts in a different network state.
 

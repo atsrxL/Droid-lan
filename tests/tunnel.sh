@@ -127,6 +127,7 @@ case " $* " in
     *" -t nat "*)
         case " $* " in
             *" -D "*)
+                if [ -f "$TEST_DIR/deny_dns_cleanup" ]; then exit 1; fi
                 if [ ! -f "$TEST_DIR/contended" ]; then
                     touch "$TEST_DIR/contended"
                     exit 4

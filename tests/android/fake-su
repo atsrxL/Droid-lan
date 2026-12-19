@@ -52,6 +52,10 @@ esac
 read -r mode
 if [ "$mode" = repair ]; then
     read -r mac
+    if [ -f "$DROIDLAN_TEST_SSID_FILE.repair" ];then
+        cat "$DROIDLAN_TEST_SSID_FILE.repair"
+        exit 0
+    fi
     echo REPAIRED
     echo CLOSED
     exit 0

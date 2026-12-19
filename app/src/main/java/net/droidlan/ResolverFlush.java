@@ -3,6 +3,7 @@ package net.droidlan;
 import android.content.Context;
 import android.net.ConnectivityManager;
 import android.net.Network;
+import android.net.NetworkCapabilities;
 import android.os.Handler;
 import android.os.IBinder;
 import android.os.Looper;
@@ -69,17 +70,35 @@ public final class ResolverFlush {
         finally{if(p!=null&&p.isAlive())p.destroy();}
         return "系统未确认刷新，接口可能不可用或权限不足";
     }
+    static void afterRepair(Context ctx){
+        request(ctx,"已清理中断会话的网络规则",true);
+    }
     // Called on the main thread only after a lease change or teardown.
     static void request(Context ctx,String local){
+        request(ctx,local,false);
+    }
+    private static void request(Context ctx,String local,boolean recheck){
         int request=++generation;
         String apk=ctx.getApplicationInfo().sourceDir;
-        Network network=ctx.getSystemService(ConnectivityManager.class).getActiveNetwork();
+        ConnectivityManager cm=ctx.getSystemService(ConnectivityManager.class);
+        Network network=cm.getActiveNetwork();
         String id=network==null?"":network.toString();
         new Thread(()->{
             String status=system(apk,id);
             new Handler(Looper.getMainLooper()).post(()->{
                 if(request!=generation)return;
                 TunnelService.log(local+"。"+status+"。");
+                if(!recheck||network==null||TunnelService.busy)return;
+                try{
+                    if(!network.equals(cm.getActiveNetwork()))return;
+                    NetworkCapabilities caps=cm.getNetworkCapabilities(network);
+                    if(caps!=null&&caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+                            &&caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)
+                            &&!caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED))
+                        cm.reportNetworkConnectivity(network,true);
+                }catch(RuntimeException unavailable){
+                    TunnelService.log("无法请求系统重新验证当前网络");
+                }
             });
         },"resolver-flush").start();
     }

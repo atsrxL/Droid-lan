@@ -622,6 +622,41 @@ public final class LiveSettingsTest {
         start(96);call(RECONNECT);waitFor(()->!busy);
         assertTrue(fault.contains("未确认旧连接"));assertEquals(1,logs().split("fixture ",-1).length-1);
     }
+    @Test public void foregroundRepairsInterruptedSessionWithoutResolvingOrReconnecting()throws Exception{
+        start(96);
+        assertTrue(Profile.index(a).getBoolean(CLEANUP_PENDING,false));
+        ui.recreate();a=ui.get();
+        assertNull(shadowOf(a.getApplication()).peekNextStartedService());
+        call(STOP);waitFor(()->!busy);
+        assertTrue(Profile.index(a).getBoolean(CLEANUP_PENDING,false));
+        p.v[0]="unresolvable.invalid";p.save();
+        signal("repair","RECOVERED\nREPAIRED\nCLOSED\n");
+        ui.recreate();a=ui.get();
+        deliver(REPAIR);waitFor(()->!busy&&logs().contains("已清理中断会话的网络规则"));
+        assertEquals("",fault);assertFalse(waiting||wgReady);
+        assertFalse(Profile.index(a).getBoolean(CLEANUP_PENDING,true));
+        assertEquals(1,logs().split("fixture ",-1).length-1);
+        ui.recreate();a=ui.get();
+        assertNull(shadowOf(a.getApplication()).peekNextStartedService());
+    }
+    @Test public void repairMustConfirmCleanupBeforeClearingPendingState()throws Exception{
+        start(97);call(STOP);waitFor(()->!busy);
+        assertTrue(Profile.index(a).getBoolean(CLEANUP_PENDING,false));
+        signal("repair","RECOVERED\nREPAIRED\n");
+        ui.recreate();a=ui.get();
+        deliver(REPAIR);waitFor(()->!busy);
+        assertTrue(fault,fault.contains("未确认残留"));
+        assertTrue(checkResult.isEmpty());
+        assertTrue(Profile.index(a).getBoolean(CLEANUP_PENDING,false));
+        signal("repair","RECOVERED\nREPAIRED\nCLEANUP_ERROR 清理失败\nCLOSED\n");
+        call(REPAIR);waitFor(()->!busy);
+        assertEquals("清理失败",fault);assertTrue(checkResult.isEmpty());
+        assertTrue(Profile.index(a).getBoolean(CLEANUP_PENDING,false));
+        signal("repair","REPAIRED\nCLOSED\n");
+        call(REPAIR);waitFor(()->!busy);
+        assertEquals("",fault);assertFalse(Profile.index(a).getBoolean(CLEANUP_PENDING,true));
+        assertFalse(logs().contains("已清理中断会话的网络规则"));
+    }
     @Test public void cleanupErrorPreventsOverlap()throws Exception{
         start(97);call(RECONNECT);waitFor(()->!busy);
         assertEquals("旧隧道未清理",fault);assertEquals(1,logs().split("fixture ",-1).length-1);

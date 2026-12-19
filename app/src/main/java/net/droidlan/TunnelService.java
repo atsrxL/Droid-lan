@@ -52,6 +52,7 @@ public final class TunnelService extends Service {
     private final Runnable resume=this::resumeIfReady;
     private static final int ID=81;
     static final String CHANNEL="tunnel";
+    static final String CLEANUP_PENDING="cleanupPending";
     static void update(){
         main.post(()->{ Runnable task=listener; if(task!=null) task.run(); });
     }
@@ -102,6 +103,25 @@ public final class TunnelService extends Service {
         if(Profile.ipv4(target.v[0])&&Profile.contains(Profile.network(target,context),target.v[0]))
             return "公网入口与 WireGuard 网段冲突。";
         return "";
+    }
+    // A system_server restart can kill the root shell without rebooting the
+    // kernel. Repair before home detection or endpoint DNS can skip a start.
+    static void repairIfInterrupted(Context context,Profile profile){
+        if(busy||LocalApService.session()!=null)return;
+        SharedPreferences state=Profile.index(context);
+        if(!state.getBoolean(CLEANUP_PENDING,false)){
+            // Older APKs had no marker. An old lease and a visible WG link
+            // justify a check. Only the root supervisor can prove ownership.
+            if(state.contains(CLEANUP_PENDING)||!profile.prefs.contains("lastSubnet"))return;
+            try{
+                if(java.net.NetworkInterface.getByName("dlwg0")==null)return;
+            }catch(java.net.SocketException|SecurityException inaccessible){return;}
+            state.edit().putBoolean(CLEANUP_PENDING,true).apply();
+        }
+        try{send(context,REPAIR);}
+        catch(IllegalStateException|SecurityException blocked){
+            log("无法启动自动清理，请在环境检测中清理隧道残留");
+        }
     }
     static void send(Context context,String action){
         Intent i=new Intent(context,TunnelService.class).setAction(action);
@@ -439,7 +459,7 @@ public final class TunnelService extends Service {
     private void runTunnel(Profile config,String network,String owner,boolean standalone,String scope){
         String error="无法启动 Root，请在 KernelSU 授权 Droid LAN";
         String cleanupError="";
-        boolean completed=false,closed=false,started=false;
+        boolean completed=false,closed=false,started=false,recovered=false,repaired=false;
         PowerManager.WakeLock setup=getSystemService(PowerManager.class)
                 .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK,"DroidLAN:setup");
         setup.setReferenceCounted(false);
@@ -476,6 +496,11 @@ public final class TunnelService extends Service {
             if(repairing)fields=getApplicationInfo().nativeLibraryDir+"\nrepair\n"+config.mac()+"\n";
             if(!checking) fields+=args+"\n"+key+"\n";
             if(!checking&&!scope.equals("-"))fields+="SCOPE "+scope+"\n";
+            // The worker must persist this before the supervisor can change
+            // any interface, even if the app never reads the first reply.
+            if(!checking&&!Profile.index(this).edit().putBoolean(CLEANUP_PENDING,true).commit()){
+                fault="无法记录隧道清理状态，已取消连接";return;
+            }
             input.write(fields.getBytes("UTF-8"));
             input.flush();
             fields=null; key=null;
@@ -541,10 +566,9 @@ public final class TunnelService extends Service {
                     if(line.startsWith("LOG ")) log(line.substring(4));
                     if(line.startsWith("ERROR ")) fault=line.substring(6);
                     if(line.startsWith("STEP ")){error="隧道意外结束";step(line.substring(5));}
-                    if(line.equals("REPAIRED")){
-                        checkResult="残留检查完成，隧道接口可用";completed=true;step(checkResult);
-                    }
-                    if(line.equals("CHECKED")){
+                    if(line.equals("RECOVERED"))recovered=true;
+                    if(line.equals("REPAIRED"))repaired=true;
+                    if(checking&&!repairing&&line.equals("CHECKED")){
                         checkResult="设备环境正常";completed=true;step(checkResult);
                     }
                     if(line.startsWith("DNS6 ")){dns6=line.substring(5);update();}
@@ -589,7 +613,12 @@ public final class TunnelService extends Service {
                     }
                 }
             }
-            p.waitFor();
+            int exit=p.waitFor();
+            if(repairing&&repaired&&!cancelled&&fault.isEmpty()&&cleanupError.isEmpty()){
+                if(closed&&exit==0){
+                    checkResult="残留检查完成，隧道接口可用";completed=true;step(checkResult);
+                }else fault="未确认残留已清理，请重试";
+            }
         }catch(Exception ignored){
             // Do not log exceptions containing subprocess input or key material.
         }finally{
@@ -609,9 +638,12 @@ public final class TunnelService extends Service {
                 fault="未确认旧连接已清理，请检查日志后重新连接";log(fault);
             }
             else if(!completed && fault.isEmpty())log("已断开");
-            boolean confirmed=closed;
+            boolean confirmed=closed&&cleanupError.isEmpty()&&(checking?repairing&&completed:started);
+            if(confirmed)Profile.index(this).edit().putBoolean(CLEANUP_PENDING,false).commit();
+            boolean refresh=repairing&&completed&&recovered;
             main.post(()->{
-                if(!address.isEmpty())ResolverFlush.request(this,confirmed?"Droid LAN 已结束本次 DNS 会话":"未确认 Droid LAN 会话清理结果");
+                if(refresh)ResolverFlush.afterRepair(this);
+                else if(!address.isEmpty())ResolverFlush.request(this,confirmed?"Droid LAN 已结束本次 DNS 会话":"未确认 Droid LAN 会话清理结果");
                 running=false;lease=LeaseInfo.EMPTY;hotspotReport="";dns6=ipv6=dnsWarning="";address="";subnet="";
                 LocalApService.Session s=LocalApService.session();
                 if(s!=null&&s.awaitingReady(config.id)){
