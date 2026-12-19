@@ -19,20 +19,12 @@ final class ProfileArchive {
     }
     static synchronized void create(Context ctx,String name,Profile copy)throws Exception{
         if(!Profile.validName(name)||named(ctx,name))throw new IllegalArgumentException();
-        if(copy!=null&&(!Profile.validRouteMode(copy.routeMode)||!copy.validDns()))throw new IllegalArgumentException();
         Profile p=Profile.fresh(ctx);
         try{
             p.name(name);
             if(copy==null)p.generate();
             else{
                 System.arraycopy(copy.v,0,p.v,0,8);
-                p.routeMode=copy.routeMode;
-                p.dnsMode=copy.dnsMode;p.customDns=copy.customDns;p.customViaHome=copy.customViaHome;
-                p.allLan=copy.allLan;
-                p.mdns=copy.mdns;
-                p.ssdp=copy.ssdp;
-                p.broadcast=copy.broadcast;
-                p.multicast=copy.multicast;
                 p.home=copy.home;
                 p.homeEnabled=copy.homeEnabled;
                 p.resumeAway=copy.resumeAway;
@@ -82,18 +74,10 @@ final class ProfileArchive {
         JSONArray list=new JSONArray();
         for(String id:ids){
             Profile p=new Profile(ctx,id);
-            if(!Profile.validRouteMode(p.routeMode)||!p.validDns())throw new IllegalStateException();
-            JSONObject wg=new JSONObject(), vx=new JSONObject(), routing=new JSONObject();
+            JSONObject wg=new JSONObject(), vx=new JSONObject();
             for(int i=0;i<8;i++)(i<5?wg:vx).put(NAMES[i],p.v[i]);
-            routing.put("routeMode",p.routeMode)
-                    .put("dnsMode",p.dnsMode).put("customDns",p.customDns).put("customViaHome",p.customViaHome)
-                    .put("allLan",p.allLan)
-                    .put("mdns",p.mdns)
-                    .put("ssdp",p.ssdp)
-                    .put("broadcast",p.broadcast)
-                    .put("multicast",p.multicast);
             JSONObject item=new JSONObject().put("name",p.name()).put("wireguard",wg)
-                    .put("vxlan",vx).put("routing",routing).put("routerOS",wizard(p.wizard(ctx),full));
+                    .put("vxlan",vx).put("routerOS",wizard(p.wizard(ctx),full));
             if(full){
                 if(p.home!=null)item.put("homeWifi",p.home.json().put("enabled",p.homeEnabled)
                         .put("resumeAway",p.resumeAway));
@@ -118,40 +102,6 @@ final class ProfileArchive {
         Object v=obj.get(key);
         if(!(v instanceof Boolean))throw new IllegalArgumentException();
         return (Boolean)v;
-    }
-    private static void applyRouting(Profile p,JSONObject item,JSONObject vx)throws JSONException{
-        boolean hasDiscovery=vx.has("discovery");
-        boolean legacyDiscovery=hasDiscovery&&bool(vx,"discovery");
-        if(item.has("routing")){
-            Object raw=item.get("routing");
-            if(!(raw instanceof JSONObject))throw new IllegalArgumentException();
-            JSONObject routing=(JSONObject)raw;
-            String mode=str(routing,"routeMode");
-            if(!Profile.validRouteMode(mode))throw new IllegalArgumentException();
-            p.routeMode=mode;
-            p.allLan=bool(routing,"allLan");
-            p.mdns=bool(routing,"mdns");
-            p.ssdp=bool(routing,"ssdp");
-            p.broadcast=bool(routing,"broadcast");
-            p.multicast=bool(routing,"multicast");
-            if(routing.has("dnsMode")){
-                p.dnsMode=str(routing,"dnsMode");
-                p.customDns=str(routing,"customDns");
-                p.customViaHome=bool(routing,"customViaHome");
-                if(routing.length()!=9||!p.validDns())throw new IllegalArgumentException();
-            }else{
-                p.dnsMode=routing.has("smartDns")&&bool(routing,"smartDns")?"smart":"follow";
-                if(routing.length()!=(routing.has("smartDns")?7:6))throw new IllegalArgumentException();
-            }
-        }else{
-            if(!hasDiscovery)throw new IllegalArgumentException();
-            p.routeMode=Profile.ROUTE_HOME;
-            p.allLan=false;
-            p.mdns=legacyDiscovery;
-            p.ssdp=legacyDiscovery;
-            p.broadcast=false;
-            p.multicast=false;
-        }
     }
     private static String unique(Set<String> used,String name){
         if(!Profile.validName(name))throw new IllegalArgumentException();
@@ -210,7 +160,6 @@ final class ProfileArchive {
                 Profile p=Profile.fresh(ctx);staged.add(p);
                 p.name(unique(used,str(item,"name")));
                 for(int k=0;k<8;k++)p.v[k]=str(k<5?wg:vx,NAMES[k]);
-                applyRouting(p,item,vx);
                 if(item.has("homeWifi")){
                     if(!full)throw new IllegalArgumentException("home Wi-Fi requires encrypted backup");
                     JSONObject wifi=item.getJSONObject("homeWifi");

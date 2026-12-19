@@ -31,7 +31,7 @@ final class HomeWatch {
     private Link last;
     State state=State.OFF;
     boolean internet;
-    String address="",network="",upstream="";
+    String address="",network="";
     // Cleared whenever the monitored link changes. Only expose the latest completed match.
     HomeNetwork observed;
     static String warning(State value){
@@ -90,7 +90,6 @@ final class HomeWatch {
         wifiChanged=false;
         int ticket=++serial;
         selection=id;last=link;internet=link.online;address=link.address;network=link.network;
-        upstream=link.upstream;
         Profile p=new Profile(app,id);
         HomeNetwork saved=p.homeEnabled?p.home:null;
         String tunnel=TunnelService.subnet;
@@ -120,10 +119,9 @@ final class HomeWatch {
     private static final class Link {
         Network wifi,active;
         boolean online;
-        String address="",network="",upstream="";
+        String address="",network="";
         boolean same(Link other){
             return other!=null&&Objects.equals(wifi,other.wifi)&&Objects.equals(active,other.active)&&online==other.online
-                    &&upstream.equals(other.upstream)
                     &&network.equals(other.network)&&address.equals(other.address);
         }
     }
@@ -131,8 +129,6 @@ final class HomeWatch {
         Link result=new Link();
         Network active=cm.getActiveNetwork();
         result.active=active;
-        LinkProperties uplink=cm.getLinkProperties(active);
-        if(uplink!=null)result.upstream=active+"|"+uplink.getInterfaceName()+"|"+uplink.getDnsServers();
         NetworkCapabilities caps=cm.getNetworkCapabilities(active);
         result.online=caps!=null&&caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED);
         // A local-only Wi-Fi can still own the home subnet while cellular is the default.

@@ -3,9 +3,14 @@ package net.droidlan;
 import android.app.AlertDialog;
 import android.content.Context;
 import android.content.Intent;
+import android.content.pm.PackageManager;
+import android.net.ConnectivityManager;
+import android.net.NetworkCapabilities;
+import android.net.NetworkInfo;
 import android.net.wifi.SoftApConfiguration;
 import android.net.wifi.WifiManager;
 import android.os.Looper;
+import android.telephony.TelephonyManager;
 import android.view.WindowManager;
 import android.view.View;
 import android.widget.CompoundButton;
@@ -26,10 +31,12 @@ import org.robolectric.*;
 import org.robolectric.android.controller.*;
 import org.robolectric.annotation.Config;
 import org.robolectric.shadows.ShadowAlertDialog;
+import org.robolectric.shadows.ShadowNetworkCapabilities;
+import org.robolectric.shadows.ShadowNetworkInfo;
 import static org.junit.Assert.*;
 import static android.net.wifi.SoftApConfiguration.*;
 import static org.robolectric.Shadows.shadowOf;
-import static net.droidlan.TrafficUiTest.*;
+import static net.droidlan.UiTestSupport.*;
 
 /** The API 35 test runtime never operates a radio. Reproduce Android callbacks explicitly. */
 @RunWith(RobolectricTestRunner.class)
@@ -45,6 +52,7 @@ public class LocalApTest {
     private LocalApService.Config config;
     @Before public void setup(){
         context=RuntimeEnvironment.getApplication();
+        dataHardware(true);
         Profile p=new Profile(context);
         p.prefs.edit().putString("public","test-public").commit();
         config=new LocalApService.Config("小屋;5G,\\:","pass,;:123\\\"",SoftApConfiguration.BAND_5GHZ);
@@ -52,6 +60,59 @@ public class LocalApTest {
     @After public void end(){
         if(service!=null)service.destroy();
         LocalApService.stop(context);LocalApService.failure="";
+    }
+    private void assertNoHotspot(MainActivity a){
+        for(String label:new String[]{"热点桥接","创建专用热点","启用热点桥接","热点桥接预检","关联终端"})
+            assertNull(label,find(a.getWindow().getDecorView(),label));
+    }
+    @Test public void noDataHardwareIgnoresSavedBridgeAndNotification(){
+        // A voice feature and old per-device consent must not stand in for mobile data hardware.
+        shadowOf(context.getPackageManager()).setSystemFeature(PackageManager.FEATURE_TELEPHONY,true);
+        dataHardware(false);
+        new Profile(context).prefs.edit().putBoolean("hotspot",true).putBoolean("localBridge",true).commit();
+        Profile p=new Profile(context);
+        assertFalse(p.hotspot);assertFalse(p.localBridge);
+        assertFalse(p.saveBridge(true,false));assertFalse(p.saveBridge(true,true));
+        Intent open=new Intent(context,MainActivity.class).setAction(LocalApService.OPEN);
+        try(ActivityController<MainActivity> ui=Robolectric.buildActivity(MainActivity.class,open).setup()){
+            MainActivity a=ui.get();
+            assertNoHotspot(a);view(a,"连接路径");
+            view(a,"配置").performClick();view(a,"家庭网络识别");assertNoHotspot(a);
+            a.onNewIntent(open);assertNoHotspot(a);
+            ui.recreate();assertNoHotspot(ui.get());
+            LocalApService.enqueue(ui.get(),config,true);
+            assertNull(LocalApService.session());
+            assertNull(shadowOf(RuntimeEnvironment.getApplication()).peekNextStartedService());
+        }
+    }
+    @Test public void restoredHotspotPageFallsBackToDashboardWithoutDataHardware(){
+        try(ActivityController<MainActivity> ui=Robolectric.buildActivity(MainActivity.class).setup()){
+            view(ui.get(),"热点桥接").performClick();view(ui.get(),"热点桥接预检");
+            dataHardware(false);
+            ui.recreate();
+            assertNoHotspot(ui.get());view(ui.get(),"连接路径");
+        }
+    }
+    @Test public void cellularDeviceShowsHotspotOnWifiWithNoSim(){
+        TelephonyManager phone=context.getSystemService(TelephonyManager.class);
+        shadowOf(phone).setSimState(TelephonyManager.SIM_STATE_ABSENT);
+        ConnectivityManager cm=context.getSystemService(ConnectivityManager.class);
+        shadowOf(cm).setActiveNetworkInfo(ShadowNetworkInfo.newInstance(NetworkInfo.DetailedState.CONNECTED,
+                ConnectivityManager.TYPE_WIFI,0,true,true));
+        NetworkCapabilities wifi=ShadowNetworkCapabilities.newInstance();
+        shadowOf(wifi).addTransportType(NetworkCapabilities.TRANSPORT_WIFI);
+        shadowOf(cm).setNetworkCapabilities(cm.getActiveNetwork(),wifi);
+        assertEquals(TelephonyManager.SIM_STATE_ABSENT,phone.getSimState());
+        assertTrue(cm.getNetworkCapabilities(cm.getActiveNetwork()).hasTransport(NetworkCapabilities.TRANSPORT_WIFI));
+        try(ActivityController<MainActivity> ui=Robolectric.buildActivity(MainActivity.class).setup()){
+            MainActivity a=ui.get();
+            assertTrue(view(a,"热点桥接").performClick());
+            view(a,"创建专用热点");view(a,"启用热点桥接");view(a,"热点桥接预检");
+            a.onBackPressed();view(a,"连接路径");
+            a.onNewIntent(new Intent(context,MainActivity.class).setAction(LocalApService.OPEN));
+            view(a,"热点桥接预检");
+            assertNull(LocalApService.session());
+        }
     }
     private LocalApService.Session start(){
         LocalApService.enqueue(context,config,false);
@@ -201,6 +262,8 @@ public class LocalApTest {
                 Thread.sleep(15);shadowOf(Looper.getMainLooper()).idle();
             }
             view(a,"192.168.44.3");view(a,"关联终端 · 1");
+            view(a,"无线流量   ↑ "+android.text.format.Formatter.formatShortFileSize(a,123)
+                    +"    ↓ "+android.text.format.Formatter.formatShortFileSize(a,399));
             assertFalse(TunnelService.logs().contains(config.password));
             ui.recreate();a=ui.get();view(a,"运行中");
             assertNull(find(a.getWindow().getDecorView(),"192.168.44.3"));

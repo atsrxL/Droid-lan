@@ -49,6 +49,7 @@ final class HomePanel {
         retry=a.text("",13,ui.action,true);a.pad(retry,5,12);
         a.click(retry,()->{
             if(waiting)a.service(STOP);
+            else if(wgOnly())a.confirmDisconnect();
             else if(busy&&!checking)a.toggle();
             else watch.refresh();
         });
@@ -146,7 +147,7 @@ final class HomePanel {
         status.setBackground(a.bg(home?ui.mint:warning?ui.amber:ui.tint,9,0));
         lock.setVisibility(checking||waiting||watch.state==HomeNetwork.State.UNKNOWN?View.VISIBLE:View.GONE);
         hint.setText(waiting?"已安排本次离家恢复":checking?"正在检测环境":"未能核实家庭 Wi-Fi");
-        retry.setText(waiting?"取消恢复":busy?(address.isEmpty()?"取消":"断开连接"):"重新检测");
+        retry.setText(waiting?"取消恢复":busy?(address.isEmpty()&&!wgOnly()?"取消":"断开连接"):"重新检测");
         retry.setVisibility(checking?View.GONE:View.VISIBLE);
     }
 }

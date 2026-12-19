@@ -86,7 +86,7 @@ public class LocalApService extends Service {
         enqueue(context,config,autoBridge);
     }
     static void enqueue(Context context,Config config,boolean autoBridge){
-        if(current!=null)return;
+        if(!Profile.hasCellular(context)||current!=null)return;
         if(!config.problem().isEmpty()){failure=config.problem();changed();return;}
         Profile p=new Profile(context);
         Profile live=TunnelService.effective(p);
@@ -280,7 +280,7 @@ public class LocalApService extends Service {
     }
     @Override public IBinder onBind(Intent intent){return null;}
     @Override public int onStartCommand(Intent intent,int flags,int id){
-        if(current==null||intent==null||STOP.equals(intent.getAction())){
+        if(!Profile.hasCellular(this)||current==null||intent==null||STOP.equals(intent.getAction())){
             if(current==null&&intent!=null&&!STOP.equals(intent.getAction())){
                 foreground("已取消创建专用热点");
                 stopForeground(STOP_FOREGROUND_REMOVE);

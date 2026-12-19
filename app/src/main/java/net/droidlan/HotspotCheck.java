@@ -24,6 +24,7 @@ final class HotspotCheck {
         return read(a,clients,clients?"":LocalApService.ownerId());
     }
     private static JSONObject read(Context a,boolean clients,String owner){
+        if(!Profile.hasCellular(a))return null;
         Process proc=null;
         try{
             boolean local=!clients&&!owner.isEmpty();

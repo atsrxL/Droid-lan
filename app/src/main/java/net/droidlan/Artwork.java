@@ -69,9 +69,6 @@ final class Artwork extends View {
                 c.drawArc(3,3,21,21,179,315,false,pen);shape(c,2,6,2,12,8,12);shape(c,12,7,12,12,16,14);break;
             case "info":
                 c.drawCircle(12,12,9,pen);shape(c,12,11,12,16);fill(ink);c.drawCircle(12,7.6f,1.2f,pen);break;
-            case "branch":
-                c.drawCircle(5,5,2,pen);c.drawCircle(19,5,2,pen);c.drawCircle(5,19,2,pen);
-                shape(c,5,7,5,17);shape(c,5,16,10,12,15,12,19,9,19,7);break;
             case "network":
                 fill(ink);c.drawCircle(12,10,2,pen);stroke(ink,1.7f);shape(c,9,21,12,11,15,21);
                 for(int r:new int[]{6,10}){c.drawArc(12-r,10-r,12+r,10+r,138,84,false,pen);c.drawArc(12-r,10-r,12+r,10+r,-42,84,false,pen);}break;
@@ -113,11 +110,6 @@ final class Artwork extends View {
             case "settings":
                 shape(c,3,7,7,7);shape(c,13,7,21,7);shape(c,3,17,12,17);shape(c,18,17,21,17);
                 c.drawCircle(10,7,3,pen);c.drawCircle(15,17,3,pen);break;
-            case "traffic":
-                c.drawCircle(5,19,2,pen);shape(c,5,17,5,11);c.drawArc(5,6,15,16,180,90,false,pen);shape(c,10,6,20,6);shape(c,16,2,20,6,16,10);
-                shape(c,5,11,10,16,20,16);shape(c,16,12,20,16,16,20);break;
-            case "search":
-                c.drawCircle(10,10,7,pen);shape(c,15,15,21,21);break;
             case "logs":
                 c.drawRoundRect(4,3,20,21,3,3,pen);shape(c,8,8,16,8);shape(c,8,12,16,12);shape(c,8,16,13,16);break;
             case "check":

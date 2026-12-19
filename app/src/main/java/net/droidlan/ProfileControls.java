@@ -78,7 +78,7 @@ final class ProfileControls {
         Sheet sheet=a.sheet("切换配置");
         LinearLayout p=sheet.body;
         AlertDialog dialog=sheet.dialog;
-        if(locked&&!TunnelService.checking)sheet.note("wg","选择其他配置后可应用并重连。当前配置的分流可直接修改。",a.ui.sub,a.ui.tint);
+        if(locked&&!TunnelService.checking)sheet.note("wg","选择其他配置后可应用并重连。",a.ui.sub,a.ui.tint);
         for(String id:ids){
             Profile item=new Profile(a,id);
             boolean selected=id.equals(active);
@@ -92,16 +92,15 @@ final class ProfileControls {
             a.click(r,()->{
                 dialog.dismiss();
                 if(selected)return;
-                if(TunnelService.restarting){a.toast("正在应用配置，请稍候");return;}
+                if(TunnelService.restarting||TunnelService.changingLayer){a.toast("正在应用配置，请稍候");return;}
                 if(!TunnelService.busy||TunnelService.checking){
                     Profile.publish(a,ids,id);a.reloadProfile();return;
                 }
 
                 Sheet confirm=a.sheet("切换到「"+item.name()+"」？");
                 confirm.paragraph(TunnelService.waiting?"将取消上一个配置的离家恢复，按新配置重新判断家庭网络。":
-                        "将释放当前 DHCP 地址，使用新配置重新连接。");
+                        TunnelService.wgOnly()?"将使用新配置重新连接 WireGuard。":"将释放当前 DHCP 地址，使用新配置重新连接。");
                 confirm.field("本机隧道 IP",item.v[3]);confirm.field("VXLAN VNI",item.v[5]);
-                confirm.field("公网分流",RoutingPanel.modeName(item));
                 if(TunnelService.bridging()){
                     confirm.field("新连接","仅本机隧道");
                     confirm.paragraph(TunnelService.effective(current).localBridge?
@@ -109,7 +108,7 @@ final class ProfileControls {
                 }
                 confirm.actions("取消",()->{},"应用并重连",()->{
                     if(TunnelService.busy&&!a.canApply(item))return;
-                    if(!active.equals(Profile.selected(a))||TunnelService.restarting)return;
+                    if(!active.equals(Profile.selected(a))||TunnelService.restarting||TunnelService.changingLayer)return;
                     Profile.publish(a,ids,id);
                     if(TunnelService.busy&&!TunnelService.checking)a.service(TunnelService.RECONNECT);
                     a.reloadProfile();
@@ -120,7 +119,7 @@ final class ProfileControls {
         }
         sheet.field("本机隧道 IP",current.v[3]);sheet.field("路由器隧道 IP",current.v[4]);
         sheet.field("VXLAN VNI",current.v[5]);
-        sheet.actions("分流设置",()->a.navigate(3),"隧道配置",()->a.openSettings(),false);
+        sheet.actions("连接设置",()->a.navigate(3),"隧道配置",()->a.openSettings(),false);
         if(locked){show(dialog,null);return;}
         a.gap(p,16);a.line(p);a.gap(p,15);
         buttons(p,"新建配置",()->name(null,false),"复制当前",()->name(current,true),dialog);

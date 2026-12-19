@@ -16,21 +16,29 @@ read -r mode
 wg=$dir/libwg.so
 vx=$dir/libvxlan.so
 routebin=$dir/libdroute.so
-[ -x "$wg" ] && [ -x "$vx" ] && [ -x "$routebin" ] || fail "无法访问安装包的 arm64 工具"
-[ -c /dev/tun ] || [ -c /dev/net/tun ] || fail "设备缺少 TUN/TAP"
-"$B" --list | grep -qx udhcpc || fail "缺少 udhcpc"
-"$wg" --version >/dev/null && "$vx" --selftest >/dev/null || fail "原生组件自检失败"
-echo "LOG Root · TAP · udhcpc · ARM64 自检通过"
+[ -x "$wg" ] && [ -x "$routebin" ] && "$wg" --version >/dev/null || fail "无法访问 WireGuard 或会话工具"
+echo "LOG Root · WireGuard 自检通过"
+check_vx_tools() {
+    issue="设备缺少 TUN/TAP"
+    [ -c /dev/tun ] || [ -c /dev/net/tun ] || return 1
+    issue="缺少 udhcpc"
+    "$B" --list | grep -qx udhcpc || return 1
+    issue="VXLAN 原生组件自检失败"
+    [ -x "$vx" ] && "$vx" --selftest >/dev/null || return 1
+    echo "LOG VXLAN · udhcpc 自检通过"
+}
 if [ "$mode" = check ]; then
+    check_vx_tools || fail "$issue"
     [ -d /sys/module/wireguard ] || fail "未检测到 WireGuard 模块"
     echo "CHECKED"
     exit 0
 fi
 bridge=0
 owner=
+mac=
 case "$mode" in
     repair) read -r mac ;;
-    start) ;;
+    start|start-wg) ;;
     start-bridge) bridge=1 ;;
     start-bridge-local)
         read -r owner
@@ -38,7 +46,11 @@ case "$mode" in
     *) fail "未知连接模式" ;;
 esac
 if [ "$mode" != repair ]; then
-    read -r local peer host port pub vni udp mtu mac policyMode lan mdns ssdp broadcast multicast wgnet resolver uplink dnsMode customDns
+    if [ "$mode" = start-wg ]; then
+        read -r local peer host port pub wgnet
+    else
+        read -r local peer host port pub vni udp mtu mac wgnet
+    fi
     read -r secret
 fi
 W=dlwg0
@@ -46,7 +58,7 @@ T=dltap0
 D=$("$B" mktemp -d /data/adb/droidlan.XXXXXXXX) || fail "无法创建会话目录"
 cd "$D"
 owned=0
-wrule=0
+
 dns_rule() {
     # The DNS relay runs as root. Its upstream sockets must not be redirected again.
     iptables -w "${3:-2}" -t nat "$1" OUTPUT -p "$2" --dport 53 ! -d 127.0.0.0/8 -m owner ! --uid-owner 0 -j REDIRECT --to-ports "$dnsPort"
@@ -58,8 +70,6 @@ remove_dns() {
     echo "CLEANUP_ERROR 未能移除 $1 DNS 重定向（端口 $dnsPort）"
     return 1
 }
-# Keep the same UDP redirect port across policy updates. Conntrack may
-# otherwise continue sending a reused client port to the previous resolver.
 redirect_start() {
     "$routebin" --redirect </dev/null >dns4-log 2>&1 &
     dns4pid=$!
@@ -74,7 +84,7 @@ redirect_start() {
         : > "dns4-$proto"
         if ! dns_rule -I "$proto"; then
             rm -f "dns4-$proto"
-            issue="系统不支持 $proto DNS 分流"
+            issue="系统不支持 $proto DNS 重定向"
             return 1
         fi
     done
@@ -86,77 +96,46 @@ dns4_stop() {
         fi
     done
     transparent_stop 4
-    rm -f dns-port
-}
-# This route is visible to the home DNS socket bound to the TAP. It does
-# not change the Android default network, even with a public DHCP resolver.
-smart4_start() {
-    if [ "$1" = "-" ]; then smart4_stop; return; fi
-    if [ ! -f smart4 ]; then
-        [ -z "$(ip -4 route show table 41983 2>/dev/null)" ] || return 1
-        if ip -4 rule show | grep -Eq 'lookup 41983([[:space:]]|$)'; then return 1; fi
-    fi
-    : > smart4
-    ip -4 route replace default via "$1" dev dltap0 onlink proto 198 table 41983 || return 1
-    if [ ! -f smart4-rule ]; then
-        : > smart4-rule
-        if ! ip -4 rule add pref 8843 iif lo oif dltap0 uidrange 0-0 lookup 41983; then
-            rm -f smart4-rule
-            smart4_stop || fail "无法还原家庭 DNS 出口"
-            return 1
-        fi
-    fi
-}
-# A gateway may disappear on renewal. Keep only failed operations for EXIT.
-smart4_stop() {
-    if [ -f smart4-rule ]; then
-        if ip -4 rule del pref 8843 iif lo oif dltap0 uidrange 0-0 lookup 41983 2>/dev/null ||
-           { rules4=$(ip -4 rule show) && ! printf '%s\n' "$rules4" | grep '^8843:' | grep -q 'lookup 41983'; }; then
-            rm -f smart4-rule
-        else
-            echo "CLEANUP_ERROR 未能移除家庭 DNS 出口规则"
-        fi
-    fi
-    if [ -f smart4 ]; then
-        if ip -4 route del default dev dltap0 table 41983 proto 198 2>/dev/null ||
-           { remaining=$(ip -4 route show table all proto 198) && ! printf '%s\n' "$remaining" | grep '^default .* table 41983 ' | grep -Fq 'dev dltap0 '; }; then
-            rm -f smart4
-        else
-            echo "CLEANUP_ERROR 未能移除家庭 DNS 路由 41983"
-        fi
-    fi
-    [ ! -f smart4 ] && [ ! -f smart4-rule ]
 }
 # Route queries and local transparent replies through lo. No NAT state
 # survives a disconnect. Source port 53 alone never selects another link.
 transparent_stop() {
     for proto in tcp udp; do
         if [ "$1" = 6 ] && [ -f "dns6-deny-$proto" ]; then
-            ip -6 rule del pref 8841 iif lo uidrange 1-4294967294 ipproto "$proto" dport 53 unreachable 2>/dev/null ||
+            if ip -6 rule del pref 8841 iif lo uidrange 1-4294967294 ipproto "$proto" dport 53 unreachable 2>/dev/null; then
+                rm -f "dns6-deny-$proto"
+            else
                 echo "CLEANUP_ERROR 未能移除 $proto IPv6 DNS 出口限制"
-            rm -f "dns6-deny-$proto"
+            fi
         fi
         if [ -f "dns$1-$proto-rule" ]; then
-            ip "-$1" rule del pref 8840 iif lo uidrange 1-4294967294 ipproto "$proto" dport 53 lookup 41985 2>/dev/null ||
+            if ip "-$1" rule del pref 8840 iif lo uidrange 1-4294967294 ipproto "$proto" dport 53 lookup 41985 2>/dev/null; then
+                rm -f "dns$1-$proto-rule"
+            else
                 echo "CLEANUP_ERROR 未能移除 $proto IPv$1 DNS 规则"
-            rm -f "dns$1-$proto-rule"
+            fi
         fi
         if [ -f "dns$1-return-$proto" ]; then
-            ip "-$1" rule del pref 8840 iif lo oif lo ipproto "$proto" sport 53 lookup 41985 2>/dev/null ||
+            if ip "-$1" rule del pref 8840 iif lo oif lo ipproto "$proto" sport 53 lookup 41985 2>/dev/null; then
+                rm -f "dns$1-return-$proto"
+            else
                 echo "CLEANUP_ERROR 未能移除 $proto IPv$1 DNS 回包规则"
-            rm -f "dns$1-return-$proto"
+            fi
         fi
     done
     if [ -f "dns$1-table" ]; then
-        ip "-$1" route del local default dev lo table 41985 proto 198 2>/dev/null || echo "CLEANUP_ERROR 未能移除 IPv$1 DNS 路由"
-        rm -f "dns$1-table"
+        if ip "-$1" route del local default dev lo table 41985 proto 198 2>/dev/null; then
+            rm -f "dns$1-table"
+        else
+            echo "CLEANUP_ERROR 未能移除 IPv$1 DNS 路由"
+        fi
     fi
     if [ "$1" = 4 ]; then relayPid=${dns4pid:-}; dns4pid=; else relayPid=${dns6pid:-}; dns6pid=; fi
     if [ -n "$relayPid" ]; then
         kill "$relayPid" 2>/dev/null || :
         wait "$relayPid" 2>/dev/null || :
     fi
-    rm -f "dns$1-ready"
+    if [ "$1" = 6 ] || { [ ! -f dns4-udp ] && [ ! -f dns4-tcp ]; }; then rm -f "dns$1-ready"; fi
 }
 transparent_start() {
     [ -z "$(ip "-$1" route show table 41985 2>/dev/null)" ] || return 1
@@ -213,9 +192,13 @@ dns_protect() {
         dns_filter "$1" -A "$chain" -p "$proto" --dport 53 -j REJECT || return 1
     done
     if [ "$1" = 4 ]; then
-        # Never send a cached home proxy address out a pinned physical network.
-        dns_filter 4 -A "$chain" -o dlwg0 -j RETURN || return 1
-        dns_filter 4 -A "$chain" -d 198.18.0.0/15 ! -o dltap0 -j REJECT || return 1
+        # A socket pinned to the underlay can bypass a failed route lookup.
+        # Keep transport, local DHCP and the endpoint usable, reject other leaks.
+        dns_filter 4 -A "$chain" -o "$T" -j RETURN || return 1
+        dns_filter 4 -A "$chain" -o "$W" -d "$peer" -j RETURN || return 1
+        dns_filter 4 -A "$chain" -d "$host" -j RETURN || return 1
+        dns_filter 4 -A "$chain" -p udp --sport 68 --dport 67 -j RETURN || return 1
+        dns_filter 4 -A "$chain" -j REJECT || return 1
     fi
     : > "$chain-jump"
     if ! dns_filter "$1" -I OUTPUT ! -o lo -m owner ! --uid-owner 0 -j "$chain"; then
@@ -227,14 +210,19 @@ dns_unprotect() {
     chain="DLAN$1_${sessionPid:-$$}"
     [ -f "$chain" ] || return 0
     if [ -f "$chain-jump" ]; then
-        dns_filter "$1" -D OUTPUT ! -o lo -m owner ! --uid-owner 0 -j "$chain" 2>/dev/null ||
-        dns_filter "$1" -D OUTPUT ! -o lo -m owner ! --uid-owner 0 -j "$chain" 2>/dev/null ||
+        if dns_filter "$1" -D OUTPUT ! -o lo -m owner ! --uid-owner 0 -j "$chain" 2>/dev/null ||
+           dns_filter "$1" -D OUTPUT ! -o lo -m owner ! --uid-owner 0 -j "$chain" 2>/dev/null; then
+            rm -f "$chain-jump"
+        else
             echo "CLEANUP_ERROR 未能移除 IPv$1 DNS 出口规则"
-        rm -f "$chain-jump"
+            return 1
+        fi
     fi
-    dns_filter "$1" -F "$chain" && dns_filter "$1" -X "$chain" ||
+    if dns_filter "$1" -F "$chain" && dns_filter "$1" -X "$chain"; then
+        rm -f "$chain"
+    else
         echo "CLEANUP_ERROR 未能清理 IPv$1 DNS 过滤链"
-    rm -f "$chain"
+    fi
 }
 dns6_block() {
     transparent_stop 6
@@ -242,13 +230,14 @@ dns6_block() {
     echo "DNS6 blocked"
     echo "LOG 此系统无法转发 IPv6 DNS，已阻止普通 IPv6 DNS 绕行"
 }
-# Apply only to locally originated app traffic. The IPv4 WireGuard
-# underlay, system processes, local/ULA and multicast traffic stay intact.
+# Only locally generated public IPv6 and NAT64, retaining link-local, ULA and multicast.
 guard6_stop() {
     [ -f guard6-rules ] || return 0
+    uidGuard=
+    if [ ! -e fixed-route ]; then uidGuard="uidrange 10000-4294967294"; fi
     : > guard6-left
     while read -r prefix; do
-        if ! ip -6 rule del pref 8845 iif lo uidrange 10000-4294967294 to "$prefix" unreachable 2>/dev/null; then
+        if ! ip -6 rule del pref 8845 iif lo $uidGuard to "$prefix" unreachable 2>/dev/null; then
             if rules6=$(ip -6 rule show) && ! printf '%s\n' "$rules6" | grep '^8845:' | grep -Fq "to $prefix "; then continue; fi
             echo "CLEANUP_ERROR 未能移除公网 IPv6 限制 $prefix"
             echo "$prefix" >> guard6-left
@@ -264,43 +253,62 @@ guard6_start() {
     # pins its output interface. Use a terminal rule on the destination instead.
     for prefix in 2000::/3 64:ff9b::/96 64:ff9b:1::/48; do
         echo "$prefix" >> guard6-rules
-        if ! ip -6 rule add pref 8845 iif lo uidrange 10000-4294967294 to "$prefix" unreachable; then
+        if ! ip -6 rule add pref 8845 iif lo to "$prefix" unreachable; then
             "$B" sed -i '$d' guard6-rules
-            guard6_stop || fail "无法还原 IPv6 限制"
+            guard6_stop || return 1
             return 1
         fi
     done
 }
-# Only a directory we created can own a process and a policy rule.
-# Record each operation before issuing it so TERM cannot skip a successful install.
-retire() {
-    [ -d "$1" ] || return 0
-    failed=0
-    if [ -f "$1/lookup" ]; then
-        if ip -4 rule del pref 8844 iif lo lookup "$1" 2>/dev/null ||
-           { rules4=$(ip -4 rule show) && ! printf '%s\n' "$rules4" | grep '^8844:' | grep -Eq "lookup $1([[:space:]]|$)"; }; then
-            rm -f "$1/lookup"
+
+# Only for recovery of a marked pre-upgrade session. Never recreate old
+# routing tables or use a saved PID to signal a process.
+recover_legacy() {
+    for ownedRule in requested next-requested; do
+        if [ -f "$ownedRule" ]; then
+            if ip -4 rule del pref 8842 iif lo to "$(cat "$ownedRule")" lookup 41980 2>/dev/null ||
+               { rules4=$(ip -4 rule show) && ! printf '%s\n' "$rules4" | grep '^8842:' | grep -q 'lookup 41980'; }; then
+                rm -f "$ownedRule"
+            else
+                echo "CLEANUP_ERROR 未能移除旧 DHCP 网段规则"
+            fi
+        fi
+    done
+    if [ -f smart4-rule ]; then
+        if ip -4 rule del pref 8843 iif lo oif dltap0 uidrange 0-0 lookup 41983 2>/dev/null ||
+           { rules4=$(ip -4 rule show) && ! printf '%s\n' "$rules4" | grep '^8843:' | grep -q 'lookup 41983'; }; then
+            rm -f smart4-rule
         else
-            echo "CLEANUP_ERROR 未能移除分流规则 8844（表 $1）"
-            failed=1
+            echo "CLEANUP_ERROR 未能移除旧家庭 DNS 出口"
         fi
     fi
-    if [ -f "$1/pid" ] && [ -z "${recovering:-}" ]; then
-        read -r oldPid < "$1/pid"
-        kill "$oldPid" 2>/dev/null || :
-        wait "$oldPid" 2>/dev/null || :
-        rm -f "$1/pid"
-    fi
-    if ! ip -4 route flush table "$1" proto 198 2>/dev/null; then
-        # An empty policy can have no kernel table at all.
-        if ! remaining=$(ip -4 route show table all proto 198) ||
-           printf '%s\n' "$remaining" | grep -Eq " table $1([[:space:]]|$)"; then
-            echo "CLEANUP_ERROR 未能清空分流表 $1"
-            failed=1
+    if [ -f smart4 ]; then
+        if ip -4 route del default dev dltap0 table 41983 proto 198 2>/dev/null ||
+           { remaining=$(ip -4 route show table all proto 198) && ! printf '%s\n' "$remaining" | grep '^default .* table 41983 ' | grep -Fq 'dev dltap0 '; }; then
+            rm -f smart4
+        else
+            echo "CLEANUP_ERROR 未能移除旧家庭 DNS 路由"
         fi
     fi
-    [ "$failed" = 0 ] || return 1
-    rm -rf "$1"
+    for slot in 41981 41982; do
+        [ -f "$slot/lookup" ] || [ -f "$slot/policy" ] || continue
+        remove_lookup "$slot" "$slot/lookup"
+        if ! ip -4 route flush table "$slot" proto 198 2>/dev/null; then
+            if ! remaining=$(ip -4 route show table all proto 198) ||
+               printf '%s\n' "$remaining" | grep -Eq " table $slot([[:space:]]|$)"; then
+                echo "CLEANUP_ERROR 未能清理旧会话表 $slot"
+            fi
+        fi
+    done
+}
+remove_lookup() {
+    [ -f "$2" ] || return 0
+    if ip -4 rule del pref 8844 iif lo lookup "$1" 2>/dev/null ||
+       { rules4=$(ip -4 rule show) && ! printf '%s\n' "$rules4" | grep '^8844:' | grep -Eq "lookup $1([[:space:]]|$)"; }; then
+        rm -f "$2"
+    else
+        echo "CLEANUP_ERROR 未能移除路由规则 8844（表 $1）"
+    fi
 }
 isolate_hotspot() {
     [ -n "${hp:-}" ] || return 0
@@ -316,35 +324,56 @@ isolate_hotspot() {
         "$B" usleep 40000
     done
 }
-release_network() {
+
+# The address, connected route and default belong to the ephemeral TAP.
+# Its close removes those routes. Only the throw route needs explicit deletion.
+release_vx() {
     isolate_hotspot
+    if [ -n "${dh:-}" ]; then
+        kill "$dh" 2>/dev/null
+        wait "$dh" 2>/dev/null
+        dh=
+    fi
+    remove_lookup 41981 tap-lookup
+    if [ -f endpoint-route ]; then
+        if ip -4 route del throw "$(cat endpoint)/32" proto 198 table 41981 2>/dev/null ||
+           { remaining=$(ip -4 route show table all proto 198) && ! printf '%s\n' "$remaining" | grep '^throw ' | grep -F "throw $(cat endpoint) " | grep -q ' table 41981'; }; then
+            rm -f endpoint-route
+        else
+            echo "CLEANUP_ERROR 未能移除 WireGuard 入口例外"
+        fi
+    fi
     transparent_stop 6
     dns_unprotect 6
     dns4_stop
     dns_unprotect 4
     guard6_stop
-    smart4_stop
-    retire 41981
-    retire 41982
-    if [ -n "${dh:-}" ]; then kill "$dh" 2>/dev/null; wait "$dh" 2>/dev/null; fi
-    for ownedRule in requested next-requested; do
-        if [ -f "$ownedRule" ]; then
-            if ip -4 rule del pref 8842 iif lo to "$(cat "$ownedRule")" lookup 41980 2>/dev/null ||
-               { rules4=$(ip -4 rule show) && ! printf '%s\n' "$rules4" | grep '^8842:' | grep -q 'lookup 41980'; }; then
-                rm -f "$ownedRule"
-            else
-                echo "CLEANUP_ERROR 未能移除 DHCP 网段路由规则"
-            fi
-        fi
-    done
-    if [ -n "${vp:-}" ]; then kill "$vp" 2>/dev/null; wait "$vp" 2>/dev/null; fi
-    if [ "$wrule" = 1 ] && ! ip -4 rule del pref 8841 to "$wgnet" lookup 41980 2>/dev/null; then
-        if ! rules4=$(ip -4 rule show) || printf '%s\n' "$rules4" | grep '^8841:' | grep -q 'lookup 41980'; then
+    if [ -n "${vp:-}" ]; then
+        kill "$vp" 2>/dev/null
+        wait "$vp" 2>/dev/null
+        vp=
+    fi
+    if [ -f tap-index ] && [ ! -f hotspot-owner ] && [ -e "/sys/class/net/$T" ] &&
+       [ "$(cat tap-index)" = "$(cat "/sys/class/net/$T/ifindex")" ]; then
+        echo "CLEANUP_ERROR TAP 尚未释放"
+    fi
+    rm -f lease offer offer.tmp renewal error status vx-error dns4-failed dns6-failed tap-index
+}
+release_network() {
+    release_vx
+    if [ -n "${recovering:-}" ] && [ ! -e fixed-route ]; then recover_legacy; fi
+    if [ -f wg-rule ]; then
+        if ip -4 rule del pref 8841 to "$(cat wg-route 2>/dev/null || cat wgnet)" lookup 41980 2>/dev/null ||
+           { rules4=$(ip -4 rule show) && ! printf '%s\n' "$rules4" | grep '^8841:' | grep -q 'lookup 41980'; }; then
+            rm -f wg-rule
+        else
             echo "CLEANUP_ERROR 未能移除 WireGuard 路由规则"
         fi
     fi
-    if [ "$owned" = 1 ] && ! ip link del "$W" 2>/dev/null && [ -e "/sys/class/net/$W" ]; then
-        echo "CLEANUP_ERROR 未能删除 WireGuard 接口"
+    if [ "$owned" = 1 ] && [ -e "/sys/class/net/$W" ]; then
+        if [ ! -s wg-index ] || [ "$(cat wg-index)" != "$(cat "/sys/class/net/$W/ifindex")" ] || ! ip link del "$W" 2>/dev/null; then
+            echo "CLEANUP_ERROR 未能安全删除 WireGuard 接口"
+        fi
     fi
     if [ -n "${hp:-}" ]; then
         # On an unexpected loss, don't silently expose existing guests to
@@ -368,14 +397,14 @@ cleanup() {
     trap '' HUP INT TERM PIPE
     set +e
     release_network
+    # Keep a failed operation's marker for the next repair. A clean session
+    # leaves only the static metadata, logs and hook in its private directory.
+    for mark in wg-rule tap-lookup endpoint-route hotspot-guard hotspot-owner guard6-rules \
+                dns4-udp dns4-tcp dns?-*-rule dns?-return-* dns?-table dns6-deny-* DLAN*; do
+        if [ -e "$D/$mark" ]; then echo CLOSED; return; fi
+    done
     cd /
-    if [ ! -f "$D/hotspot-guard" ] && [ ! -f "$D/hotspot-owner" ] &&
-       [ ! -d "$D/41981" ] && [ ! -d "$D/41982" ] &&
-       [ ! -f "$D/guard6-rules" ] && [ ! -f "$D/smart4-rule" ] && [ ! -f "$D/smart4" ] &&
-       [ ! -f "$D/requested" ] && [ ! -f "$D/next-requested" ] &&
-       { [ ! -f "$D/wg-index" ] || [ ! -e "/sys/class/net/$W" ]; }; then
-        rm -rf "$D"
-    fi
+    if [ ! -s "$D/wg-index" ] || [ ! -e "/sys/class/net/$W" ]; then rm -rf "$D"; fi
     echo CLOSED
 }
 recover_session() (
@@ -388,7 +417,6 @@ recover_session() (
         [ "$(cat wg-index)" = "$(cat "/sys/class/net/$W/ifindex")" ] && "$wg" show "$W" public-key >/dev/null || exit 1
         owned=1
     fi
-    if [ -f wg-rule ]; then read -r wgnet < wgnet || exit 1; wrule=1; fi
     if [ -f dns4-udp ] || [ -f dns4-tcp ]; then read -r dnsPort < dns4-ready || exit 1; fi
     set +e
     release_network > recovery-log
@@ -413,7 +441,7 @@ while read -r previous; do
 done < stale
 # 0.9.11 and earlier could lose the APK path before --hotspot-clean.
 # Require our random alias, the selected handset MAC and an empty bridge.
-if [ -d "/sys/class/net/$T/bridge" ] && aliasTag=$(cat "/sys/class/net/$T/ifalias") && [ ! -e "/sys/class/net/$W" ] &&
+if [ -n "$mac" ] && [ -d "/sys/class/net/$T/bridge" ] && aliasTag=$(cat "/sys/class/net/$T/ifalias") && [ ! -e "/sys/class/net/$W" ] &&
    [ ! -e /sys/class/net/dlvx0 ] && [ ! -e /sys/class/net/dlap0 ] &&
    [ "$(cat "/sys/class/net/$T/address")" = "$mac" ] &&
    echo "$aliasTag" | grep -Eq '^droidlan-[0-9a-f]{24}$' &&
@@ -422,37 +450,25 @@ if [ -d "/sys/class/net/$T/bridge" ] && aliasTag=$(cat "/sys/class/net/$T/ifalia
     "$routebin" --hotspot-clean </dev/null || fail "无法清理旧版热点网桥"
     echo "LOG 已清理旧版 Droid LAN 空网桥"
 fi
-for dev in "$W" "$T"; do
-    [ ! -e "/sys/class/net/$dev" ] || fail "接口 $dev 已占用，无法确认归属。请先断开旧连接，仍未恢复可重启设备"
-done
+
+if [ -e "/sys/class/net/$W" ]; then fail "接口 $W 已占用，无法确认归属。请先断开旧连接"; fi
+check_tap() {
+    issue="接口 $T 已占用，无法确认归属"
+    [ ! -e "/sys/class/net/$T" ] || return 1
+    issue="家庭路由表 41981 已被占用"
+    [ -z "$(ip -4 route show table 41981 2>/dev/null)" ] || return 1
+    if ip -4 rule show | grep -Eq '^884[234]:|lookup 41981([[:space:]]|$)'; then return 1; fi
+    return 0
+}
 [ -z "$(ip -4 route show table 41980 2>/dev/null)" ] || fail "路由表 41980 已被占用"
-[ -z "$(ip -4 route show table 41981 2>/dev/null)" ] || fail "路由表 41981 已被占用"
-if ip -4 rule show | grep -Eq '^884[1234]:|lookup 4198[01]([[:space:]]|$)'; then fail "路由规则冲突"; fi
+if ip -4 rule show | grep -Eq '^8841:|lookup 41980([[:space:]]|$)'; then fail "WireGuard 路由冲突"; fi
+if [ "$mode" != start-wg ]; then check_tap || fail "$issue"; fi
 if [ "$mode" = repair ]; then echo REPAIRED; exit 0; fi
+: > fixed-route
 echo "$host" > endpoint
 echo "$wgnet" > wgnet
+echo "$peer/32" > wg-route
 echo "$B" > busybox-path
-receive_rules() {
-    case "$1" in
-        white|black)
-            row=
-            while read -r row; do
-                [ "$row" = "." ] && break
-                printf '%s\n' "$row"
-            done > "$2"
-            [ "$row" = "." ]
-            ;;
-        *) return 0;;
-    esac
-}
-case "$policyMode" in
-    white|black)
-        echo RULES
-        receive_rules "$policyMode" rules.b64 && "$B" base64 -d rules.b64 > rules || fail "无法载入规则集"
-        ;;
-    global|home) ;;
-    *) fail "未知分流模式";;
-esac
 cat > hook <<'DROID_LEASE'
 __HOOK__
 DROID_LEASE
@@ -464,268 +480,258 @@ ip link add "$W" type wireguard || fail "无法创建 WireGuard"
 owned=1
 cat "/sys/class/net/$W/ifindex" > wg-index || fail "无法记录隧道接口身份"
 # Only numeric IPv4 endpoints reach the statically linked wg binary.
-printf '%s\n' "$secret" | "$wg" set "$W" private-key /dev/stdin peer "$pub" endpoint "$host:$port" allowed-ips "$wgnet" persistent-keepalive 25 2>/dev/null || fail "WireGuard 配置失败，请检查密钥"
+printf '%s\n' "$secret" | "$wg" set "$W" private-key /dev/stdin peer "$pub" endpoint "$host:$port" allowed-ips "$peer/32" persistent-keepalive 25 2>/dev/null || fail "WireGuard 配置失败，请检查密钥"
 unset secret
 ip addr add "$local/32" dev "$W" || fail "无法配置隧道地址"
+if [ -f "/proc/sys/net/ipv6/conf/$W/disable_ipv6" ]; then echo 1 > "/proc/sys/net/ipv6/conf/$W/disable_ipv6"; fi
 ip link set "$W" mtu 1420 up || fail "无法启用隧道"
-ip -4 route add "$wgnet" dev "$W" src "$local" table 41980 || fail "隧道路由失败"
+ip -4 route add "$peer/32" dev "$W" src "$local" table 41980 || fail "隧道路由失败"
 : > wg-rule
-ip -4 rule add pref 8841 to "$wgnet" lookup 41980 || { rm -f wg-rule; fail "无法配置对端路由"; }
-wrule=1
-portName=$T
-portMtu=$mtu
-portMac=$mac
-if [ "$bridge" = 1 ]; then
-    [ ! -e /sys/class/net/dlvx0 ] && [ ! -e /sys/class/net/dlap0 ] || fail "热点桥接端口已被占用"
-    portName=dlvx0
-    portMtu=1500
-    # A bridge member must not take the handset's DHCP identity.
-    case "$mac" in 06:*) portMac="0a:${mac#*:}";; *) portMac="06:${mac#*:}";; esac
-fi
-"$vx" "$portName" "$W" "$local" "$peer" "$vni" "$udp" "$portMtu" "$portMac" > status 2> vx-error </dev/null &
-vp=$!
-# If the app dies or requests disconnect, its stdin pipe closes.
+ip -4 rule add pref 8841 to "$peer/32" lookup 41980 || { rm -f wg-rule; fail "无法配置对端路由"; }
+# Keep EOF/STOP independent of handshake, DHCP, and DNS startup waits.
+# A numbered queue also preserves WG followed immediately by VXLAN.
 exec 3<&0
-# The app sends one complete, acknowledged update at a time. EOF still requests STOP.
 watch_pipe() {
-    while read -r verb mode flags; do
-        [ "$verb" = APPLY ] || break
-        receive_rules "$mode" incoming.b64 || break
-        printf '%s %s\n' "$mode" "$flags" > request.tmp || break
-        mv request.tmp request || break
+    seq=0
+    while IFS= read -r line; do
+        case "$line" in
+            WG|"VXLAN "*)
+                seq=$((seq+1))
+                printf '%s\n' "$line" > command.tmp || break
+                mv command.tmp "command.$seq" || break ;;
+            *) break ;;
+        esac
     done <&3
     : > stopping
     kill -TERM "$1" 2>/dev/null || :
 }
 watch_pipe "$$" </dev/null &
 watcher=$!
-i=0
-until grep -qs '^READY' status; do
-    kill -0 "$vp" 2>/dev/null || fail "TAP 创建失败 $(cat vx-error)"
-    i=$((i+1)); [ "$i" -lt 40 ] || fail "TAP 启动超时"
-    "$B" usleep 100000
-done
-if [ "$bridge" = 1 ]; then
-    echo "STEP 正在准备热点桥接"
-    if [ -n "$owner" ]; then
-        "$routebin" --hotspot-local "$mac" "$mtu" 3<&- 2>hotspot-error <<OWNER &
-$owner
-OWNER
-    else
-        "$routebin" --hotspot "$mac" "$mtu" </dev/null 3<&- 2>hotspot-error &
+exec 3<&-
+commandID=1
+check_wg() {
+    [ -e "/sys/class/net/$W" ] && [ "$(cat wg-index)" = "$(cat "/sys/class/net/$W/ifindex")" ] || fail "WireGuard 接口已失效"
+    last=$("$wg" show "$W" latest-handshakes | "$B" awk 'NR==1 {print $2}')
+    [ -n "$last" ] || fail "WireGuard 对端已失效"
+    if [ "$last" -gt 0 ]; then
+        [ $(($(date +%s)-last)) -lt 200 ] || fail "WireGuard 握手已过期"
     fi
-    hp=$!
-    i=0
-    until [ -s hotspot-ready ]; do
-        kill -0 "$hp" 2>/dev/null || fail "热点网桥初始化失败 $(head -n 1 hotspot-error)"
-        i=$((i+1)); [ "$i" -lt 40 ] || fail "热点网桥启动超时"
-        "$B" usleep 100000
-    done
-fi
-# IPv4 only. Do not accept router advertisements on either private interface.
-for dev in "$T" "$W"; do
-    f=/proc/sys/net/ipv6/conf/$dev/disable_ipv6
-    if [ -f "$f" ]; then echo 1 > "$f"; fi
-done
+}
 echo "STEP 等待 WireGuard 握手"
-echo "LOG VXLAN 已启动 · VNI $vni · UDP $udp"
-"$B" udhcpc -f -n -B -R -O 15 -O 119 -t 8 -T 3 -i "$T" -s "$D/hook" </dev/null > dhcp-log 2>&1 &
-dh=$!
 start=$(date +%s)
-connected=0
-handshake=0
-active=
-# Build the complete replacement out of sight. Fixed addresses and WG/VXLAN
-# processes live outside the policy slots and survive every successful switch.
-start_routes() {
-    next=41981
-    if [ "$active" = 41981 ]; then next=41982; fi
-    issue="备用路由表 $next 已被占用"
-    if [ -n "$(ip -4 route show table "$next" 2>/dev/null)" ] ||
-       ip -4 rule show | grep -Eq "lookup $next([[:space:]]|$)"; then return 1; fi
-    issue="无法准备分流配置"
-    mkdir "$next" || return 1
-    read -r leased home < lease
-    read -r gateway dnsList mask homeZones < dhcp-options
-    echo "$policyMode $lan $mdns $ssdp $broadcast $multicast $host $leased $gateway ${resolver} $dnsList $wgnet ${uplink:--} ${dnsMode:-follow} ${customDns:--} ${refresh:-keep} $homeZones" > "$next/policy" || return 1
-    case "$policyMode" in
-        black|white) mv rules "$next/rules" || return 1;;
-    esac
-    (
-        cd "$next" || exit 1
-        if [ "$next" = 41982 ]; then exec "$routebin" --alternate; fi
-        exec "$routebin"
-    ) </dev/null >"$next/route-log" 2>&1 &
-    pid=$!
-    echo "$pid" > "$next/pid"
+while :; do
+    check_wg
+    [ "$last" -gt 0 ] && break
+    [ $(($(date +%s)-start)) -lt 24 ] || fail "握手超时，请核对端点、公钥和路由器 Peer"
+    "$B" usleep 250000
+done
+echo WG_READY
+phase=wg
+manual=0
+
+start_vx() {
+    check_vx_tools || return 1
+    check_tap || return 1
+    echo "STEP 正在建立 VXLAN"
+    portName=$T
+    portMtu=$mtu
+    portMac=$mac
+    if [ "$bridge" = 1 ]; then
+        [ ! -e /sys/class/net/dlvx0 ] && [ ! -e /sys/class/net/dlap0 ] || fail "热点桥接端口已被占用"
+        portName=dlvx0
+        portMtu=1500
+        # A bridge member must not take the handset's DHCP identity.
+        case "$mac" in 06:*) portMac="0a:${mac#*:}";; *) portMac="06:${mac#*:}";; esac
+    fi
+    "$vx" "$portName" "$W" "$local" "$peer" "$vni" "$udp" "$portMtu" "$portMac" > status 2> vx-error </dev/null &
+    vp=$!
     i=0
-    while [ ! -s "$next/ready" ]; do
-        if ! kill -0 "$pid" 2>/dev/null; then
-            issue="分流启动失败 $("$B" head -c 200 "$next/route-log")"
-            return 1
-        fi
+    until grep -qs '^READY' status; do
+        if ! kill -0 "$vp" 2>/dev/null; then issue="TAP 创建失败 $(cat vx-error)"; return 1; fi
         i=$((i+1))
-        if [ "$i" -ge 150 ]; then issue="分流准备超时"; return 1; fi
+        if [ "$i" -ge 40 ]; then issue="TAP 启动超时"; return 1; fi
         "$B" usleep 100000
     done
-    read -r relayPort cnCount domainCount skipped safeGateway < "$next/ready"
-    echo "$relayPort" > dns-port.tmp || return 1
-    if [ -z "$active" ]; then
-        issue="无法建立本机 DNS 转发"
-        cp dns-port.tmp dns-port || return 1
-        if ! transparent_start 4; then
-            transparent_stop 4
-            redirect_start || return 1
-            echo "LOG IPv4 DNS 使用兼容重定向"
-        fi
-        issue="无法阻止应用绑定其他接口绕过 DNS"
-        dns_protect 4 || return 1
-        if transparent_start 6; then
-            echo "DNS6 1"
+    if [ "$bridge" = 1 ]; then
+        echo "STEP 正在准备热点桥接"
+        if [ -n "$owner" ]; then
+            "$routebin" --hotspot-local "$mac" "$mtu" 2>hotspot-error <<OWNER &
+${owner}
+OWNER
         else
-            issue="无法接管或阻止普通 IPv6 DNS，已停止连接"
-            dns6_block || return 1
+            "$routebin" --hotspot "$mac" "$mtu" </dev/null 2>hotspot-error &
         fi
+        hp=$!
+        i=0
+        until [ -s hotspot-ready ]; do
+            kill -0 "$hp" 2>/dev/null || fail "热点网桥初始化失败 $(head -n 1 hotspot-error)"
+            i=$((i+1)); [ "$i" -lt 40 ] || fail "热点网桥启动超时"
+            "$B" usleep 100000
+        done
     fi
-    issue="无法建立家庭 DNS 出口"
-    smart4_start "$safeGateway" || return 1
-    kill -0 "$pid" 2>/dev/null || return 1
-    addedGuard=0
-    if [ "$policyMode" = global ] && [ ! -f guard6-rules ]; then
-        issue="无法启用全局模式的公网 IPv6 限制"
-        guard6_start || return 1
-        addedGuard=1
+    issue="无法配置家庭网络接口"
+    cat "/sys/class/net/$T/ifindex" > tap-index || return 1
+    f=/proc/sys/net/ipv6/conf/$T/disable_ipv6
+    if [ -f "$f" ]; then echo 1 > "$f" || return 1; fi
+    echo "LOG VXLAN 已启动 · VNI $vni · UDP $udp"
+    echo "STEP 正在获取 DHCP 地址"
+    "$B" udhcpc -f -n -B -R -t 8 -T 3 -i "$T" -s "$D/hook" </dev/null > dhcp-log 2>&1 &
+    dh=$!
+    start=$(date +%s)
+    phase=dhcp
+}
+
+report_dns() {
+    warning=-
+    if [ "$usable" = - ]; then
+        warning="家庭 DHCP 未提供可用 DNS，普通查询将失败"
+    elif [ -s dns4-failed ] || [ -s dns6-failed ]; then
+        warning="家庭 DNS 查询失败，未回落到本地 DNS"
     fi
-    issue="添加分流规则失败"
-    if ! printf '%s\n' "$next" > "$next/lookup" || ! ip -4 rule add pref 8844 iif lo lookup "$next"; then
-        rm -f "$next/lookup"
-        if [ "$addedGuard" = 1 ]; then guard6_stop || fail "无法还原 IPv6 限制"; fi
+    if [ "$warning" != "$previousHealth" ]; then
+        echo "DNSWARN $warning"
+        previousHealth=$warning
+    fi
+}
+
+# Table 41981 has just the connected subnet, the DHCP default and an
+# endpoint throw. The peer /32 stays in 41980 across every transition.
+take_over() {
+    issue="无法为 WireGuard 入口保留原网络"
+    : > endpoint-route
+    if ! ip -4 route add throw "$host/32" table 41981 proto 198; then
+        rm -f endpoint-route
         return 1
     fi
-    mv dns-port.tmp dns-port || fail "无法切换 DNS 转发"
-    # Do not leave a gap with no policy during the hand-off.
-    if [ -n "$active" ]; then retire "$active" || fail "旧分流清理失败"; fi
-    active=$next
-    rp=$pid
-    if [ "$policyMode" = global ]; then
-        echo "IPV6 limited"
-    else
-        guard6_stop || fail "无法还原公网 IPv6"
-        echo "IPV6 open"
+    issue="无法阻止普通 DNS 绕行"
+    dns_protect 4 || return 1
+    if ! transparent_start 4; then
+        transparent_stop 4
+        issue="无法接管本机 DNS"
+        redirect_start || return 1
+        echo "LOG IPv4 DNS 使用兼容重定向"
     fi
-    previousHealth=-
+    if transparent_start 6; then
+        echo "DNS6 1"
+    else
+        issue="无法接管或阻止 IPv6 DNS"
+        dns6_block || return 1
+    fi
+    issue="无法启用公网 IPv6 限制"
+    guard6_start || return 1
+    issue="无法接管 IPv4 默认路由"
+    : > tap-lookup
+    if ! ip -4 rule add pref 8844 iif lo lookup 41981; then
+        rm -f tap-lookup
+        return 1
+    fi
+    echo "IPV6 limited"
+    previousHealth=
+}
+
+apply_lease() {
+    issue="无法读取 DHCP 租约"
+    mv offer renewal || return 1
+    if [ -f lease ] && [ "$(cat lease)" = "$(cat renewal)" ]; then rm -f renewal; return 0; fi
+    read -r leased home gateway dnsList mask usable < renewal || return 1
+    issue="无法设置 DHCP 地址和网关"
+    oldAddress= oldHome=
+    if [ -f lease ]; then read -r oldAddress oldHome other < lease || return 1; fi
+    if [ "$oldAddress" != "$leased" ]; then
+        if [ "$home" = "$oldHome" ]; then
+            echo 1 > "/proc/sys/net/ipv4/conf/$T/promote_secondaries" || return 1
+        fi
+        ip -4 addr add "$leased" dev "$T" noprefixroute || return 1
+        ip -4 route replace "$home" dev "$T" src "${leased%/*}" table 41981 proto 198 || return 1
+    fi
+    ip -4 route replace default via "$gateway" dev "$T" onlink src "${leased%/*}" table 41981 proto 198 || return 1
+    if [ -n "$oldAddress" ] && [ "$oldAddress" != "$leased" ]; then
+        if [ "$oldHome" != "$home" ]; then
+            ip -4 route del "$oldHome" dev "$T" table 41981 proto 198 || return 1
+        fi
+        ip -4 addr del "$oldAddress" dev "$T" || return 1
+    fi
+    mv renewal lease || return 1
+    rm -f dns4-failed dns6-failed
+    if [ "$phase" = dhcp ]; then
+        echo "STEP 正在应用家庭网关和 DNS"
+        take_over || return 1
+        phase=online
+        echo "LEASE $leased $home $gateway $dnsList $mask"
+        if [ "$bridge" = 1 ]; then : > hotspot-on; fi
+    else
+        echo "RENEW $leased $home $gateway $dnsList $mask"
+    fi
     report_dns
-    if [ "$policyMode" = black ]; then
-        echo "LOG GFWList · $domainCount 个域名，跳过 $skipped 条非域名规则"
-    elif [ "$policyMode" = white ]; then
-        echo "LOG chnroutes2 · $cnCount 个直连网段"
-    fi
-    echo "LOG WireGuard $wgnet · DHCP $home · 家庭网关 $gateway"
 }
-report_dns() {
-    health=
-    if [ -s "$active/health" ]; then read -r health < "$active/health" || :; fi
-    if [ "$health" != "$previousHealth" ]; then
-        echo "DNSWARN ${health:--}"
-        previousHealth=$health
-    fi
+
+back_to_wg() {
+    set +e
+    release_vx > vx-cleanup
+    set -e
+    cat vx-cleanup
+    if grep -q '^CLEANUP_ERROR' vx-cleanup; then fail "家庭网络未能完整清理，已停止连接"; fi
+    check_wg
+    phase=wg
+    echo "DNSWARN -"
+    echo "IPV6 open"
 }
-apply_routes() {
-    read -r policyMode lan mdns ssdp broadcast multicast resolver uplink dnsMode customDns refresh < request
-    rm -f request
-    case "$policyMode" in
-        white|black)
-            if ! "$B" base64 -d incoming.b64 > rules; then
-                echo "REJECT 无法载入规则集"; return
-            fi;;
-        global|home) ;;
-        *) echo "REJECT 未知分流模式"; return;;
-    esac
-    if start_routes; then
-        echo APPLIED
+
+vx_failure() {
+    if [ "$manual" = 1 ] && [ "$phase" != online ]; then
+        back_to_wg
+        echo "VX_ERROR $1"
     else
-        retire "$next" || fail "备用分流清理失败"
-        echo "REJECT $issue"
+        fail "$1"
     fi
 }
-renew_routes() {
-    mv renewed renewal
-    read -r oldAddress oldHome < lease
-    read -r newAddress newHome options < renewal
-    if [ "$oldAddress" != "$newAddress" ]; then
-        # The TAP belongs to this session only. When both IPs share a
-        # subnet, keep the new address after retiring the old primary.
-        if [ "$newHome" = "$oldHome" ]; then
-            echo 1 > "/proc/sys/net/ipv4/conf/$T/promote_secondaries" || fail "无法更新家庭 IP"
-        fi
-        ip -4 addr add "$newAddress" dev "$T" noprefixroute || fail "无法添加续租地址"
-        ip -4 route replace "$newHome" dev "$T" src "${newAddress%/*}" table 41980 || fail "无法更新家庭路由"
-        if [ "$oldHome" != "$newHome" ]; then
-            echo "$newHome" > next-requested
-            ip -4 rule add pref 8842 iif lo to "$newHome" lookup 41980 || fail "无法应用续租网段"
-        fi
-    fi
-    echo "$newAddress $newHome" > lease.new
-    mv lease.new lease
-    echo "$options" > dhcp-options
-    read -r policyMode lan mdns ssdp broadcast multicast _ _ _ resolver _ _ uplink dnsMode customDns _ < "$active/policy"
-    refresh=fresh
-    if [ -f "$active/rules" ]; then cp "$active/rules" rules; fi
-    start_routes || fail "DHCP 续租后无法应用分流 · $issue"
-    if [ "$oldHome" != "$newHome" ]; then
-        ip -4 rule del pref 8842 iif lo to "$oldHome" lookup 41980 || fail "无法清理旧租约规则"
-        mv next-requested requested
-        ip -4 route del "$oldHome" dev "$T" table 41980 || fail "无法清理旧家庭网段"
-    fi
-    if [ "$oldAddress" != "$newAddress" ]; then
-        ip -4 addr del "$oldAddress" dev "$T" || fail "无法移除旧租约地址"
-    fi
-    echo "RENEW $leased $home $gateway $dnsList $mask"
-}
+
+if [ "$mode" != start-wg ]; then start_vx || fail "$issue"; fi
 while :; do
-    if [ -n "${hp:-}" ] && ! kill -0 "$hp" 2>/dev/null; then fail "热点桥接进程意外结束"; fi
-    [ ! -s error ] || fail "$(cat error)"
-    kill -0 "$vp" 2>/dev/null || fail "VXLAN 转发已停止 $(cat vx-error)"
-    now=$(date +%s)
-    last=$("$wg" show "$W" latest-handshakes | "$B" awk 'NR==1 {print $2}')
-    if [ "${last:-0}" -gt 0 ]; then
-        if [ "$handshake" = 0 ]; then
-            echo "STEP 正在获取 DHCP 地址"
-            handshake=1
+    check_wg
+    [ "$last" -gt 0 ] || fail "WireGuard 握手已失效"
+    if [ -f "command.$commandID" ]; then
+        read -r verb vni udp mtu mac < "command.$commandID"
+        rm -f "command.$commandID"
+        commandID=$((commandID+1))
+        if [ "$bridge" = 1 ]; then
+            echo "LOG 热点桥接需要完整隧道"
+        elif [ "$verb" = WG ]; then
+            if [ "$phase" != wg ]; then back_to_wg; fi
+            echo WG_ONLY
+        elif [ "$phase" = wg ]; then
+            manual=1
+            start_vx || vx_failure "$issue"
         fi
-        [ $((now-last)) -lt 200 ] || fail "WireGuard 握手已过期"
     fi
-    if [ -s lease ]; then
-        if [ "$connected" = 0 ]; then
-            echo "STEP 正在应用分流规则"
-            start_routes || fail "$issue"
-            echo "LEASE $leased $home $gateway $dnsList $mask"
-            connected=1
-            if [ "$bridge" = 1 ]; then : > hotspot-on; fi
+    if [ -n "${hp:-}" ] && ! kill -0 "$hp" 2>/dev/null; then fail "热点桥接进程意外结束"; fi
+    if [ "$phase" != wg ]; then
+        if [ -s error ]; then
+            vx_failure "$(cat error)"
+        elif ! kill -0 "$vp" 2>/dev/null; then
+            vx_failure "VXLAN 转发已停止 $(cat vx-error)"
+        elif ! kill -0 "$dh" 2>/dev/null; then
+            vx_failure "DHCP 客户端已退出，请检查 VTEP、VNI 和网桥"
+        elif [ -s offer ]; then
+            apply_lease || vx_failure "$issue"
+        elif [ "$phase" = dhcp ] && [ $(($(date +%s)-start)) -ge 24 ]; then
+            vx_failure "未获得 DHCP 地址，请检查 VTEP、VNI 和网桥"
         fi
-        if [ -f renewed ]; then renew_routes; fi
-        if [ -s request ]; then apply_routes; fi
+    fi
+    if [ "$phase" = online ]; then
         if [ -n "${dns6pid:-}" ] && ! kill -0 "$dns6pid" 2>/dev/null; then
             dns6_block || fail "IPv6 DNS 转发已停止，无法阻止绕行"
         fi
         kill -0 "$dns4pid" 2>/dev/null || fail "本机 DNS 转发已停止，请重新连接"
         report_dns
-        kill -0 "$rp" 2>/dev/null || fail "分流服务已停止，请重新连接"
-        # The bridge's own counters omit forwarded hotspot traffic. Measure
-        # tunnel speed on the VXLAN TAP, preserving the handset totals.
         transport=
         if [ "$bridge" = 1 ]; then
             transport="$(cat /sys/class/net/$portName/statistics/rx_bytes) $(cat /sys/class/net/$portName/statistics/tx_bytes)"
         fi
         echo "STATS $(cat /sys/class/net/$T/statistics/rx_bytes) $(cat /sys/class/net/$T/statistics/tx_bytes) $last${transport:+ $transport}"
-    elif [ $((now-start)) -ge 24 ] || ! kill -0 "$dh" 2>/dev/null; then
-        [ "$handshake" = 1 ] || fail "握手超时，请核对端点、公钥和路由器 Peer"
-        fail "未获得 DHCP 地址，请检查 VTEP、VNI 和网桥"
     fi
-    kill -0 "$dh" 2>/dev/null || fail "DHCP 客户端已退出"
-    # Wake quickly for changes without repeating the heavier health checks.
     n=0
-    while [ ! -s request ] && [ "$n" -lt 5 ]; do
+    while [ ! -s "command.$commandID" ] && [ ! -s offer ] && [ ! -s error ] && [ "$n" -lt 5 ]; do
         "$B" usleep 200000
         n=$((n+1))
     done

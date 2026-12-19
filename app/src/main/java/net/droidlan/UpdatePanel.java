@@ -56,7 +56,7 @@ final class UpdatePanel {
                 s.note("check","安装包摘要、应用签名与版本校验通过",a.ui.positive,a.ui.mint);
                 boolean busy=active();
                 boolean allowed=a.getPackageManager().canRequestPackageInstalls();
-                if(busy)s.paragraph("请先断开隧道、关闭专用热点并暂停请求记录，再点「检查更新」继续安装。已下载的安装包可以离线使用。");
+                if(busy)s.paragraph("请先结束当前连接，再点「检查更新」继续安装。已下载的安装包可以离线使用。");
                 else if(!allowed)s.paragraph("请允许 Droid LAN 安装应用，然后返回并再次点击「检查更新」。");
                 else s.paragraph("覆盖安装会关闭应用，已有配置会保留。");
                 s.actions("检查新版",()->load(null,false),busy?"知道了":allowed?"安装更新":"授权安装",()->{
@@ -71,7 +71,7 @@ final class UpdatePanel {
         s.show();
     }
     static boolean active(){
-        return TunnelService.busy||LocalApService.session()!=null||TrafficService.state!=TrafficService.State.IDLE;
+        return TunnelService.busy||LocalApService.session()!=null;
     }
     private void releases(){browse(AppUpdate.RELEASES);}
     private void browse(String url){launch(new Intent(Intent.ACTION_VIEW,Uri.parse(url)));}

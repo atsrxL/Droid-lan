@@ -1,5 +1,5 @@
 #!/system/bin/sh
-# udhcpc hook, kept in a private directory created by the supervisor.
+# Only publish a complete offer. The supervisor owns every kernel change.
 set -efu
 PATH=/system/bin:/system/xbin
 cd "${0%/*}"
@@ -7,71 +7,68 @@ B=$(cat busybox-path)
 fail() { echo "$1" > error; exit 1; }
 case "$1" in
     deconfig)
-        if [ -f lease ]; then echo "DHCP 租约已失效" > error; fi
+        if [ -f lease ] || [ -f offer ]; then fail "DHCP 租约已失效"; fi
         exit 0 ;;
     bound|renew) ;;
     *) exit 0 ;;
 esac
-case "${ip:-}:${subnet:-}" in *[!0-9.:]*) fail "DHCP 回包格式错误";; esac
+case "${ip:-}:${subnet:-}" in *[!0-9.:]*|:*|*:) fail "DHCP 缺少有效地址或掩码";; esac
+case "${router:-}${dns:-}" in *[!0-9.\ ]*) fail "DHCP 网关或 DNS 格式错误";; esac
 calc=$("$B" ipcalc -np "$ip" "$subnet") || fail "DHCP 缺少有效子网掩码"
 prefix=$(echo "$calc" | "$B" sed -n 's/^PREFIX=//p')
 net=$(echo "$calc" | "$B" sed -n 's/^NETWORK=//p')
 [ -n "$prefix" ] && [ "$prefix" -ge 8 ] && [ "$prefix" -le 30 ] || fail "DHCP 子网掩码超出支持范围"
-cidr=$net/$prefix
-now="$ip/$prefix $cidr"
-router=${router:-}
-dns=${dns:-}
-gateway=${router%% *}
-case "$gateway" in ''|*[!0-9.]*) gateway=-;; esac
-servers=
-for server in $dns; do
-    case "$server" in *[!0-9.]*) continue;; esac
-    servers=${servers:+$servers,}$server
-done
-# Use DHCP domain/search suffixes for home lookups, never as shell input
-# or Android search domains. A renewal may change only the suffix list.
-zones=
-for zone in ${domain:-} ${search:-}; do
-    case "$zone" in *[!a-zA-Z0-9.-]*|.*|-*|*..*) continue;; esac
-    zones=${zones:+$zones,}${zone%.}
-done
-options="$gateway ${servers:--} $subnet ${zones:--}"
-if [ -f lease ] && [ "$(cat lease)" = "$now" ] && [ "$(cat dhcp-options)" = "$options" ]; then
-    exit 0
-fi
-# Compare intervals, including the transport endpoint, without applying DHCP routes or DNS.
-ip -4 -o addr show > addresses
-"$B" awk -v target="$cidr" -v endpoint="$(cat endpoint)" -v wgnet="$(cat wgnet)" '
-function span(prefix,n) {n=1; while(prefix++ < 32) n*=2; return n;}
-function addr(s,a) {split(s,a,".");return ((a[1]*256+a[2])*256+a[3])*256+a[4]}
+ip -4 -o addr show > addresses || fail "无法检查地址冲突"
+# The first five fields form LEASE/RENEW. Keep the advertised DNS list
+# separate from the usable upstreams so the UI can report a broken lease.
+"$B" awk -v addrIP="$ip" -v mask="$subnet" -v net="$net" -v bits="$prefix" \
+    -v routers="${router:-}" -v servers="${dns:-}" -v endpoint="$(cat endpoint)" -v wgnet="$(cat wgnet)" '
+function span(prefix,n) {n=1; while(prefix++ < 32) n*=2; return n}
+function addr(s,a,i,n) {
+ if (split(s,a,"[.]")!=4) return -1
+ n=0
+ for (i=1;i<=4;i++) {
+    if (a[i]!~/^[0-9]+$/ || a[i]~/^0[0-9]/ || a[i]+0>255) return -1
+    n=n*256+a[i]
+ }
+ return n
+}
 function overlap(s,a,n,len,start) {
  split(s,a,"/"); n=addr(a[1]); len=span(a[2]); start=int(n/len)*len
  return lo<start+len && start<hi
 }
 BEGIN {
- split(target,t,"/"); lo=addr(t[1]); hi=lo+span(t[2])
+ lo=addr(net); hi=lo+span(bits); me=addr(addrIP)
+ if (addr(mask)!=4294967296-span(bits) || me<=lo || me>=hi-1) exit 4
  if (!((lo>=addr("10.0.0.0") && hi<=addr("11.0.0.0")) ||
        (lo>=addr("172.16.0.0") && hi<=addr("172.32.0.0")) ||
        (lo>=addr("192.168.0.0") && hi<=addr("192.169.0.0")))) exit 2
  if (overlap(endpoint "/32") || overlap(wgnet)) exit 3
+ k=split(routers,r," ")
+ for (i=1;i<=k;i++) {
+    g=addr(r[i])
+    if (g>lo && g<hi-1 && g!=me) {gw=r[i];break}
+ }
+ if (!gw) exit 5
+ split(wgnet,w,"/"); size=span(w[2]); base=int(addr(w[1])/size)*size
+ k=split(servers,s," ")
+ for (i=1;i<=k;i++) {
+    d=addr(s[i])
+    if (d<0) continue
+    raw=raw (raw?",":"") s[i]
+    if (d<16777216 || d>=addr("224.0.0.0") || s[i]~/^127[.]/ || s[i]~/^169[.]254[.]/ ||
+        d==me || d==lo || d==hi-1 || d==addr(endpoint) || (d>=base && d<base+size)) continue
+    if (!seen[s[i]]++) usable=usable (usable?",":"") s[i]
+ }
+ print addrIP "/" bits,net "/" bits,gw,(raw?raw:"-"),mask,(usable?usable:"-")
 }
 $3=="inet" && $2!="dltap0" && overlap($4) {exit 3}
-' addresses || {
-    rc=$?
-    if [ "$rc" = 2 ]; then fail "仅支持家庭私有 IPv4 网段"; fi
-    fail "家庭网段与当前网络或隧道地址重叠，请切换网络"
+' addresses > offer.tmp || {
+    case "$?" in
+        2) fail "仅支持家庭私有 IPv4 网段";;
+        3) fail "家庭网段与当前网络或隧道地址重叠，请切换网络";;
+        5) fail "DHCP 未提供有效的家庭网关";;
+        *) fail "DHCP 地址或掩码无效";;
+    esac
 }
-if [ -f lease ]; then
-    # Stage the entire renewal. Only the supervisor changes a live policy,
-    # so an APPLY can never see a new address with the previous gateway.
-    echo "$now $options" > renewed.tmp
-    mv renewed.tmp renewed
-    exit 0
-fi
-ip -4 addr add "$ip/$prefix" dev dltap0 noprefixroute || fail "无法设置 TAP 地址"
-ip -4 route add "$cidr" dev dltap0 src "$ip" table 41980 || fail "无法加入家庭路由"
-echo "$cidr" > requested
-ip -4 rule add pref 8842 iif lo to "$cidr" lookup 41980 || fail "无法配置家庭分流"
-echo "$options" > dhcp-options
-echo "$now" > lease.new
-mv lease.new lease
+mv offer.tmp offer || fail "无法提交 DHCP 租约"

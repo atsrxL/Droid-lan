@@ -35,22 +35,14 @@ public final class MainActivity extends Activity {
     private ScrollView scroll;
     private TextView diagnose,keyText,save,editorHint;
     private final EditText[] inputs=new EditText[8];
-    private RoutingPanel routing;
+    private TextView applyTunnel;
     private HotspotPanel hotspot;
-    private TrafficPanel traffic;
     HomePanel homePanel;
     private HomeWatch homeWatch;
     private int returnPage;
     private int page;
     private boolean creating;
     private boolean expanded;
-    private static final class Retained {
-        final ProfileControls controls;
-        final TrafficPanel.Filter filter;
-        Retained(ProfileControls controls,TrafficPanel panel){
-            this.controls=controls;filter=panel==null?null:panel.filter();
-        }
-    }
     private final Runnable repaint=this::refresh;
     private final Runnable apChanged=()->{profile.readBridge();refresh();};
     @Override protected void onCreate(Bundle state){
@@ -76,16 +68,14 @@ public final class MainActivity extends Activity {
         setContentView(root);
         int bars=WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS|WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
         getWindow().getInsetsController().setSystemBarsAppearance(ui.dark?0:bars,bars);
-        Retained kept=(Retained)getLastNonConfigurationInstance();
-        profiles=kept==null?new ProfileControls():kept.controls;
+        profiles=(ProfileControls)getLastNonConfigurationInstance();
+        if(profiles==null)profiles=new ProfileControls();
         expanded=sw>=760&&getSharedPreferences("display",0).getBoolean("railOpen",false);
         if(state!=null && !profile.id.equals(state.getString("profileId")))state=null;
         if(state!=null){page=state.getInt("page");returnPage=state.getInt("returnPage");vxTab=state.getBoolean("vxTab");}
-        if(state==null&&TrafficService.OPEN.equals(getIntent().getAction()))page=4;
         if(state==null&&LocalApService.OPEN.equals(getIntent().getAction()))page=HOTSPOT;
         show(page);
         if(state!=null&&page==3&&state.containsKey("pendingCheck"))checkSheet(state.getInt("pendingCheck"));
-        if(kept!=null&&traffic!=null&&kept.filter!=null)traffic.restore(kept.filter);
         if(state!=null&&scroll!=null&&state.getInt("scrollY")>0){
             ScrollView oldPage=scroll;
             int offset=state.getInt("scrollY");
@@ -99,17 +89,16 @@ public final class MainActivity extends Activity {
         profiles.attach(this);
         if(profile.publicKey().isEmpty())generate();
     }
-    @Override public Object onRetainNonConfigurationInstance(){return new Retained(profiles,traffic);}
+    @Override public Object onRetainNonConfigurationInstance(){return profiles;}
     @Override protected void onDestroy(){
         if(sheet!=null)sheet.dismiss();
-        if(traffic!=null)traffic.detach();
         if(homePanel!=null)homePanel.detach();profiles.detach();super.onDestroy();
     }
     @Override protected void onNewIntent(Intent intent){
         super.onNewIntent(intent);
-        if(TrafficService.OPEN.equals(intent.getAction())||LocalApService.OPEN.equals(intent.getAction())){
+        if(profile.cellular&&LocalApService.OPEN.equals(intent.getAction())){
             if(wizard!=null){wizard.persist();closeRouter(null);}
-            navigate(LocalApService.OPEN.equals(intent.getAction())?HOTSPOT:4);
+            navigate(HOTSPOT);
         }
     }
     @Override protected void onActivityResult(int request,int result,Intent data){
@@ -142,12 +131,10 @@ public final class MainActivity extends Activity {
     @Override protected void onStart(){
         super.onStart();listener=repaint;LocalApService.listener=apChanged;homeWatch.listen(repaint);
         if(dashboard!=null&&!address.isEmpty())dashboard.checkNotificationSettings();
-        if(traffic!=null)traffic.attach();
         apChanged.run();
     }
     @Override protected void onPause(){if(wizard!=null)wizard.persist();super.onPause();}
     @Override protected void onStop(){
-        if(traffic!=null)traffic.unlisten();
         if(LocalApService.listener==apChanged)LocalApService.listener=null;
         homeWatch.remove(repaint);if(listener==repaint)listener=null;super.onStop();
     }
@@ -233,14 +220,24 @@ public final class MainActivity extends Activity {
         if(page==1){navigate(returnPage);return;}
         returnPage=page;show(1);
     }
-    private void routingPage(){
+    private void configurationPage(){
         LinearLayout title=row();grow(title,text("配置",sw<370?21:24,ui.ink,true));
         diagnose=button("环境检测",ui.action,ui.soft,()->{
             if(busy){toast("请先断开当前连接");return;}
             checkSheet(finishedChecks);service(CHECK);
         });
         glyph(diagnose,"check",ui.action,17,false);title.addView(diagnose);block(body,title);gap(body,gapSize());
-        routing=new RoutingPanel(this,profile,body,wide);
+        LinearLayout settings=panel(),head=row();
+        grow(head,text(profile.name(),sectionTitle(),ui.ink,true));
+        head.addView(button("编辑配置",ui.action,ui.soft,this::openConnection));
+        block(settings,head);gap(settings,9);
+        TextView details=text("WireGuard 连接路由器。VXLAN 获取家庭 DHCP 地址后，设备通过家庭网关上网，并使用下发的 DNS。",14,ui.sub,false);
+        details.setLineSpacing(dp(2),1.1f);
+        block(settings,details);
+        applyTunnel=button("应用并重连",ui.surface,ui.action,this::confirmApply);
+        LinearLayout.LayoutParams margin=lp(FULL,AUTO,0);margin.topMargin=dp(12);settings.addView(applyTunnel,margin);
+        block(body,settings);gap(body,gapSize());
+        homePanel=new HomePanel(this,profile,body);
         gap(body,gapSize());
         LinearLayout about=panel();
         LinearLayout release=row();
@@ -278,39 +275,32 @@ public final class MainActivity extends Activity {
             if(busy){toast("请先断开当前连接");return;}
             checkSheet(finishedChecks);service(REPAIR);
         }));
-        result.paragraph("仅清理可确认归属的异常退出残留，不会启动隧道或热点。");
+        result.paragraph("仅清理可确认归属的异常退出残留。");
         result.actions("查看日志",()->navigate(2),"完成",()->{},false);
     }
     void show(int tab){
+        if(tab==4||tab==HOTSPOT&&!profile.cellular)tab=0;
         if(homePanel!=null)homePanel.detach();
-        if(traffic!=null){traffic.detach();traffic=null;}
         if(sheet!=null){sheet.dismiss();sheet=null;}
         if(shell!=null)expanded=sw>=760&&shell.open;
         page=tab;root.removeAllViews();
-        diagnostics=null;keyText=null;diagnose=null;routing=null;hotspot=null;homePanel=null;dashboard=null;logsPanel=null;
+        diagnostics=null;keyText=null;diagnose=null;applyTunnel=null;hotspot=null;homePanel=null;dashboard=null;logsPanel=null;
         shell=new NavigationShell(this,tab,expanded);
         add(root,shell,FULL,FULL);
-        if(tab==4){
-            scroll=null;body=null;
-            traffic=new TrafficPanel(this,profile,edge);
-            shell.content(traffic.view);
-            if(listener==repaint)traffic.attach();
-        }else{
-            scroll=new ScrollView(this);scroll.setVerticalScrollBarEnabled(false);
-            scroll.setFillViewport(true);
-            body=column();
-            body.setPadding(dp(edge),dp(sh<914?6:9),dp(edge),dp(sh<790?8:sh<914?10:16));
-            scroll.addView(body,new ScrollView.LayoutParams(FULL,AUTO));shell.content(scroll);
-            if(tab==0)dashboard=new Dashboard(this,body,profile,homeWatch);
-            else if(tab==1)settings();
-            else if(tab==3)routingPage();
-            else if(tab==HOTSPOT)hotspot=new HotspotPanel(this,profile,body);
-            else logsPanel=new LogPanel(this,body);
-        }
+        scroll=new ScrollView(this);scroll.setVerticalScrollBarEnabled(false);
+        scroll.setFillViewport(true);
+        body=column();
+        body.setPadding(dp(edge),dp(sh<914?6:9),dp(edge),dp(sh<790?8:sh<914?10:16));
+        scroll.addView(body,new ScrollView.LayoutParams(FULL,AUTO));shell.content(scroll);
+        if(tab==0)dashboard=new Dashboard(this,body,profile,homeWatch);
+        else if(tab==1)settings();
+        else if(tab==3)configurationPage();
+        else if(tab==HOTSPOT)hotspot=new HotspotPanel(this,profile,body);
+        else logsPanel=new LogPanel(this,body);
         refresh();
     }
     void navigate(int to){
-        if(page==to){if(traffic!=null)traffic.toTop();else scroll.smoothScrollTo(0,0);return;}
+        if(page==to){scroll.smoothScrollTo(0,0);return;}
         if(page==1&&dirty()){
             confirm("配置还没保存","离开后会丢失本次修改。","继续编辑","放弃修改",()->show(to));return;
         }
@@ -454,7 +444,7 @@ public final class MainActivity extends Activity {
         block(vx,text("两端的 VNI 和 VXLAN 端口需一致。TAP MTU 建议 1360。",13,ui.sub,false));
         routerButtons(vx,RouterConfig.Mode.VX_ONLY);
         LinearLayout scope=panel();block(scope,text("连接顺序与路由",16,ui.ink,true));gap(scope,10);
-        block(scope,text("WireGuard → VXLAN → DHCP。分流和局域网发现可在侧栏「配置」中调整。",14,ui.sub,false));
+        block(scope,text("WireGuard → VXLAN → DHCP。获取地址后通过家庭网关上网。",14,ui.sub,false));
         gap(scope,13);block(scope,text("TAP MAC   "+profile.mac(),13,ui.sub,false));
         section(vxBody,vx,scope);selectSection(vxTab);
         LinearLayout guide=row();guide.setBackground(bg(ui.soft,17,ui.stroke));pad(guide,16,15);
@@ -518,7 +508,8 @@ public final class MainActivity extends Activity {
     void confirmApply(){confirmApply(false);}
     void confirmApply(boolean enableShared){
         Sheet dialog=sheet("应用隧道配置？");
-        dialog.paragraph("修改已保存。立即应用会短暂断网，重新建立 WireGuard、VXLAN 并获取 DHCP 地址。稍后应用可保留当前连接。");
+        dialog.paragraph(wgOnly()&&!enableShared?"应用后仅重新连接 WireGuard，设备继续使用当前网络。":
+                "立即应用会短暂断网，重新建立 WireGuard、VXLAN 并获取 DHCP 地址。稍后应用可保留当前连接。");
         if(localSelected(profile))dialog.paragraph("请先断开专用热点终端。重连时系统可能临时分配本地地址，待桥接就绪后再让终端接入隔离测试网。");
         else if(bridging()&&effective(profile).localBridge)dialog.paragraph("应用时会停止本次桥接使用的专用热点。");
         else if(enableShared||bridging())dialog.paragraph("重连期间热点可能恢复移动网络共享。请先断开热点终端，待桥接通过检查后再接入。");
@@ -542,6 +533,7 @@ public final class MainActivity extends Activity {
     void toggle(){
         if(atHome()){dashboard.identify();return;}
         if((!busy||waiting)&&!HomeWatch.warning(homeWatch.state).isEmpty()){homeWatch.refresh();return;}
+        if(wgOnly()){toggleVx();return;}
         if(busy){
             if((!address.isEmpty()||phase.startsWith("热点已隔离"))&&!restarting)confirmDisconnect();
             else service(STOP);
@@ -549,12 +541,25 @@ public final class MainActivity extends Activity {
         }
         requestStart();
     }
+    void toggleWg(){
+        if(busy){
+            if(!changingLayer&&!restarting&&(wgOnly()||!address.isEmpty()))confirmDisconnect();
+        }else if(!atHome()&&HomeWatch.warning(homeWatch.state).isEmpty())requestStart(true);
+    }
+    void toggleVx(){
+        if(changingLayer||restarting||bridging())return;
+        if(wgOnly()){
+            if(!profile.valid()){openConnection();return;}
+            if(transportChanged(this,profile)){confirmApply();return;}
+            service(VX_START);
+        }else if(!address.isEmpty())service(VX_STOP);
+    }
     void confirmDisconnect(){
         if(phase.startsWith("热点已隔离")){
             confirm("结束热点隔离？","请先关闭系统热点。解除隔离后，仍连接的终端可能通过手机使用移动数据。","继续隔离","结束隔离",()->{if(busy)service(STOP);});
             return;
         }
-        confirm("断开连接？","将释放家庭 DHCP 地址并撤销分流规则。手动断开后，本次离家不再自动恢复。"+(!bridging()?"":effective(profile).localBridge?" 将停止本次桥接使用的专用热点。":" 热点将恢复系统共享，可能消耗移动流量。"),"保持连接","断开连接",()->{if(busy)service(STOP);});
+        confirm("断开连接？",(wgOnly()?"将断开 WireGuard。":"将释放家庭 DHCP 地址，断开 VXLAN 和 WireGuard 并恢复原网络。")+"手动断开后，本次离家不再自动恢复。"+(!bridging()?"":effective(profile).localBridge?" 将停止本次桥接使用的专用热点。":" 热点将恢复系统共享，可能消耗移动流量。"),"保持连接","断开连接",()->{if(busy)service(STOP);});
     }
     void confirm(String title,String message,String cancel,String ok,Runnable yes){
         Sheet modal=sheet(title);
@@ -566,34 +571,33 @@ public final class MainActivity extends Activity {
         sheet=panel.dialog;
         return panel;
     }
-    void requestStart(){
-        if(!profile.valid()){openConnection();return;}
+    void requestStart(){requestStart(false);}
+    private void requestStart(boolean standalone){
+        if(!(standalone?profile.validWG():profile.valid())){openConnection();return;}
         if(profile.publicKey().isEmpty()){if(!creating)generate();return;}
         if(Build.VERSION.SDK_INT>=33&&checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)!=0
                 && !getPreferences(0).getBoolean("asked",false)){
             getPreferences(0).edit().putBoolean("asked",true).apply();
-            requestPermissions(new String[]{android.Manifest.permission.POST_NOTIFICATIONS},17);return;
+            requestPermissions(new String[]{android.Manifest.permission.POST_NOTIFICATIONS},standalone?18:17);return;
         }
-        checkedStart();
-    }
-    private void checkedStart(){
-        if(!busy)service(START);
+        if(!busy)service(standalone?WG_START:START);
     }
     boolean atHome(){
         return profile.homeEnabled&&homeWatch.state==HomeNetwork.State.HOME&&(!busy||waiting);
     }
     @Override public void onRequestPermissionsResult(int code,String[] perms,int[] results){
-        super.onRequestPermissionsResult(code,perms,results);if(code==17&&!busy)checkedStart();
-        if(code==TrafficPanel.NOTIFICATIONS&&traffic!=null)traffic.begin();
+        super.onRequestPermissionsResult(code,perms,results);
+        if((code==17||code==18)&&!busy)service(code==18?WG_START:START);
     }
     void refresh(){
         if(isDestroyed()||wizard!=null)return;
-        if(page==4){traffic.updateMode();return;}
         if(page==HOTSPOT){hotspot.refresh();return;}
         if(page==3){
             diagnose.setEnabled(!busy);diagnose.setAlpha(busy?.55f:1f);
             diagnose.setText(checking?"检测中":"环境检测");
-            checkProgress();homePanel.refresh();routing.refresh();return;
+            checkProgress();homePanel.refresh();
+            applyTunnel.setVisibility(live()&&!restarting&&!changingLayer&&transportChanged(this,profile)?View.VISIBLE:View.GONE);
+            return;
         }
         if(page==2){logsPanel.refresh();return;}
         if(page==0){dashboard.refresh();return;}

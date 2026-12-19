@@ -62,11 +62,12 @@ final class NavigationShell extends FrameLayout {
         toggle=item("收起侧栏","open",-1,()->setOpen(!open,true));
         arrow=(Artwork)((FrameLayout)toggle.getChildAt(0)).getChildAt(0);
         a.gap(rail,top+9);
-        String[] names={"连接","配置","热点桥接","分流查询","日志"};
-        String[] images={"home","settings","hotspot","traffic","logs"};
-        int[] tabs={0,3,HOTSPOT,4,2};
+        String[] names={"连接","配置","热点桥接","日志"};
+        String[] images={"home","settings","hotspot","logs"};
+        int[] tabs={0,3,HOTSPOT,2};
         for(int i=0;i<tabs.length;i++){
             final int dest=tabs[i];
+            if(dest==HOTSPOT&&!Profile.hasCellular(a))continue;
             if(i>0)a.gap(rail,dock?12:10);
             item(names[i],images[i],dest,()->{collapseOverlay();a.navigate(dest);});
         }

@@ -1,6 +1,14 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Droid LAN · 家庭网络连接预览</title>
+</head>
+<body>
 <div id="dl-home-preview" lang="zh-CN">
   <div class="dl-demo" aria-label="模拟网络">
-    <span>0.5.0 历史预览</span>
+    <span>0.10.0-experimental (28) · Wi-Fi 版平板</span>
     <div role="group" aria-label="切换网络场景">
       <button data-where="home" aria-pressed="true">在家</button>
       <button data-where="away" aria-pressed="false">离家</button>
@@ -23,8 +31,12 @@
             <div class="dl-kicker"><i></i><span id="dl-caption">家庭局域网 · Wi-Fi 直连</span></div>
             <strong id="dl-ip">192.168.123.65</strong>
             <div id="dl-desc"></div>
-            <button id="dl-cta" data-do="primary">已在家庭网络</button>
+            <button id="dl-cta" data-do="primary">识别详情</button>
           </section>
+          <div class="dl-layers" role="group" aria-label="分步连接" hidden>
+            <button class="dl-light" data-do="wg">连接 WG</button>
+            <button class="dl-light" data-do="vxlan" disabled>连接 VXLAN</button>
+          </div>
           <div class="dl-resume"><canvas data-art="wifi"></canvas><b id="dl-resume-label">离家后自动恢复</b><button data-do="arm">取消恢复</button></div>
           <div class="dl-meters dl-box" hidden>
             <div>连接时长<b>00:06:32</b></div><div>接收<b>18.2 MB</b></div><div>发送<b>2.4 MB</b></div>
@@ -42,11 +54,14 @@
             <div class="dl-step"><span><canvas data-art="layers"></canvas></span><div>VXLAN<small></small></div><em></em></div>
             <div class="dl-step"><span><canvas data-art="dhcp"></canvas></span><div>DHCP<small></small></div><em></em></div>
           </section>
-          <button class="dl-box dl-route" data-page="config">
-            <div class="dl-row"><b>分流 · 仅家庭网络</b><canvas data-art="arrow"></canvas></div>
-            <small>公网使用当前网络。其他私有 LAN 直连。</small>
-            <small>家庭网络发现 · mDNS、SSDP</small>
-          </button>
+          <section class="dl-box" id="dl-lease" hidden>
+            <b>家庭 DHCP 租约</b>
+            <div class="dl-fixed">IPv4 地址<span>192.168.123.210</span></div>
+            <div class="dl-fixed">子网掩码<span>255.255.255.0</span></div>
+            <div class="dl-fixed">家庭网关<span>192.168.123.254</span></div>
+            <div class="dl-fixed">DHCP DNS<span>198.18.0.2<br>192.168.123.2</span></div>
+            <small>除隧道入口等必要例外，全部 IPv4 通过家庭网卡 dltap0。使用 DHCP 下发的 DNS，阻止公网 IPv6 绕行。</small>
+          </section>
         </div>
       </div>
       <div data-screen="config" class="dl-grid" hidden>
@@ -56,10 +71,8 @@
             <strong id="dl-detected" aria-live="polite">已在家庭网络</strong>
             <div id="dl-identity">
               <small>Home Wi-Fi</small><small>网段　192.168.123.0/24</small>
-              <small>网关　192.168.123.1</small><small>网关 MAC　A2:14:62:8F:23:01</small>
-              <small>接入点　A0:11:22:33:44:55</small>
             </div>
-            <small id="dl-privacy" hidden>使用 Root 读取当前 Wi-Fi 名称、接入点、网段和网关 MAC，仅随加密备份导出。</small>
+            <small id="dl-privacy" hidden>使用 Root 读取当前 Wi-Fi 名称和 IPv4 网段，仅随加密备份导出。</small>
             <div class="dl-edit"><button data-do="remember" class="dl-light">重新记住当前 Wi-Fi</button><button data-do="forget" class="dl-forget">忘记</button></div>
             <label class="dl-row dl-bottom"><div><b>离家自动恢复</b><small>恢复回家前的连接。手动断开后不再恢复。</small></div><input type="checkbox" role="switch" id="dl-auto" checked></label>
             <button class="dl-light dl-full" id="dl-stop" data-do="arm">取消本次离家恢复</button>
@@ -67,15 +80,9 @@
         </div>
         <div class="dl-col">
           <section class="dl-box">
-            <div class="dl-row"><b>固定路由</b></div><small>连接后自动生效，优先于以下分流规则。</small>
-            <div class="dl-fixed">DHCP 网段<span>192.168.123.0/24</span></div>
-            <div class="dl-fixed">WireGuard 网段<span>10.20.20.0/24</span></div>
-            <label class="dl-row dl-bottom"><b>代理全部 LAN</b><input role="switch" type="checkbox" id="dl-lan"></label>
-          </section>
-          <section class="dl-box">
-            <div class="dl-row"><b>公网分流</b></div>
-            <small>仅处理 IPv4。WireGuard 公网入口始终直连。</small>
-            <div class="dl-fixed">仅家庭网络<span>已选择</span></div>
+            <div class="dl-row"><b>隧道配置</b><button class="dl-link" data-page="editor">查看参数</button></div>
+            <div class="dl-fixed">WireGuard<span>10.20.20.210</span></div>
+            <div class="dl-fixed">VXLAN<span>VNI 210 · UDP 4789</span></div>
           </section>
         </div>
       </div>
@@ -133,6 +140,8 @@
 #dl-home-preview #dl-desc{white-space:pre-line;color:#d5e5ff;font-size:13px;max-width:55%;min-height:42px;line-height:1.55;margin-bottom:14px}
 #dl-home-preview #dl-cta{background:var(--hero);color:#1655dc;border-radius:12px;min-width:133px;padding:12px 14px;font-weight:650;margin-top:auto}
 #dl-home-preview #dl-cta.dl-local{background:#00826d;color:var(--hero)}
+#dl-home-preview .dl-layers{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+#dl-home-preview .dl-layers button{font-size:13px;min-height:40px;padding:7px 8px}
 #dl-home-preview .dl-resume{padding:10px 12px;border-radius:15px;background:var(--mint);color:var(--green)}
 #dl-home-preview .dl-resume b{font-size:13px;flex:1}
 #dl-home-preview .dl-resume button{font-weight:600;padding:9px 12px;background:var(--paper);border-radius:10px;font-size:13px}
@@ -182,7 +191,7 @@
   #dl-home-preview .dl-grid{grid-template-columns:1fr}
   #dl-home-preview .dl-app{max-width:430px;padding:0 13px}
   #dl-home-preview nav{margin-inline:-13px}
-  #dl-home-preview .dl-key,#dl-home-preview .dl-route{display:none}
+  #dl-home-preview .dl-key{display:none}
   #dl-home-preview .dl-demo{justify-content:center}
   #dl-home-preview .dl-demo>span{display:none}
   #dl-home-preview .dl-demo button{padding-inline:14px}
@@ -196,12 +205,13 @@
   const $=selector=>root.querySelector(selector), all=selector=>[...root.querySelectorAll(selector)]
   const put=(selector,text)=>{$(selector).textContent=text}
   const nl=String.fromCharCode(10)
-  const flags={where:'home',page:'dashboard',remembered:true,enabled:true,auto:true,armed:true,connected:false,lan:false}
+  const flags={where:'home',page:'dashboard',remembered:true,enabled:true,auto:true,armed:true,connection:'off',resume:'full'}
   const events=['已在家庭网络，离家后恢复连接','已断开','已回家，正在断开隧道']
   const message=text=>{if(events[0]!==text)events.unshift(text);events.splice(7)}
   const local=()=>flags.enabled&&flags.where==='home'
   const conflict=()=>flags.where==='collision'||flags.where==='home'&&!flags.enabled
-  const busy=()=>flags.armed||flags.connected
+  const hasWg=()=>flags.connection!=='off'
+  const busy=()=>flags.armed||hasWg()
   const pending=()=>flags.armed&&!local()
   let accept=null
   const dialog=(title,text,ok,callback)=>{
@@ -297,7 +307,7 @@
     if(type==='key'){disk(16.5,7.5,5);path('M13 11L3 21V17H6V14H9V13')}
   }
   function render(){
-    const localNow=local(),blocked=conflict(),up=flags.connected,live=up||localNow
+    const localNow=local(),blocked=conflict(),wg=hasWg(),full=flags.connection==='full'
     all('[data-where]').forEach(b=>b.setAttribute('aria-pressed',b.dataset.where===flags.where))
     all('[data-screen]').forEach(e=>e.hidden=e.dataset.screen!==flags.page)
     all('nav button').forEach(b=>{
@@ -310,27 +320,38 @@
     $('.dl-profile').hidden=flags.page==='logs'
     $('.dl-pagebar').hidden=flags.page!=='config'&&!editor
     put('#dl-title',editor?'隧道配置':'配置');$('#dl-check').hidden=editor;$('#dl-check').disabled=busy()
-    put('#dl-caption',localNow?'家庭局域网  ·  Wi-Fi 直连':up?'家庭局域网  ·  已连接':'家庭局域网')
-    put('#dl-ip',localNow?'192.168.123.65':blocked?'网段重叠':up?'192.168.123.210':'未连接')
-    put('#dl-desc',localNow?'Home Wi-Fi'+nl+'192.168.123.0/24':blocked?'当前 Wi-Fi 与家庭网段重叠，请切换网络':up?'仅家庭网络  ·  192.168.123.0/24':'仅家庭网络  ·  IPv4')
-    put('#dl-cta',localNow?'已在家庭网络':pending()?'取消恢复':blocked?'查看配置':up?'断开连接':'连接家庭网络')
+    put('#dl-caption',localNow?'家庭局域网 · Wi-Fi 直连':full?'WireGuard + VXLAN':wg?'WireGuard':'家庭局域网')
+    put('#dl-ip',localNow?'192.168.123.65':blocked?'网段重叠':full?'192.168.123.210':wg?'WG 已连接':'未连接')
+    const descriptions={
+      off:'先连接 WG，再连接 VXLAN，或直接连接家庭网络。',
+      wg:'继续使用当前网络和 DNS',
+      full:'家庭 IPv4 · DHCP 已分配'
+    }
+    put('#dl-desc',localNow?'Home Wi-Fi'+nl+'192.168.123.0/24':blocked?'当前 Wi-Fi 与家庭网段重叠，请切换网络':descriptions[flags.connection])
+    put('#dl-cta',localNow?'识别详情':pending()?'取消恢复':blocked?'查看配置':full?'断开连接':'连接家庭网络')
     $('#dl-cta').classList.toggle('dl-local',localNow)
+    put('[data-do=wg]',wg?'断开 WG':'连接 WG')
+    put('[data-do=vxlan]',full?'断开 VXLAN':'连接 VXLAN')
+    $('.dl-layers').hidden=blocked||localNow||pending()
+    $('[data-do=vxlan]').disabled=!wg
+    $('#dl-lease').hidden=!full
     $('.dl-resume').hidden=!localNow||!flags.auto
     put('#dl-resume-label',flags.armed?'离家后自动恢复':'本次离家未安排连接')
     put('[data-do=arm]',flags.armed?'取消恢复':'离家时连接')
     $('.dl-meters').hidden=localNow||flags.armed
-    all('.dl-meters b').forEach((b,i)=>b.textContent=up?['00:06:32','18.2 MB','2.4 MB'][i]:'—')
-    const info=localNow?['当前使用本地 Wi-Fi','无需二层隧道','192.168.123.65 · Wi-Fi']:['home.example.com:12121','VNI 210  ·  UDP 4789',up?'192.168.123.210/24':'自动获取家庭 IP 地址']
-    const stage=localNow?['已跳过','已跳过','本地']:up?['已握手','转发中','已分配']:['待连接','待连接','待连接']
+    const totals=full?['00:06:32','18.2 MB','2.4 MB']:['—','—','—']
+    all('.dl-meters b').forEach((b,i)=>b.textContent=totals[i])
+    const info=localNow?['当前使用本地 Wi-Fi','无需二层隧道','192.168.123.65 · Wi-Fi']:
+      ['home.example.com:12121','VNI 210  ·  UDP 4789',full?'192.168.123.210/24':'VXLAN 连接后获取地址']
+    const stage=localNow?['已跳过','已跳过','本地']:[wg?'已握手':'待连接',full?'转发中':'待连接',full?'已分配':'待连接']
     all('.dl-step').forEach((e,i)=>{
       e.querySelector('small').textContent=info[i];const label=e.querySelector('em')
-      label.textContent=stage[i];label.classList.toggle('dl-good',live)
+      label.textContent=stage[i];label.classList.toggle('dl-good',localNow||full||(i===0&&wg))
     })
     put('#dl-detected',!flags.remembered?'尚未设置':!flags.enabled?'识别已关闭':localNow?'已在家庭网络':blocked?'当前 Wi-Fi 与家庭网段重叠':'当前不在家中')
     $('#dl-detected').style.color=localNow?'var(--green)':flags.enabled&&blocked?'var(--red)':'var(--sub)'
     $('#dl-enable').checked=flags.enabled;$('#dl-enable').disabled=busy()
-    $('#dl-auto').checked=flags.auto;$('#dl-auto').disabled=busy()||!flags.enabled
-    $('#dl-lan').checked=flags.lan;$('#dl-lan').disabled=busy()
+    $('#dl-auto').checked=flags.auto;$('#dl-auto').disabled=!flags.enabled
     $('#dl-identity').hidden=!flags.remembered;$('#dl-privacy').hidden=flags.remembered
     put('[data-do=remember]',flags.remembered?'重新记住当前 Wi-Fi':'记住当前 Wi-Fi')
     $('[data-do=forget]').hidden=!flags.remembered
@@ -338,30 +359,48 @@
     $('#dl-stop').hidden=!flags.armed
     put('#dl-stop','取消本次离家恢复')
     put('#dl-log',events.join(nl))
-    put('.dl-route small',flags.lan?'公网使用当前网络。全部私有 LAN 走 VXLAN。':'公网使用当前网络。其他私有 LAN 直连。')
     all('canvas').forEach(icon)
   }
   function save(){
     render()
     if(window.openai?.setWidgetState)window.openai.setWidgetState({modelContent:{scenario:flags.where,page:flags.page},privateContent:{...flags}}).catch(()=>{})
   }
+  function connect(next){
+    const previous=flags.connection
+    flags.connection=next
+    flags.armed=false
+    if(next==='full')message('已连接家庭网络 · DHCP 192.168.123.210/24')
+    if(next==='wg')message(previous==='full'?'已断开 VXLAN，保留 WG，恢复当前网络':'已连接 WG，继续使用当前网络')
+    if(next==='off')message('已断开连接')
+  }
+  function disconnect(){
+    const summary=flags.connection==='wg'?'将断开 WireGuard。':'将释放家庭 DHCP 地址，断开 VXLAN 和 WireGuard 并恢复原网络。'
+    dialog('断开连接？',summary+'手动断开后，本次离家不再自动恢复。','断开连接',()=>connect('off'))
+  }
   function change(where){
     if(where===flags.where)return
     flags.where=where
-    if(where==='home'&&flags.enabled){
-      if(flags.connected){flags.armed=flags.auto;message('已回家，正在断开隧道')}
-      flags.connected=false;message(flags.armed?'已在家庭网络，离家后恢复连接':'已在家庭网络，使用 Wi-Fi 直连')
+    if(local()){
+      if(hasWg()){
+        flags.resume=flags.connection
+        flags.armed=flags.auto
+        message('已回家，正在断开隧道')
+      }
+      flags.connection='off'
+      message(flags.armed?'已在家庭网络，离家后恢复连接':'已在家庭网络，使用 Wi-Fi 直连')
     }else if(conflict()){
-      flags.connected=false;message('当前 Wi-Fi 与家庭网段重叠，请切换网络')
+      flags.connection='off'
+      message('当前 Wi-Fi 与家庭网段重叠，请切换网络')
     }else if(flags.armed){
-      flags.connected=true;flags.armed=false;message('已离开家庭网络，正在恢复连接');message('已连接 · 192.168.123.210/24')
+      message('已离开家庭网络，正在恢复连接')
+      connect(flags.resume)
     }else message('已切换到外部网络')
   }
   function capture(){
     if(flags.where!=='home'){
       dialog('请先连接家庭 Wi-Fi','当前场景是外部网络。','知道了');return
     }
-    dialog('设为家庭 Wi-Fi？',['Home Wi-Fi','网段　192.168.123.0/24','网关　192.168.123.1','网关 MAC　A2:14:62:8F:23:01','接入点　A0:11:22:33:44:55','','回到此网络时会自动断开隧道，使用 Wi-Fi 直连。'].join(nl),'记住并启用',()=>{
+    dialog('设为家庭 Wi-Fi？',['Home Wi-Fi','网段　192.168.123.0/24','','回到此网络时会自动断开隧道，使用 Wi-Fi 直连。'].join(nl),'记住并启用',()=>{
       flags.remembered=true;flags.enabled=true;message('已记住家庭 Wi-Fi')
     })
   }
@@ -381,19 +420,28 @@
       flags.remembered=false;flags.enabled=false;flags.auto=false
     })
     if(action==='arm'){
-      if(flags.connected){flags.connected=false;message('已断开')}
-      else{flags.armed=!flags.armed;message(flags.armed?'已在家庭网络，离家后恢复连接':'已取消离家恢复')}
+      flags.armed=!flags.armed
+      if(flags.armed)flags.resume='full'
+      message(flags.armed?'已在家庭网络，离家后恢复连接':'已取消离家恢复')
     }
     if(action==='primary'){
       if(pending()){flags.armed=false;message('已取消离家恢复')}
       else if(local()||conflict())flags.page='config'
-      else{flags.connected=!flags.connected;message(flags.connected?'已连接 · 192.168.123.210/24':'已断开')}
+      else if(flags.connection==='full')disconnect()
+      else connect('full')
     }
+    if(action==='wg'){
+      if(hasWg())disconnect()
+      else connect('wg')
+    }
+    if(action==='vxlan'&&hasWg())connect(flags.connection==='full'?'wg':'full')
     save()
   })
   root.addEventListener('change',e=>{
-    if(e.target.id==='dl-auto')flags.auto=e.target.checked
-    if(e.target.id==='dl-lan')flags.lan=e.target.checked
+    if(e.target.id==='dl-auto'){
+      flags.auto=e.target.checked
+      if(!flags.auto)flags.armed=false
+    }
     if(e.target.id==='dl-enable'){
       if(!flags.remembered)capture()
       else{flags.enabled=e.target.checked;if(!flags.enabled)flags.auto=false}
@@ -405,6 +453,9 @@
     const s=saved?.privateContent
     if(s&&['home','away','collision'].includes(s.where)&&['dashboard','config','logs','editor'].includes(s.page)){
       for(const key of Object.keys(flags))if(typeof s[key]===typeof flags[key])flags[key]=s[key]
+      if(!['off','wg','full'].includes(s.connection))flags.connection=s.connected?'full':'off'
+      if(!['wg','full'].includes(flags.resume))flags.resume='full'
+      if(flags.where!=='away'||flags.armed)flags.connection='off'
     }
     render()
   }
@@ -414,3 +465,5 @@
   matchMedia('(prefers-color-scheme: dark)').addEventListener('change',render)
 })()
 </script>
+</body>
+</html>

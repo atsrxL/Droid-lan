@@ -8,7 +8,7 @@ import java.security.*;
 import java.security.spec.*;
 import java.util.Arrays;
 import java.util.List;
-import java.util.Map;
+import android.content.pm.PackageManager;
 import java.util.UUID;
 import java.util.Locale;
 import javax.crypto.*;
@@ -17,12 +17,11 @@ import javax.crypto.spec.GCMParameterSpec;
 final class Profile {
     static final String[] defaults={"","","51820","10.10.0.2","10.10.0.1","100","4789","1360"};
     static final String[] labels={"路由器地址","路由器公钥","WireGuard 端口","本机隧道 IP","路由器隧道 IP","VNI","VXLAN 端口","TAP MTU"};
-    static final String ROUTE_HOME="home",ROUTE_WHITE="white",ROUTE_BLACK="black",ROUTE_GLOBAL="global";
     final String[] v=defaults.clone();
-    String routeMode=ROUTE_HOME;
-    boolean allLan,mdns,ssdp,broadcast,multicast;
-    String dnsMode="follow",customDns="";
-    boolean customViaHome;
+    final boolean cellular;
+    static boolean hasCellular(Context ctx){
+        return ctx.getPackageManager().hasSystemFeature(PackageManager.FEATURE_TELEPHONY_DATA);
+    }
     HomeNetwork home;
     boolean homeEnabled,resumeAway,hotspot,localBridge;
     final SharedPreferences prefs;
@@ -57,16 +56,13 @@ final class Profile {
         return name!=null && !name.trim().isEmpty() && name.length()<=40 &&
                 !java.util.regex.Pattern.compile("[\\p{Cc}\\p{Cf}]").matcher(name).find();
     }
-    static boolean validRouteMode(String mode){
-        return ROUTE_HOME.equals(mode)||ROUTE_WHITE.equals(mode)||ROUTE_BLACK.equals(mode)||ROUTE_GLOBAL.equals(mode);
-    }
-
     boolean sharedBridge(){return hotspot&&!localBridge;}
     void readBridge(){
-        hotspot=prefs.getBoolean("hotspot",false);
+        hotspot=cellular&&prefs.getBoolean("hotspot",false);
         localBridge=hotspot&&prefs.getBoolean("localBridge",false);
     }
     boolean saveBridge(boolean enabled,boolean local){
+        if(enabled&&!cellular)return false;
         boolean old=prefs.getBoolean("hotspot",false),oldLocal=prefs.getBoolean("localBridge",false);
         boolean saved=prefs.edit().putBoolean("hotspot",enabled).putBoolean("localBridge",enabled&&local).commit();
         if(!saved)prefs.edit().putBoolean("hotspot",old).putBoolean("localBridge",oldLocal).commit();
@@ -76,20 +72,9 @@ final class Profile {
     Profile(Context c){this(c,selected(c));}
     Profile(Context c,String key) {
         id=key;
+        cellular=hasCellular(c);
         prefs=c.getSharedPreferences(key.equals(LEGACY)?LEGACY:"home-"+key,Context.MODE_PRIVATE);
         for(int i=0;i<v.length;i++) v[i]=prefs.getString("cfg"+i,v[i]);
-        Map<String,?> all=prefs.getAll();
-        routeMode=prefs.getString("routeMode",ROUTE_HOME);
-        boolean hasMdns=all.containsKey("mdns"),hasSsdp=all.containsKey("ssdp");
-        boolean legacy=(!hasMdns||!hasSsdp)&&prefs.getBoolean("discovery",false);
-        dnsMode=prefs.getString("dnsMode",prefs.getBoolean("smartDns",false)?"smart":"follow");
-        customDns=prefs.getString("customDns","");
-        customViaHome=prefs.getBoolean("customViaHome",false);
-        allLan=prefs.getBoolean("allLan",false);
-        mdns=hasMdns?prefs.getBoolean("mdns",false):legacy;
-        ssdp=hasSsdp?prefs.getBoolean("ssdp",false):legacy;
-        broadcast=prefs.getBoolean("broadcast",false);
-        multicast=prefs.getBoolean("multicast",false);
         String saved=prefs.getString("homeWifi","");
         if(!saved.isEmpty()){
             try{
@@ -105,42 +90,12 @@ final class Profile {
         homeEnabled=home!=null&&prefs.getBoolean("homeEnabled",false);
         resumeAway=homeEnabled&&prefs.getBoolean("resumeAway",false);
     }
-    static boolean dnsAddress(String ip,boolean viaHome){
-        if(ip==null||ip.isEmpty()||ip.length()>45)return false;
-        if(ipv4(ip))return !viaHome||!ip.startsWith("169.254.");
-        // Only numeric IPv6 literals are permitted. Never resolve user-entered names.
-        if(viaHome||!ip.contains(":")||!ip.matches("[a-fA-F0-9:]+"))return false;
-        try{
-            InetAddress v6=InetAddress.getByName(ip);
-            return v6 instanceof Inet6Address&&!v6.isAnyLocalAddress()&&!v6.isLoopbackAddress()&&!v6.isMulticastAddress();
-        }catch(UnknownHostException invalid){return false;}
-    }
-    boolean validDns(){
-        if(!Arrays.asList("follow","smart","home","local","custom").contains(dnsMode)||customDns==null)return false;
-        return customDns.isEmpty()?!"custom".equals(dnsMode):dnsAddress(customDns,customViaHome);
-    }
-    boolean usesLocalDns(){
-        return !("home".equals(dnsMode)||"custom".equals(dnsMode)&&customViaHome||
-                "follow".equals(dnsMode)&&ROUTE_GLOBAL.equals(routeMode));
-    }
     void save(){
-        if(!validRouteMode(routeMode)||!validDns())throw new IllegalArgumentException("routing");
         SharedPreferences.Editor e=prefs.edit()
                 .putBoolean("hotspot",hotspot)
                 .putBoolean("localBridge",hotspot&&localBridge)
                 .putBoolean("homeEnabled",homeEnabled)
-                .putBoolean("resumeAway",resumeAway)
-                .remove("discovery")
-                .putString("routeMode",routeMode)
-                .remove("smartDns")
-                .putString("dnsMode",dnsMode)
-                .putString("customDns",customDns)
-                .putBoolean("customViaHome",customViaHome)
-                .putBoolean("allLan",allLan)
-                .putBoolean("mdns",mdns)
-                .putBoolean("ssdp",ssdp)
-                .putBoolean("broadcast",broadcast)
-                .putBoolean("multicast",multicast);
+                .putBoolean("resumeAway",resumeAway);
         if(home==null)e.remove("homeWifi");
         else try{e.putString("homeWifi",home.json().toString());}
         catch(org.json.JSONException ex){throw new IllegalStateException(ex);}
@@ -224,9 +179,13 @@ final class Profile {
         if(s.matches("[1-9][0-9]{0,7}") && Integer.parseInt(s)>=min && Integer.parseInt(s)<=max) return null;
         return "取值范围 "+min+" – "+max;
     }
+    boolean validWG(){
+        for(int i=0;i<5;i++)if(error(i)!=null)return false;
+        return true;
+    }
     boolean valid(){
-        if(!validRouteMode(routeMode)||!validDns()) return false;
-        for(int i=0;i<v.length;i++) if(error(i)!=null) return false;
+        if(!validWG())return false;
+        for(int i=5;i<v.length;i++)if(error(i)!=null)return false;
         return true;
     }
     String endpoint() throws Exception {
@@ -237,17 +196,30 @@ final class Profile {
         }
         throw new UnknownHostException();
     }
-    private static String flag(boolean on){return on?"1":"0";}
-    boolean sameDns(Profile p){
-        return dnsMode.equals(p.dnsMode)&&(!"custom".equals(dnsMode)||
-                customDns.equals(p.customDns)&&customViaHome==p.customViaHome);
+    private static int ip4(String value){
+        int n=0;
+        for(String part:value.split("\\."))n=(n<<8)|Integer.parseInt(part);
+        return n;
     }
-    boolean samePolicy(Profile p){return sameDns(p)&&routingArgs().equals(p.routingArgs());}
-    String routingArgs(){
-        if(!validRouteMode(routeMode))throw new IllegalArgumentException("routeMode");
-        return routeMode+" "+flag(allLan)+" "+flag(mdns)+" "+flag(ssdp)+" "+flag(broadcast)+" "+flag(multicast);
+    static String network(Profile p,Context ctx){
+        String peer=p.v[4],local=p.v[3],bits=p.wizard(ctx).getString("saved11","");
+        if(!Profile.ipv4(peer)||!Profile.ipv4(local))return "等待配置";
+        if(!bits.matches("[1-9]|[12][0-9]|30"))return peer+"/32";
+        int mask=-1<<(32-Integer.parseInt(bits)),base=ip4(peer)&mask;
+        if(base!=(ip4(local)&mask))return peer+"/32";
+        return (base>>>24)+"."+(base>>>16&255)+"."+(base>>>8&255)+"."+(base&255)+"/"+bits;
     }
-    String args(String host){
-        return v[3]+" "+v[4]+" "+host+" "+v[2]+" "+v[1]+" "+v[5]+" "+v[6]+" "+v[7]+" "+mac()+" "+routingArgs();
+    static boolean contains(String cidr,String address){
+        String[] parts=cidr.split("/");
+        int mask=-1<<(32-Integer.parseInt(parts[1]));
+        return (ip4(parts[0])&mask)==(ip4(address)&mask);
+    }
+    String vxArgs(){
+        if(!validMac(mac()))throw new IllegalStateException("Invalid TAP address");
+        return v[5]+" "+v[6]+" "+v[7]+" "+mac();
+    }
+    String args(String host,boolean onlyWG){
+        String wg=v[3]+" "+v[4]+" "+host+" "+v[2]+" "+v[1];
+        return onlyWG?wg:wg+" "+vxArgs();
     }
 }

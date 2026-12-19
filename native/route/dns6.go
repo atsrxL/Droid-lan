@@ -6,8 +6,8 @@ import (
 	"fmt"
 	"net"
 	"os"
-	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -34,7 +34,7 @@ func listenDNS(config net.ListenConfig, family, host string, movable bool) (net.
 	}
 }
 
-// The policy rules only deliver local port 53 queries to these loopback
+// The port 53 rules only deliver local queries to these loopback
 // sockets. Transparent replies retain the DNS address selected by the app.
 // A single redirect port remains a fallback for older IPv4 kernels.
 func dnsRelay(mode string) error {
@@ -68,31 +68,7 @@ func dnsRelay(mode string) error {
 	defer tcp.Close()
 	defer udp.Close()
 	failures := make(chan error, 2)
-	slots := make(chan struct{}, 64)
-	relay := dns.HandlerFunc(func(w dns.ResponseWriter, q *dns.Msg) {
-		fail := func() { w.WriteMsg(new(dns.Msg).SetRcode(q, dns.RcodeServerFailure)) }
-		select {
-		case slots <- struct{}{}:
-			defer func() { <-slots }()
-		default:
-			fail()
-			return
-		}
-		// A single atomic rename switches both protocols to the prepared policy.
-		data, err := os.ReadFile("dns-port")
-		port, parse := strconv.ParseUint(strings.TrimSpace(string(data)), 10, 16)
-		if err != nil || parse != nil || port == 0 {
-			fail()
-			return
-		}
-		client := dns.Client{Net: w.RemoteAddr().Network() + "4", Timeout: 5 * time.Second, UDPSize: 4096}
-		reply, _, err := client.Exchange(q, fmt.Sprintf("127.0.0.1:%d", port))
-		if err != nil {
-			fail()
-			return
-		}
-		w.WriteMsg(reply)
-	})
+	relay := &dhcpDNS{slots: make(chan struct{}, 64), warning: "dns" + family + "-failed"}
 	for _, server := range []*dns.Server{
 		{Net: "udp" + family, PacketConn: udp, Handler: relay, UDPSize: 4096},
 		{Net: "tcp" + family, Listener: tcp, Handler: relay, IdleTimeout: func() time.Duration { return 5 * time.Second }},
@@ -108,4 +84,103 @@ func dnsRelay(mode string) error {
 		return err
 	}
 	return <-failures
+}
+
+// The supervisor atomically publishes the validated lease after changing
+// the TAP address and gateway. No names, answers or cache survive a query.
+type dhcpDNS struct {
+	slots   chan struct{}
+	warning string
+	mu      sync.Mutex
+	failed  bool
+}
+
+// Discard replies that raced a renewal. The supervisor also clears stale
+// warnings when publishing a new lease.
+func (r *dhcpDNS) health(lease string, failed bool) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	current, err := os.ReadFile("lease")
+	if err != nil || string(current) != lease {
+		return false
+	}
+	if failed {
+		_ = os.WriteFile(r.warning, current, 0600)
+	} else if r.failed {
+		_ = os.Remove(r.warning)
+	}
+	r.failed = failed
+	return true
+}
+
+func bindTAP(_, _ string, raw syscall.RawConn) error {
+	var option error
+	if err := raw.Control(func(fd uintptr) {
+		option = unix.SetsockoptString(int(fd), unix.SOL_SOCKET, unix.SO_BINDTODEVICE, "dltap0")
+	}); err != nil {
+		return err
+	}
+	return option
+}
+
+func (r *dhcpDNS) ServeDNS(w dns.ResponseWriter, q *dns.Msg) {
+	fail := func() { w.WriteMsg(new(dns.Msg).SetRcode(q, dns.RcodeServerFailure)) }
+	if len(q.Question) != 1 || q.Opcode != dns.OpcodeQuery || q.Question[0].Qclass != dns.ClassINET {
+		fail()
+		return
+	}
+	select {
+	case r.slots <- struct{}{}:
+		defer func() { <-r.slots }()
+	default:
+		fail()
+		return
+	}
+	raw, err := os.ReadFile("lease")
+	fields := strings.Fields(string(raw))
+	if err != nil || len(fields) != 6 || fields[5] == "-" {
+		fail()
+		return
+	}
+	servers := strings.Split(fields[5], ",")
+	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
+	defer cancel()
+	timeout := 4 * time.Second / time.Duration(len(servers))
+	client := dns.Client{
+		Net:     w.RemoteAddr().Network() + "4",
+		UDPSize: 4096,
+		Timeout: timeout,
+		Dialer:  &net.Dialer{Timeout: timeout, Control: bindTAP},
+	}
+	for _, server := range servers {
+		reply, _, err := client.ExchangeContext(ctx, q, net.JoinHostPort(server, "53"))
+		if err != nil || !validAnswer(q, reply) {
+			continue
+		}
+		if !r.health(string(raw), false) {
+			fail()
+			return
+		}
+		// The transport has no public IPv6 route. Avoid IPv6 address hints.
+		switch q.Question[0].Qtype {
+		case dns.TypeAAAA, dns.TypeHTTPS, dns.TypeSVCB:
+			if reply.Rcode == dns.RcodeSuccess && !reply.Truncated {
+				reply = new(dns.Msg).SetReply(q)
+				reply.RecursionAvailable = true
+			}
+		}
+		w.WriteMsg(reply)
+		return
+	}
+	r.health(string(raw), true)
+	fail()
+}
+
+func validAnswer(q, reply *dns.Msg) bool {
+	if reply == nil || !reply.Response || len(reply.Question) != 1 ||
+		reply.Rcode == dns.RcodeServerFailure || reply.Rcode == dns.RcodeRefused {
+		return false
+	}
+	want, got := q.Question[0], reply.Question[0]
+	return want.Qtype == got.Qtype && want.Qclass == got.Qclass && strings.EqualFold(want.Name, got.Name)
 }

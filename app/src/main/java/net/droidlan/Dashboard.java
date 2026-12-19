@@ -7,6 +7,8 @@ import android.content.Intent;
 import android.graphics.*;
 import android.graphics.drawable.*;
 import android.os.SystemClock;
+import android.net.ConnectivityManager;
+import android.net.LinkProperties;
 import android.provider.Settings;
 import android.text.*;
 import android.text.style.RelativeSizeSpan;
@@ -43,16 +45,21 @@ final class Dashboard {
     void refresh(){
         up=!address.isEmpty();home=a.atHome();
         conflict=(!busy||waiting)&&!HomeWatch.warning(watch.state).isEmpty();
-        valid=p.valid();encrypted=up&&RouteRules.privateDnsActive(a);
-        String key=HotspotPanel.summary()+"|"+watch.state+"|"+watch.address+"|"+watch.network+"|"+busy+"|"+checking+"|"+waiting
+        valid=p.valid();
+        ConnectivityManager cm=a.getSystemService(ConnectivityManager.class);
+        LinkProperties link=up?cm.getLinkProperties(cm.getActiveNetwork()):null;
+        encrypted=link!=null&&link.isPrivateDnsActive();
+        String key=watch.state+"|"+watch.address+"|"+watch.network+"|"+busy+"|"+checking+"|"+waiting
                 +"|"+address+"|"+phase+"|"+fault+"|"+valid+"|"+p.publicKey().isEmpty()
-                +"|"+effective(p).routingArgs()+"|"+RoutingPanel.activeDns(effective(p))+"|"+ipv6+"|"+dns6+"|"+dnsWarning+"|"+encrypted+"|"+applying+"|"+policyUnknown+"|"+applyError+"|"+transportChanged(a,p)+"|"+bridging()+"|"+HotspotPanel.summary();
+                +"|"+wgReady+"|"+changingLayer+"|"+restarting+"|"+ipv6+"|"+dns6+"|"+dnsWarning+"|"+encrypted
+                +"|"+transportChanged(a,p)+"|"+(bridging()?HotspotPanel.summary():"");
         // Elapsed time and byte counters change every second. Preserve focus and scroll position.
         if(!key.equals(rendered)||observed!=watch.observed||displayed!=lease){
             if(up&&displayed!=lease)checkNotificationSettings();
             displayed=lease;
             rendered=key;observed=watch.observed;body.removeAllViews();
             hero();
+            if(!home&&!conflict&&!waiting)layerActions();
             a.gap(body,gap);
             if(home)resumeCard();
             else if(conflict)conflictReason();
@@ -68,8 +75,11 @@ final class Dashboard {
             }
             a.gap(body,gap);
             if(conflict)comparison();else path();
-            a.gap(body,gap);
-            summary();
+            if(home||conflict){a.gap(body,gap);summary();}
+            if(!checking&&!changingLayer&&!restarting&&transportChanged(a,p)){
+                a.gap(body,gap);
+                a.block(body,a.button("应用新配置并重连",ui.action,ui.soft,a::confirmApply));
+            }
             if(!fault.isEmpty()){
                 a.gap(body,10);TextView tip=a.text(fault+"  ›",13,ui.negative,true);
                 a.pad(tip,12,10);tip.setBackground(a.bg(ui.negativeBg,13,0));a.click(tip,()->a.navigate(2));
@@ -109,7 +119,7 @@ final class Dashboard {
         return shown;
     }
     private void hero(){
-        boolean offline=!up&&!home&&!conflict;
+        boolean offline=!wgReady&&!up&&!home&&!conflict;
         int start,end,ink=0xffffffff,sub=0xffedf3ff,fg=0xff174ebb,bg=ui.pick(0xffffffff,0xffe4edff);
         int image,signal=0xff60f7ca;
         String mode,status,detail,label,icon;
@@ -121,9 +131,13 @@ final class Dashboard {
             ink=ui.pick(0xff552e12,0xfffff0d3);sub=ui.pick(0xff8f5016,0xffffd197);
             signal=ui.pick(0xffd76304,0xffffab51);fg=ui.pick(0xffffffff,0xff432105);bg=ui.pick(0xff753d11,0xffffbf75);
             mode="隧道未连接";status="网段重叠";detail=watch.network;label="重新检测";icon="refresh";
+        }else if(wgOnly()){
+            start=0xff267477;end=0xff174c69;image=R.drawable.scene_away;
+            mode="WireGuard";status="WG 已连接";detail="当前网络直连";
+            label="连接家庭网络";icon=null;
         }else if(up){
             start=0xff3b40b3;end=0xff15275e;fg=0xff203881;image=R.drawable.scene_away;
-            mode="WireGuard + VXLAN";status=restarting?"正在重连":"隧道已连接";detail=address.split("/")[0];
+            mode="WireGuard + VXLAN";status=restarting?"正在重连":changingLayer?"正在断开 VXLAN":"隧道已连接";detail=address.split("/")[0];
             label=restarting?"取消":"断开连接";icon="power";
         }else{
             start=ui.pick(0xff1f355d,0xff253b58);end=ui.pick(0xff4b678f,0xff1d2d46);image=R.drawable.scene_away;
@@ -174,6 +188,21 @@ final class Dashboard {
         a.pad(button,hasIcon?(tablet?17:9):4,5);a.fit(button,11,actionSize);
         button.setMinHeight(a.dp(tablet?50:44));a.add(hero,button,width,tablet?50:44);
         a.block(body,hero);
+    }
+    private void layerActions(){
+        LinearLayout controls=a.row();
+        boolean idle=!changingLayer&&!checking&&!restarting;
+        TextView wg=layerButton(wgReady||up?"断开 WG":"连接 WG",idle&&(!busy||up||wgOnly()),a::toggleWg);
+        TextView vx=layerButton(up?"断开 VXLAN":"连接 VXLAN",idle&&!bridging()&&(up||wgOnly()),a::toggleVx);
+        a.grow(controls,wg);a.gap(controls,8);a.grow(controls,vx);
+        a.gap(body,8);a.block(body,controls);
+    }
+    private TextView layerButton(String name,boolean enabled,Runnable action){
+        TextView button=a.button(name,ui.action,ui.surface,action);
+        button.setBackground(a.bg(ui.surface,13,ui.stroke));a.pad(button,4,5);
+        a.fit(button,11,tablet?15:13);
+        button.setEnabled(enabled);button.setAlpha(enabled?1f:.5f);
+        return button;
     }
     private void card(View section,int min,float weight){
         section.setMinimumHeight(a.dp(min));
@@ -266,8 +295,8 @@ final class Dashboard {
                 canvas.drawLine(x,getHeight()/6f,x,getHeight()*5/6f,pen);
             }
         };
-        boolean ready=up||phase.contains("DHCP");
-        Profile running=effective(p);
+        boolean ready=up||changingLayer&&phase.contains("DHCP");
+        Profile running=wgOnly()?p:effective(p);
         String lease=watch.address;
         int slash=watch.network.indexOf('/');
         if(slash>=0)lease+=watch.network.substring(slash);
@@ -282,7 +311,7 @@ final class Dashboard {
             a.add(stage,tile(icons[i],ui.action,ui.soft,false),tileSize,tileSize);a.gap(stage,between);
             TextView name=a.text(names[i],tablet?17:16,ui.ink,true);
             a.fit(name,12,tablet?17:16);a.add(desc,name,FULL,tablet?24:21);a.gap(desc,2);
-            String info=i==0?(home?"使用本地 Wi-Fi":valid?running.v[3]:"填写隧道配置"):
+            String info=i==0?(home?"使用本地 Wi-Fi":running.validWG()?running.v[3]:"填写隧道配置"):
                     i==1?(home?"无需建立二层隧道":"VNI "+running.v[5]+"  ·  UDP "+running.v[6]):
                     home?lease:up?address:"连接后获取家庭 IP 地址";
             int font=tablet?14:narrow?11:a.sw<=410?12:13;
@@ -291,9 +320,10 @@ final class Dashboard {
                 a.fit(value,10,font);a.add(desc,value,FULL,tablet?22:18);
             }else{value.setMaxLines(2);value.setEllipsize(TextUtils.TruncateAt.END);a.block(desc,value);}
             a.grow(stage,desc);a.gap(stage,4);
-            boolean done=home?i==2:up||i<2&&ready;
+            boolean done=home?i==2:up||i==0&&wgReady||i==1&&ready;
             String state=home?(i==2?"本地分配":"已跳过"):done?(i==2?"已分配":i==1?"转发中":"已握手"):
-                    busy&&!checking&&!waiting?(i==0?"连接中":i==2&&ready?"请求中":"等待"):(i==0&&!valid?"待配置":"待连接");
+                    busy&&!checking&&!waiting&&!wgOnly()?(i==0||i==1&&wgReady?"连接中":i==2&&ready?"请求中":"等待"):
+                    i==0&&!p.validWG()?"待配置":"待连接";
             TextView badge=a.text(state,tablet?14:narrow?11:12,done?ui.positive:ui.sub,true);
             a.pad(badge,tablet?11:narrow?6:a.sw<=410?8:10,6);
             badge.setBackground(a.bg(done?ui.mint:ui.tint,9,0));stage.addView(badge);
@@ -305,6 +335,15 @@ final class Dashboard {
             leaseRow(box,"子网掩码",displayed.mask);
             leaseRow(box,"家庭网关",displayed.gateway);
             leaseRow(box,"DHCP DNS",displayed.dns);
+            leaseRow(box,"IPv6","limited".equals(ipv6)?"已限制公网直连":"open".equals(ipv6)?"未限制公网直连":"限制状态待确认");
+            if("blocked".equals(dns6))leaseRow(box,"IPv6 DNS","已阻止直连");
+            if(bridging())leaseRow(box,"热点桥接",HotspotPanel.summary());
+            if(encrypted||!dnsWarning.isEmpty()){
+                String warning=dnsWarning;
+                if(encrypted)warning+=(warning.isEmpty()?"":"\n")+"系统私人 DNS 已启用，可能跳过 DHCP 下发的 DNS。";
+                a.gap(box,6);TextView alert=a.text(warning,13,ui.caution,true);
+                a.pad(alert,10,9);alert.setBackground(a.bg(ui.amber,12,0));a.block(box,alert);
+            }
         }
         card(box,pathHeight(),1);
     }
@@ -320,17 +359,11 @@ final class Dashboard {
         a.grow(entry,number);a.block(box,entry);
     }
     private void summary(){
-        LinearLayout box=section(conflict?"恢复连接":home?"家庭网络识别":"分流规则",
+        LinearLayout box=section(conflict?"恢复连接":"家庭网络识别",
                 conflict?(waiting?"取消恢复":""):"管理",conflict?(waiting?()->a.service(STOP):null):()->a.navigate(3));
         String title,description,icon;
-        if(conflict){title="切换网络";description="使用移动数据或选择其他 Wi-Fi";icon="network";}
-        else if(home){title=p.home.ssid;description="家庭网段 "+p.home.network;icon="wifi";}
-        else{
-            Profile current=effective(p);
-            title=policyUnknown?"分流状态待确认":RoutingPanel.modeName(current);icon="branch";
-            description=policyUnknown?"上次确认 · "+RoutingPanel.modeName(current):applying?"正在应用新分流…":!applyError.isEmpty()?"分流未应用，点此查看":
-                    transportChanged(a,p)?"隧道配置待应用，点此查看":RoutingPanel.compactSummary(current);
-        }
+        if(conflict){title="切换网络";description=p.cellular?"使用移动数据或选择其他 Wi-Fi":"请选择其他 Wi-Fi";icon="network";}
+        else{title=p.home.ssid;description="家庭网段 "+p.home.network;icon="wifi";}
         LinearLayout row=a.row(),text=a.column();a.pad(row,0,5);
         a.add(row,tile(icon,ui.action,ui.soft,false),tileSize,tileSize);
         a.gap(row,tablet?16:small?10:13);
@@ -343,21 +376,8 @@ final class Dashboard {
             TextView match=a.text("已匹配",tablet?14:narrow?11:13,ui.positive,true);
             a.glyph(match,"check",ui.positive,16,false);row.addView(match);
         }else a.add(row,a.icon("right",ui.sub),17,17);
-        a.click(row,()->{if(conflict)internetPanel();else if(home)identify();else a.navigate(3);});
+        a.click(row,()->{if(conflict)internetPanel();else identify();});
         box.addView(row,a.lp(FULL,AUTO,1));
-        if(up&&!conflict&&!home){
-            a.line(box);a.gap(box,6);
-            leaseRow(box,"DNS 策略",policyUnknown?"待确认":RoutingPanel.activeDns(effective(p)));
-            leaseRow(box,"IPv6",RoutingPanel.ipv6Status());
-            if(bridging())leaseRow(box,"热点桥接",HotspotPanel.summary());
-            if(encrypted||!dnsWarning.isEmpty()){
-                String warning=dnsWarning;
-                if(encrypted)warning+=(warning.isEmpty()?"":"\n")+"系统私人 DNS 已启用，可能绕过普通 DNS 分流。";
-                a.gap(box,6);TextView alert=a.text(warning,13,ui.caution,true);
-                a.pad(alert,10,9);alert.setBackground(a.bg(ui.amber,12,0));
-                a.click(alert,()->a.navigate(3));a.block(box,alert);
-            }
-        }
         card(box,tablet?128:shortScreen?92:a.sh<914?99:116,.51f);
     }
     private void internetPanel(){

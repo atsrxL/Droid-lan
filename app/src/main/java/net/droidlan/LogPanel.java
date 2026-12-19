@@ -18,7 +18,7 @@ final class LogPanel {
         LinearLayout header=a.row();
         a.grow(header,a.text("运行日志",a.sw<370?20:24,ui.ink,true));
         copy=a.button("复制",ui.action,ui.soft,()->a.copy("运行日志",TunnelService.logs()));
-        clear=a.button("清空",ui.sub,ui.surface,()->a.confirm("清空日志？","将清除本次运行的日志，分流查询记录和已保存的配置会保留。","取消","清空日志",TunnelService::clear));
+        clear=a.button("清空",ui.sub,ui.surface,()->a.confirm("清空日志？","将清除本次运行的日志，已保存的配置会保留。","取消","清空日志",TunnelService::clear));
         a.pad(copy,10,6);a.pad(clear,10,6);
         header.addView(copy);a.gap(header,7);header.addView(clear);a.block(body,header);a.gap(body,a.gapSize());
         LinearLayout card=a.panel(),title=a.row();

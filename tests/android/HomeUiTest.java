@@ -26,27 +26,11 @@ import org.robolectric.shadows.*;
 import static org.junit.Assert.*;
 import static org.robolectric.Shadows.shadowOf;
 import static net.droidlan.TunnelService.*;
+import static net.droidlan.UiTestSupport.*;
 
 @RunWith(RobolectricTestRunner.class)
 @Config(sdk=35,qualifiers="w412dp-h900dp-mdpi")
 public final class HomeUiTest {
-    private static View find(View v,String label){
-        if(label.contentEquals(v.getContentDescription()==null?"":v.getContentDescription())
-                ||v instanceof TextView&&label.contentEquals(((TextView)v).getText()))return v;
-        if(v instanceof ViewGroup){
-            ViewGroup g=(ViewGroup)v;
-            for(int i=0;i<g.getChildCount();i++){
-                View r=find(g.getChildAt(i),label);
-                if(r!=null)return r;
-            }
-        }
-        return null;
-    }
-    private static View row(MainActivity a,String label){
-        View v=find(a.getWindow().getDecorView(),label);
-        assertNotNull("missing "+label,v);
-        return v;
-    }
     private static Profile setup(){
         Context app=RuntimeEnvironment.getApplication();
         Profile p=new Profile(app);
@@ -60,13 +44,14 @@ public final class HomeUiTest {
             MainActivity a=c.get();
             HomeWatch watch=HomeWatch.get(a);
             watch.state=HomeNetwork.State.HOME;watch.address="192.168.123.65";a.refresh();
-            row(a,"已跳过");row(a,"192.168.123.65");
-            row(a,"已在家庭网络");row(a,"识别详情").performClick();
+            view(a,"已跳过");view(a,"192.168.123.65");
+            assertNull(find(a.getWindow().getDecorView(),"连接 WG"));
+            view(a,"已在家庭网络");view(a,"识别详情").performClick();
             AlertDialog sheet=ShadowAlertDialog.getLatestAlertDialog();
             assertTrue(sheet.isShowing());
             find(sheet.getWindow().getDecorView(),"管理家庭网络").performClick();
-            row(a,"已在家庭网络");row(a,"离家自动恢复");
-            View toggle=((ViewGroup)row(a,"家庭网络识别").getParent()).getChildAt(3);
+            view(a,"已在家庭网络");view(a,"离家自动恢复");
+            View toggle=((ViewGroup)view(a,"家庭网络识别").getParent()).getChildAt(3);
             assertTrue(toggle instanceof Switch);
             toggle.performClick();
             Profile updated=new Profile(a);
@@ -74,7 +59,8 @@ public final class HomeUiTest {
             assertNotNull(updated.home);
             toggle.performClick();assertTrue(new Profile(a).homeEnabled);
             a.show(0);watch.state=HomeNetwork.State.CONFLICT;a.refresh();
-            row(a,"网段重叠");row(a,"网络对比");row(a,"重新检测");row(a,"切换网络");
+            view(a,"网段重叠");view(a,"网络对比");view(a,"重新检测");view(a,"切换网络");
+            assertNull(find(a.getWindow().getDecorView(),"连接 VXLAN"));
         }
     }
     private static void change(HomeWatch watch,HomeNetwork.State state,boolean online)throws Exception{
@@ -127,7 +113,7 @@ public final class HomeUiTest {
             MainActivity a=c.get();a.show(3);
             HomeWatch watch=HomeWatch.get(a);
             assertEquals("192.168.123.65",watch.address);
-            row(a,"记住当前 Wi-Fi").performClick();
+            view(a,"记住当前 Wi-Fi").performClick();
             await(()->ShadowAlertDialog.getLatestAlertDialog()!=null);
             AlertDialog prompt=ShadowAlertDialog.getLatestAlertDialog();
             View accept=find(prompt.getWindow().getDecorView(),"记住并启用");
@@ -136,7 +122,7 @@ public final class HomeUiTest {
                 assertNull(find(prompt.getWindow().getDecorView(),removed));
             accept.performClick();
             await(()->watch.state==HomeNetwork.State.HOME);
-            assertTrue(new Profile(a).homeEnabled);row(a,"已在家庭网络");
+            assertTrue(new Profile(a).homeEnabled);view(a,"已在家庭网络");
             HomeNetwork before=watch.observed;
             java.util.List<HomeNetwork.State> changes=new java.util.ArrayList<>();
             Runnable record=()->changes.add(watch.state);
@@ -160,7 +146,7 @@ public final class HomeUiTest {
             shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(1));
             await(()->watch.state==HomeNetwork.State.CONFLICT);
             assertEquals("Guest",watch.observed.ssid);
-            a.show(0);row(a,"网段重叠");
+            a.show(0);view(a,"网段重叠");
             removeWifi(cm,n);
             assertEquals(HomeNetwork.State.AWAY,watch.state);
         }
@@ -200,6 +186,62 @@ public final class HomeUiTest {
         p.v[0]="203.0.113.22";
         byte[] key=new byte[32];key[0]=55;p.v[1]=Profile.b64(key);p.save();
     }
+    @Test public void sectionWizardsSurviveRotationAndSaveIndependently()throws Exception{
+        readyProfile();
+        try(ActivityController<MainActivity> ui=Robolectric.buildActivity(MainActivity.class).setup()){
+            MainActivity a=ui.get();
+            tap(a,"配置");tap(a,"编辑配置");
+            tap(a,"WireGuard 配置向导与 CLI");
+            ((EditText)view(a,"203.0.113.22")).setText("vpn.example.org");
+            tap(a,"下一步");
+            ((EditText)view(a,"24")).setText("28");
+            ui.recreate();a=ui.get();
+            view(a,"WireGuard 向导");view(a,"28");
+            assertEquals("203.0.113.22",new Profile(a).v[0]);
+            tap(a,"生成 CLI");view(a,"复制 WireGuard CLI");
+            assertNull(find(a.getWindow().getDecorView(),"复制 VXLAN CLI"));
+            tap(a,"保存到平板");
+            Profile wg=new Profile(a);
+            assertEquals("vpn.example.org",wg.v[0]);assertEquals("100",wg.v[5]);
+            assertEquals("10.10.0.0/28",Profile.network(wg,a));
+            tap(a,"VXLAN");tap(a,"VXLAN 配置向导与 CLI");
+            tap(a,"下一步");
+            ((EditText)view(a,"100")).setText("729");
+            tap(a,"生成 CLI");view(a,"复制 VXLAN CLI");
+            assertNull(find(a.getWindow().getDecorView(),"复制 WireGuard CLI"));
+            tap(a,"保存到平板");
+            Profile vx=new Profile(a);
+            assertEquals("729",vx.v[5]);
+            for(int i=0;i<5;i++)assertEquals(wg.v[i],vx.v[i]);
+            assertFalse(a.dirty());assertFalse(busy);
+        }
+    }
+    @Test public void onlyFullBackupRestoresWifiAndIdentity()throws Exception{
+        readyProfile();
+        Context app=RuntimeEnvironment.getApplication();
+        Profile original=new Profile(app);
+        original.wizard(app).edit().putString("saved11","28").commit();
+        byte[] template=ProfileArchive.exportProfiles(app,null);
+        char[] pass="test-only-backup".toCharArray();
+        byte[] full=ProfileArchive.exportProfiles(app,pass);
+        assertEquals(1,ProfileArchive.importProfiles(app,template,null));
+        Profile copy=new Profile(app);
+        assertNull(copy.home);assertFalse(copy.homeEnabled||copy.resumeAway);
+        assertNotEquals(original.publicKey(),copy.publicKey());
+        assertArrayEquals(original.v,copy.v);
+        assertEquals(1,ProfileArchive.importProfiles(app,full,pass));
+        Profile restored=new Profile(app);
+        assertNotEquals(original.id,restored.id);
+        assertTrue(restored.homeEnabled&&restored.resumeAway&&original.home.matches(restored.home));
+        assertEquals(original.publicKey(),restored.publicKey());
+        assertEquals(original.mac(),restored.mac());
+        assertEquals("10.10.0.0/28",Profile.network(restored,app));
+        try(ActivityController<MainActivity> ui=Robolectric.buildActivity(MainActivity.class).setup()){
+            MainActivity a=ui.get();view(a,"配置").performClick();
+            view(a,"Test Wi-Fi");view(a,"192.168.123.0/24");
+            assertNull(shadowOf(a.getApplication()).peekNextStartedService());
+        }
+    }
     @Test public void liveConflictClearsWhenWifiChanges()throws Exception{
         readyProfile();
         try(ActivityController<MainActivity> ui=Robolectric.buildActivity(MainActivity.class).setup()){
@@ -210,16 +252,16 @@ public final class HomeUiTest {
             ShadowConnectivityManager cm=shadowOf(a.getApplication().getSystemService(ConnectivityManager.class));
             try{
                 service.onStartCommand(new Intent(START),0,1);
-                await(()->phase.startsWith("已连接"));
+                await(()->wgReady&&!changingLayer&&!address.isEmpty());
                 ssid("Guest");
                 Network foreign=addWifi(cm,"wlan1");
                 shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(1));
                 await(()->watch.state==HomeNetwork.State.CONFLICT&&!busy);
                 shadowOf(Looper.getMainLooper()).idle();
-                row(a,"网段重叠");row(a,"网络对比");row(a,"重新检测");row(a,"切换网络");
+                view(a,"网段重叠");view(a,"网络对比");view(a,"重新检测");view(a,"切换网络");
                 removeWifi(cm,foreign);
                 shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(3));
-                row(a,"未连接");row(a,"连接家庭网络");
+                view(a,"未连接");view(a,"连接家庭网络");
                 assertFalse(waiting||busy);
                 assertEquals("",fault);assertTrue(logs().contains("网段重叠"));
             }finally{
@@ -238,15 +280,14 @@ public final class HomeUiTest {
         try{
             change(watch,HomeNetwork.State.AWAY,true);
             service.onStartCommand(new Intent(START),0,1);
-            await(()->phase.startsWith("已连接"));
+            await(()->wgReady&&!changingLayer&&!address.isEmpty());
             shadowOf(Looper.getMainLooper()).idle();
             change(watch,HomeNetwork.State.HOME,true);
             await(()->waiting&&address.isEmpty());
             assertTrue(busy);
             Profile edit=new Profile(service);
-            edit.v[5]="317";edit.routeMode="global";edit.save();
-            service.onStartCommand(new Intent(APPLY),0,1);
-            assertTrue(waiting);assertFalse(applying);
+            edit.v[5]="317";edit.save();
+            assertTrue(waiting);assertFalse(wgReady);assertSame(LeaseInfo.EMPTY,lease);
             change(watch,HomeNetwork.State.AWAY,false);
             shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(3));
             assertTrue(waiting);
@@ -260,8 +301,9 @@ public final class HomeUiTest {
             assertTrue(waiting);
             change(watch,HomeNetwork.State.AWAY,true);
             shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(2));
-            await(()->!waiting&&!address.isEmpty());
-            assertEquals("317",effective(edit).v[5]);assertEquals("global",effective(edit).routeMode);
+            await(()->!waiting&&wgReady&&!changingLayer&&!address.isEmpty());
+            assertEquals("317",effective(edit).v[5]);
+            assertTrue(wgReady);assertFalse(wgOnly());assertEquals(address,lease.address);
             change(watch,HomeNetwork.State.HOME,true);
             await(()->waiting&&address.isEmpty());
             change(watch,HomeNetwork.State.AWAY,true);
@@ -273,6 +315,29 @@ public final class HomeUiTest {
             watch.remove(screen);controller.destroy();
         }
     }
+    @Test public void leavingHomeResumesOnlyTheRequestedLayer()throws Exception{
+        readyProfile();
+        ServiceController<TunnelService> controller=Robolectric.buildService(TunnelService.class).create();
+        TunnelService service=controller.get();
+        HomeWatch watch=HomeWatch.get(service);
+        Runnable screen=()->{};
+        watch.listen(screen);
+        try{
+            change(watch,HomeNetwork.State.AWAY,true);
+            service.onStartCommand(new Intent(WG_START),0,1);
+            await(TunnelService::wgOnly);
+            change(watch,HomeNetwork.State.HOME,true);
+            await(()->waiting&&!wgReady);
+            change(watch,HomeNetwork.State.AWAY,true);
+            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(2));
+            await(TunnelService::wgOnly);
+            assertFalse(waiting);assertTrue(address.isEmpty());assertSame(LeaseInfo.EMPTY,lease);
+            assertFalse(new Profile(service).prefs.contains("lastSubnet"));
+        }finally{
+            service.onStartCommand(new Intent(STOP),0,2);
+            await(()->!busy);watch.remove(screen);controller.destroy();
+        }
+    }
     @Test public void turningOffAutoResumeWhileWaiting()throws Exception{
         readyProfile();
         ServiceController<TunnelService> controller=Robolectric.buildService(TunnelService.class).create();
@@ -281,7 +346,7 @@ public final class HomeUiTest {
             HomeWatch watch=HomeWatch.get(a);
             change(watch,HomeNetwork.State.HOME,true);
             svc.onStartCommand(new Intent(START),0,1);assertTrue(waiting);
-            a.show(3);ViewGroup row=(ViewGroup)row(a,"离家自动恢复").getParent().getParent();
+            a.show(3);ViewGroup row=(ViewGroup)view(a,"离家自动恢复").getParent().getParent();
             Switch auto=(Switch)row.getChildAt(row.getChildCount()-1);
             assertTrue(auto.isEnabled());auto.performClick();
             assertFalse(new Profile(a).resumeAway);
@@ -303,7 +368,7 @@ public final class HomeUiTest {
         setup();
         try(ActivityController<MainActivity> c=Robolectric.buildActivity(MainActivity.class).setup()){
             MainActivity a=c.get();a.show(3);
-            row(a,"家庭网络识别");
+            view(a,"家庭网络识别");
             a.onActivityResult(ProfileControls.FULL,android.app.Activity.RESULT_OK,
                     new Intent().setData(Uri.parse("content://example/test.dlan")));
             AlertDialog first=ShadowAlertDialog.getLatestAlertDialog();

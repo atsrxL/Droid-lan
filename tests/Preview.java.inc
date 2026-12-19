@@ -16,7 +16,7 @@
             check.v[0]="example.com";
             check.v[4]="10.10.0.2";
             if(check.valid()) throw new AssertionError("same IP");
-            String[] names={"portrait","landscape","phone","form","logs","routing"};
+            String[] names={"portrait","landscape","phone","form","logs","config"};
             for(int i=0;i<names.length;i++){
                 wide=i==1;small=i==2;
                 int w=dp(wide?1186:small?360:743),h=dp(wide?693:small?780:1130);
@@ -31,9 +31,9 @@
                 b.recycle();
             }
             testRouter(pub);
-            testRoutes();
+            testConnectionControls();
             testBackupDialog();
-            android.util.Log.i("DroidPreview","OK - identity, wizard, routes, rules, toggles, backup prompt");
+            android.util.Log.i("DroidPreview","OK - identity, wizard, connection controls, backup prompt");
         } catch(Throwable e){android.util.Log.e("DroidPreview","Test failed",e);}
         finish();
     }
@@ -86,45 +86,20 @@
     private void press(String name){
         if(!control(name).performClick()) throw new AssertionError("Button "+name);
     }
-    private void testRoutes()throws Exception{
+    private void testConnectionControls(){
         show(0);
         if(findControl(root,"环境检测")!=null)throw new AssertionError("old toolbar action");
+        if(!control("连接家庭网络").isEnabled()||!control("连接 WG").isEnabled()
+                ||control("连接 VXLAN").isEnabled())throw new AssertionError("idle layer controls");
+        boolean cellular=getPackageManager().hasSystemFeature(android.content.pm.PackageManager.FEATURE_TELEPHONY_DATA);
+        if(cellular!=(findControl(root,"热点桥接")!=null))throw new AssertionError("hotspot availability");
         openConnection();
         control("保存 WireGuard");
         if(page!=1)throw new AssertionError("gear");
         navigate(3);
         control("环境检测");
-        if(!RouteRules.network(profile,this).equals("10.10.0.0/24"))throw new AssertionError("fixed WG");
-        for(String mode:new String[]{"white","black"}){
-            String data=RouteRules.payload(this,mode);
-            if(!data.endsWith("\n.\n")||data.length()<30000)throw new AssertionError("rules "+mode);
-            byte[] rules=Base64.getMimeDecoder().decode(data.substring(0,data.length()-3));
-            if(!RouteRules.validRules(this,mode.equals("white")?RouteRules.CN:RouteRules.GFW,rules))
-                throw new AssertionError("app UID validation "+mode);
-        }
-        for(int i=0;i<4;i++){
-            String title=new String[]{"白名单模式","黑名单模式","全局模式","仅家庭网络"}[i];
-            press("选择公网分流模式");
-            if(!pressRow(sheet.getWindow().getDecorView(),title))throw new AssertionError("missing mode "+title);
-            if(!RoutingPanel.modeName(new Profile(this)).equals(title))throw new AssertionError("mode not saved");
-        }
-        for(String label:new String[]{"代理全部 LAN","mDNS","SSDP","广播","其他多播"}){
-            if(!pressRow(root,label))throw new AssertionError("missing toggle "+label);
-        }
-        Profile persisted=new Profile(this);
-        if(!persisted.allLan||!persisted.mdns||!persisted.ssdp||!persisted.broadcast||!persisted.multicast)
-            throw new AssertionError("switch persistence");
-    }
-    private boolean pressRow(View v,String label){
-        if(v instanceof TextView&&label.contentEquals(((TextView)v).getText())){
-            for(View cur=v;cur!=null;cur=cur.getParent() instanceof View?(View)cur.getParent():null)
-                if(cur.isClickable())return cur.performClick();
-        }
-        if(v instanceof ViewGroup){
-            ViewGroup group=(ViewGroup)v;
-            for(int i=0;i<group.getChildCount();i++)if(pressRow(group.getChildAt(i),label))return true;
-        }
-        return false;
+        control("检查更新");
+        if(!Profile.network(profile,this).equals("10.10.0.0/24"))throw new AssertionError("saved WG prefix");
     }
     private void testRouter(String routerPublicKey){
         getSharedPreferences("router-wizard",MODE_PRIVATE).edit().clear().commit();

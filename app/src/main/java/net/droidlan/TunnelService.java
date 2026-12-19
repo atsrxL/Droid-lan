@@ -14,10 +14,11 @@ import java.util.*;
 public final class TunnelService extends Service {
     private boolean repairing;
     static final String CHECK="check", REPAIR="repair", START="start", STOP="stop";
-    static final String APPLY="apply", RELOAD="reload", RULES_CHANGED="rules-changed", RECONNECT="reconnect",FLUSH="flush";
-    static volatile boolean busy, checking, waiting;
-    static boolean applying,restarting,policyUnknown;
-    static String applyError="",activeWG="";
+    static final String WG_START="start-wg", VX_START="connect-vxlan", VX_STOP="disconnect-vxlan", RECONNECT="reconnect";
+    static volatile boolean busy, checking, waiting, wgReady, changingLayer, restarting;
+    static String activeWG="";
+    private boolean onlyWG,phoneOnlyWG;
+    static boolean wgOnly(){return wgReady&&!changingLayer&&!restarting&&address.isEmpty();}
     private static Profile active;
     private static String activeOwner="";
     private static String requestedOwner="";
@@ -30,7 +31,6 @@ public final class TunnelService extends Service {
     static volatile String dns6="",ipv6="",dnsWarning="";
     static volatile LeaseInfo lease=LeaseInfo.EMPTY;
     static volatile String hotspotReport="";
-    private String upstream="";
     static volatile Runnable listener;
     static int finishedChecks;
     static final ArrayList<String> history=new ArrayList<>();
@@ -39,12 +39,13 @@ public final class TunnelService extends Service {
     private volatile Process child;
     private HomeWatch watch;
     private Profile selected;
-    private boolean running,pauseAfter,queued,reload,manualFlush,resetCache;
-    // A refresh arriving during APPLY may concern the old policy, its replacement, or both.
-    private boolean refreshActive,refreshInFlight;
-    private String retainedError="";
-    private Profile inFlight;
-    private final Runnable applyTimeout=this::policyStalled;
+    private boolean running,pauseAfter;
+    private final Runnable layerTimeout=()->{
+        if(changingLayer&&!cancelled){
+            log("切换隧道超时，正在断开并恢复原网络");
+            cancel();
+        }
+    };
     private final Runnable networkChanged=this::reconcile;
     private final Runnable resume=this::resumeIfReady;
     private static final int ID=81;
@@ -96,9 +97,7 @@ public final class TunnelService extends Service {
     }
     static String connectionProblem(Context context,Profile target){
         if(!target.valid()||target.publicKey().isEmpty())return "请先补全隧道配置。";
-        try{RouteRules.resolver(context,target);}
-        catch(IOException missing){return missing.getMessage();}
-        if(Profile.ipv4(target.v[0])&&RouteRules.contains(RouteRules.network(target,context),target.v[0]))
+        if(Profile.ipv4(target.v[0])&&Profile.contains(Profile.network(target,context),target.v[0]))
             return "公网入口与 WireGuard 网段冲突。";
         return "";
     }
@@ -112,7 +111,7 @@ public final class TunnelService extends Service {
             else if(active!=null&&active.id.equals(target.id)&&active.sharedBridge()&&target.sharedBridge())
                 i.putExtra("sharedProfile",target.id);
         }
-        if(START.equals(action)||CHECK.equals(action)||REPAIR.equals(action))context.startForegroundService(i);
+        if(START.equals(action)||WG_START.equals(action)||CHECK.equals(action)||REPAIR.equals(action))context.startForegroundService(i);
         else context.startService(i);
     }
     static void applyShared(Context context,Profile target){
@@ -139,7 +138,16 @@ public final class TunnelService extends Service {
             return START_NOT_STICKY;
         }
         String action=intent.getAction();
-        boolean start=START.equals(action),replace=RECONNECT.equals(action);
+        boolean start=START.equals(action)||WG_START.equals(action),replace=RECONNECT.equals(action);
+        if(VX_START.equals(action)||VX_STOP.equals(action)){
+            if(!busy)stopSelfResult(startId);
+            else changeLayer(VX_START.equals(action));
+            return START_NOT_STICKY;
+        }
+        if(!start&&!replace&&!CHECK.equals(action)&&!REPAIR.equals(action)){
+            if(!busy)stopSelfResult(startId);
+            return START_NOT_STICKY;
+        }
         if(start&&!busy)foreground("准备连接");
         if(replace||start){
             String owner=intent.getStringExtra("apOwner");
@@ -153,7 +161,9 @@ public final class TunnelService extends Service {
             boolean valid=shared!=null?replace&&p.id.equals(shared)&&p.sharedBridge()&&s==null:
                     target==null||target.equals(p.id)&&LocalApService.ownerId().equals(owner)
                     &&(claimed&&!p.sharedBridge()||replace&&localSelected(p));
-            if(!valid||auto&&(!claimed||replace!=busy||checking||restarting||replace&&cancelled)){
+            if(!valid||!p.cellular&&(owner!=null||shared!=null||target!=null)
+                    ||replace&&(changingLayer||restarting||cancelled&&(!pauseAfter||auto))
+                    ||auto&&(!claimed||replace!=busy||checking)){
                 if(claimed)s.result("连接条件已变化，请重试桥接。");
                 log("专用热点或隧道配置已变化，已取消本次连接");
                 if(!busy){
@@ -163,40 +173,20 @@ public final class TunnelService extends Service {
                 return START_NOT_STICKY;
             }
             if(start&&busy)return START_NOT_STICKY;
+            if(start)onlyWG=WG_START.equals(action);
             endTakeover();
             requestedOwner=owner==null?"":owner;
             sharedProfile=shared;
             if(auto){
                 takeover=s;
                 if(replace&&active!=null&&!active.hotspot&&active.id.equals(target)){
-                    phone=active;phoneWG=activeWG;
+                    phone=active;phoneWG=activeWG;phoneOnlyWG=onlyWG;
                 }
             }
         }
-        if(RULES_CHANGED.equals(action)){
+        if(replace){
             if(!busy)stopSelfResult(startId);
-            else if(running&&!checking&&!cancelled){
-                List<String> modes=intent.getStringArrayListExtra("modes");
-                refreshActive|=modes.contains(active.routeMode);
-                refreshInFlight|=inFlight!=null&&modes.contains(inFlight.routeMode);
-                sendPolicy();
-            }
-            return START_NOT_STICKY;
-        }
-        if(FLUSH.equals(action)){
-            if(!busy)stopSelfResult(startId);
-            else if(running&&!cancelled&&!address.isEmpty()&&!applying&&!policyUnknown&&applyError.isEmpty()){
-                manualFlush=true;sendPolicy();
-            }
-            return START_NOT_STICKY;
-        }
-        if(APPLY.equals(action)||RELOAD.equals(action)||RECONNECT.equals(action)){
-            // An edit that races a disconnect must never start a new session.
-            if(!busy)stopSelfResult(startId);
-            else if(!checking){
-                if(RECONNECT.equals(action))reconnect();
-                else queuePolicy(RELOAD.equals(action));
-            }
+            else if(!checking)reconnect();
             return START_NOT_STICKY;
         }
         if(busy) return START_NOT_STICKY;
@@ -217,8 +207,7 @@ public final class TunnelService extends Service {
         }
         return START_NOT_STICKY;
     }
-    // The service keeps the last acknowledged snapshot separate from saved preferences.
-    // A route change may arrive while an un-applied transport draft is already saved.
+    // Keep the live tunnel separate from saved edits until they take effect.
     static Profile effective(Profile saved){
         return active==null?saved:active;
     }
@@ -239,14 +228,19 @@ public final class TunnelService extends Service {
     static boolean transportChanged(Context ctx,Profile p){
         if(active==null)return false;
         boolean disabling=bridging()&&(active.localBridge?!localSelected(p):!p.sharedBridge());
-        return disabling||!active.id.equals(p.id)||!Arrays.equals(active.v,p.v)
-                ||!activeWG.equals(RouteRules.network(p,ctx));
+        return disabling||wgChanged(ctx,p)||!wgOnly()&&!Arrays.equals(active.v,p.v);
+    }
+    private static boolean wgChanged(Context ctx,Profile p){
+        if(!active.id.equals(p.id)||!activeWG.equals(Profile.network(p,ctx)))return true;
+        for(int i=0;i<5;i++)if(!active.v[i].equals(p.v[i]))return true;
+        return false;
     }
     private void reconnect(){
         Profile target=new Profile(this);
         if(!target.valid()||target.publicKey().isEmpty()){
             endTakeover();log("配置不完整，无法应用");return;
         }
+        if(sharedProfile!=null||!requestedOwner.isEmpty())onlyWG=false;
         if(!running){
             main.removeCallbacks(resume);
             waiting=false;selected=target;watch.refresh();return;
@@ -257,91 +251,46 @@ public final class TunnelService extends Service {
         announce("正在应用配置，重新连接");
         cancel();update();
     }
-    private void clearPolicyUpdate(){
-        main.removeCallbacks(applyTimeout);
-        queued=reload=applying=policyUnknown=manualFlush=resetCache=false;
-        inFlight=null;applyError=retainedError="";
-        refreshActive=refreshInFlight=false;
+    private void clearLayers(){
+        main.removeCallbacks(layerTimeout);
+        wgReady=changingLayer=false;
     }
-    private void queuePolicy(boolean force){
-        if(!running||cancelled)return;
-        reload|=force;
-        queued=true;
-        if(inFlight!=null)return;
-        applyError="";applying=true;update();
-        if(!address.isEmpty())sendPolicy();
-    }
-    private void sendPolicy(){
-        if(cancelled||child==null||inFlight!=null||address.isEmpty())return;
-        // Maintenance uses the last acknowledgement, even when preferences contain
-        // a rejected edit. Settle any queued edit before choosing a refresh target.
-        boolean edit=queued;
-        queued=false;
-        Profile candidate=edit?new Profile(this,selected.id):active;
-        if(edit&&!reload&&candidate.samePolicy(active)){
-            edit=false;
-            applying=false;applyError="";
-        }
-        if(!edit&&!manualFlush&&!refreshActive){update();return;}
-        Profile next=edit?candidate:active;
-        boolean clear=manualFlush||!next.sameDns(active)||!next.routeMode.equals(active.routeMode);
-        resetCache=clear||refreshActive;
-        // An edit reads both the current rules and upstream. On rejection the old
-        // policy still needs its pending refresh. Go compares bytes and DNS paths.
-        if(!edit)refreshActive=false;
-        String freshness=clear?"fresh":"keep";
-        reload=false;
-        retainedError=edit?"":applyError;
-        applying=true;inFlight=next;
-        update();
-        Process process=child;
-        main.postDelayed(applyTimeout,30000);
-        // Only one command may be outstanding. The reader keeps processing stats and STOP.
-        new Thread(()->{
-            String resolver;
-            try{resolver=RouteRules.resolver(this,next);}
-            catch(IOException ex){main.post(()->policyResult(next,ex.getMessage()));return;}
-            String rules;
-            try{rules=RouteRules.payload(this,next.routeMode);}
-            catch(IOException ex){main.post(()->policyResult(next,"无法载入分流规则"));return;}
-            if(cancelled||child!=process)return;
-            try{
-                OutputStream out=process.getOutputStream();
-                out.write(("APPLY "+next.routingArgs()+" "+resolver+" "+freshness+"\n"+rules).getBytes("US-ASCII"));
-                out.flush();
-            }catch(IOException ex){
-                // A partial frame cannot safely be retried on this pipe.
-                main.post(()->{if(inFlight==next)policyStalled();});
+    private void changeLayer(boolean connect){
+        Process session=child;
+        if(session==null||!running||cancelled||checking||restarting||changingLayer||!wgReady||bridging())return;
+        if(connect ? !wgOnly() : address.isEmpty())return;
+        Profile saved=new Profile(this);
+        if(connect){
+            if(!saved.valid()||wgChanged(this,saved)||!Profile.validMac(saved.mac())){
+                log("请先应用隧道配置");return;
             }
-        },"route-apply").start();
-    }
-    private void policyStalled(){
-        if(inFlight==null||cancelled)return;
-        applying=false;policyUnknown=true;
-        applyError="未收到分流确认，请应用并重连";
-        if(manualFlush)ResolverFlush.result="刷新失败，未收到隧道确认。";
-        log(applyError);
-    }
-    private void policyResult(Profile request,String message){
-        if(request==null||inFlight!=request||cancelled)return;
-        main.removeCallbacks(applyTimeout);
-        inFlight=null;applying=policyUnknown=false;
-        applyError=message.isEmpty()?retainedError:message;
-        retainedError="";
-        if(message.isEmpty()){
-            System.arraycopy(selected.v,0,request.v,0,selected.v.length);
-            request.hotspot=selected.hotspot;
-            request.localBridge=selected.localBridge;
-            active=request;
-            refreshActive=refreshInFlight;
-            if(resetCache)ResolverFlush.request(this,"Droid LAN 已刷新 DNS 状态");
-            if(!manualFlush)log("分流已应用 · "+RoutingPanel.modeName(active)+" · "+RoutingPanel.dnsLabel(active));
-        }else{
-            if(manualFlush)ResolverFlush.result="未刷新 Droid LAN 缓存，"+message;
-            log("分流未应用，保留原规则 · "+message);
+            System.arraycopy(saved.v,5,active.v,5,3);
         }
-        manualFlush=resetCache=refreshInFlight=false;
-        sendPolicy();
+        String message=connect?"VXLAN "+saved.vxArgs()+"\n":"WG\n";
+        changingLayer=true;fault="";
+        announce(connect?"正在连接 VXLAN":"正在断开 VXLAN");
+        main.postDelayed(layerTimeout,60000);
+        new Thread(()->{
+            if(child!=session||cancelled)return;
+            try{
+                OutputStream input=session.getOutputStream();
+                input.write(message.getBytes("US-ASCII"));input.flush();
+            }catch(IOException failure){
+                main.post(()->{if(child==session&&!cancelled){log("无法切换隧道，正在断开");cancel();}});
+            }
+        },"tunnel-control").start();
+    }
+    private void wireGuardOnly(Process session,String problem){
+        if(session!=child||cancelled)return;
+        main.removeCallbacks(layerTimeout);
+        boolean hadLease=!address.isEmpty();
+        lease=LeaseInfo.EMPTY;address=subnet=dns6=ipv6=dnsWarning="";
+        rx=tx=last=since=0;
+        onlyWG=true;wgReady=true;changingLayer=false;
+        fault=problem;
+        if(!problem.isEmpty())log(problem);
+        announce("WireGuard 已连接");
+        if(hadLease)ResolverFlush.request(this,"已恢复原网络 DNS");
     }
     private void launch(){
         if(!checking){
@@ -355,7 +304,7 @@ public final class TunnelService extends Service {
                     selected.hotspot=selected.localBridge=true;
                 }else if(phone!=null){
                     // Only a confirmed shutdown of this phone session may reach launch again.
-                    selected=phone;restoring=true;requestedOwner="";
+                    selected=phone;onlyWG=phoneOnlyWG;restoring=true;requestedOwner="";
                     log("专用热点已停止，恢复原手机隧道");
                 }else{
                     log("专用热点已停止，已取消自动桥接");finishService();return;
@@ -368,17 +317,17 @@ public final class TunnelService extends Service {
             }
             activeOwner=selected.localBridge?requestedOwner:"";
             active=selected;
-            activeWG=restoring?phoneWG:RouteRules.network(selected,this);
+            activeWG=restoring?phoneWG:Profile.network(selected,this);
             if(takeover!=null&&!restoring)takeover.launched();
             endTakeover();
-            upstream=watch.upstream;
         }
         running=true;waiting=false;cancelled=false;pauseAfter=false;
         rx=tx=last=since=0;
         if(!checking&&!phase.equals("准备连接"))step("准备连接");
         Profile cfg=selected;
         String wg=activeWG,owner=activeOwner;
-        new Thread(()->runTunnel(cfg,wg,owner),"droid-lan").start();
+        boolean standalone=onlyWG&&!checking;
+        new Thread(()->runTunnel(cfg,wg,owner,standalone),"droid-lan").start();
     }
     private HomePolicy.Action decision(){
         return HomePolicy.decide(watch.state,running,waiting,selected.resumeAway,watch.internet);
@@ -421,12 +370,6 @@ public final class TunnelService extends Service {
                 if(!message.equals(phase))step(message);
                 break;
             case STAY:
-                if(!upstream.equals(watch.upstream)){
-                    upstream=watch.upstream;
-                    refreshActive|=active.usesLocalDns();
-                    refreshInFlight|=inFlight!=null&&inFlight.usesLocalDns();
-                    sendPolicy();
-                }
                 break;
         }
     }
@@ -442,7 +385,7 @@ public final class TunnelService extends Service {
     private void finishService(){
         endTakeover();sharedProfile=null;
         if(checking)finishedChecks++;
-        detachWatch();clearPolicyUpdate();restarting=false;active=null;activeWG=activeOwner=requestedOwner="";
+        detachWatch();clearLayers();restarting=false;active=null;activeWG=activeOwner=requestedOwner="";
         lease=LeaseInfo.EMPTY;hotspotReport="";dns6=ipv6=dnsWarning="";
         address="";subnet="";phase="";busy=false;checking=false;waiting=false;
         stopForeground(STOP_FOREGROUND_REMOVE);stopSelf();update();
@@ -457,6 +400,7 @@ public final class TunnelService extends Service {
     private void cancel(){
         if(cancelled)return;
         cancelled=true;
+        clearLayers();
         Process p=child;
         if(!activeOwner.isEmpty()&&(!restarting||!activeOwner.equals(requestedOwner))){
             LocalApService.stopBound(activeOwner,()->{if(p!=null)RootPipe.disconnect(p);});
@@ -464,9 +408,9 @@ public final class TunnelService extends Service {
     }
     @Override public void onDestroy(){
         endTakeover();requestedOwner="";
-        detachWatch();pauseAfter=false;restarting=false;clearPolicyUpdate();cancel();super.onDestroy();
+        detachWatch();pauseAfter=false;restarting=false;cancel();super.onDestroy();
     }
-    private void runTunnel(Profile config,String network,String owner){
+    private void runTunnel(Profile config,String network,String owner,boolean standalone){
         String error="无法启动 Root，请在 KernelSU 授权 Droid LAN";
         String cleanupError="";
         boolean completed=false,closed=false,started=false;
@@ -474,19 +418,14 @@ public final class TunnelService extends Service {
                 .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK,"DroidLAN:setup");
         setup.setReferenceCounted(false);
         try{
-            String args="",key="",rules="";
+            String args="",key="";
             if(!checking){
-                if(!config.valid()){fault="请先检查隧道配置";return;}
+                if(!(standalone?config.validWG():config.valid())){fault="请先检查隧道配置";return;}
                 step("正在解析路由器地址");
                 error="无法解析端点，请检查地址和网络";
                 String endpoint=config.endpoint();
-                if(RouteRules.contains(network,endpoint)){fault="WireGuard 公网入口与隧道网段冲突";return;}
-                String resolver;
-                try{resolver=RouteRules.resolver(this,config);}
-                catch(IOException ex){fault=ex.getMessage();return;}
-                args=config.args(endpoint)+" "+network+" "+resolver;
-                error="无法读取分流规则，请在配置页更新";
-                rules=RouteRules.payload(this,config.routeMode);
+                if(Profile.contains(network,endpoint)){fault="WireGuard 公网入口与隧道网段冲突";return;}
+                args=config.args(endpoint,standalone)+" "+network;
                 error="无法解密本机密钥，请在配置中重新生成";
                 key=config.secret();
             }
@@ -506,7 +445,7 @@ public final class TunnelService extends Service {
             },30000);
             if(!checking)setup.acquire(60000L);
             OutputStream input=p.getOutputStream();
-            String fields=getApplicationInfo().nativeLibraryDir+"\n"+(checking?"check":config.localBridge?
+            String fields=getApplicationInfo().nativeLibraryDir+"\n"+(checking?"check":standalone?"start-wg":config.localBridge?
                     "start-bridge-local\n"+owner:config.hotspot?"start-bridge":"start")+"\n";
             if(repairing)fields=getApplicationInfo().nativeLibraryDir+"\nrepair\n"+config.mac()+"\n";
             if(!checking) fields+=args+"\n"+key+"\n";
@@ -537,7 +476,7 @@ public final class TunnelService extends Service {
                         if(!reason.isEmpty())log(reason);
                         main.post(()->{
                             if(child!=p)return;
-                            clearPolicyUpdate();
+                            clearLayers();
                             ResolverFlush.request(this,"隧道已断开，热点暂停转发");
                         });
                         address="";subnet="";lease=LeaseInfo.EMPTY;
@@ -556,16 +495,19 @@ public final class TunnelService extends Service {
                         update();
                         continue;
                     }
-                    if(line.equals("APPLIED")||line.startsWith("REJECT ")){
-                        String problem=line.equals("APPLIED")?"":line.substring(7);
-                        main.post(()->{if(child==p)policyResult(inFlight,problem);});
+                    if(line.equals("WG_READY")){
+                        if(standalone){
+                            if(setup.isHeld())setup.release();
+                            main.post(()->wireGuardOnly(p,""));
+                        }else{
+                            changingLayer=true;wgReady=true;update();
+                        }
                         continue;
                     }
-                    if(line.equals("RULES")){
-                        step("正在载入分流规则");
-                        input.write(rules.getBytes("US-ASCII"));
-                        input.flush();
-                        rules="";
+                    if(line.equals("WG_ONLY")||line.startsWith("VX_ERROR ")){
+                        String problem=line.equals("WG_ONLY")?"":line.substring(9);
+                        meter=new TunnelRate();
+                        main.post(()->wireGuardOnly(p,problem));
                         continue;
                     }
                     if(line.startsWith("LOG ")) log(line.substring(4));
@@ -604,7 +546,9 @@ public final class TunnelService extends Service {
                         main.post(()->{
                             if(child!=p||watch==null||cancelled)return;
                             watch.refresh();
-                            sendPolicy();
+                            main.removeCallbacks(layerTimeout);
+                            onlyWG=false;wgReady=true;changingLayer=false;
+                            update();
                         });
                         if(setup.isHeld()) setup.release();
                     }
@@ -646,7 +590,7 @@ public final class TunnelService extends Service {
                     s.clearBridge();
                     if(!restarting)s.result(fault.isEmpty()?"隧道未就绪，请重新尝试。":fault);
                 }
-                clearPolicyUpdate();active=null;activeWG=activeOwner="";
+                clearLayers();active=null;activeWG=activeOwner="";
                 if(restarting&&fault.isEmpty()&&watch!=null){
                     restarting=false;cancelled=false;waiting=false;
                     selected=new Profile(this);

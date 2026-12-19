@@ -151,7 +151,7 @@ final class HotspotPanel {
         else if(retry)label="未桥接";
         state.setText(label);
         state.setTextColor(retry||pending||on&&!live?a.ui.caution:live?a.ui.positive:a.ui.sub);
-        String note="每台终端独立获取上游地址、网关和 DNS。手机分流设置只影响手机。";
+        String note="每台终端独立获取上游地址、网关和 DNS。手机保留自己的地址。";
         if(probing)note="正在自动检查，无需手动预检。";
         else if(refused)note="请解决上方提示的问题后重试。";
         else if(staleOwner){

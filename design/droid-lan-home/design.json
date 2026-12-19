@@ -2,7 +2,7 @@
   "version": 1,
   "title": "Droid LAN · 家庭网络识别",
   "kind": "prototype",
-  "description": "三种家庭网络连接状态和分流查询。可查看 Wi-Fi 识别依据、处理网段重叠，按域名、IP 或实际出口查询系统请求。示例数据只保留在当前画板。",
+  "description": "可查看家庭 Wi-Fi 识别与离家恢复，处理网段重叠，演示一键连接或分步连接 WG、VXLAN。离家画板展示 DHCP 租约，具备蜂窝能力的设备提供热点桥接入口。",
   "artboards": [
     {
       "id": "home",
@@ -24,14 +24,6 @@
       "id": "overlap",
       "title": "03　异地 · 网段重叠",
       "file": "overlap.html",
-      "width": 430,
-      "height": 932,
-      "group": "家庭网络识别"
-    },
-    {
-      "id": "requests",
-      "title": "04　分流查询 · 系统请求",
-      "file": "requests.html",
       "width": 430,
       "height": 932,
       "group": "家庭网络识别"

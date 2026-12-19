@@ -20,12 +20,14 @@ chmod +x ip
 echo 172.16.78.5 > endpoint
 echo 10.10.0.0/24 > wgnet
 export subnet=255.255.255.0
+export router="192.168.125.1 192.168.125.2" dns="192.168.125.3 8.8.8.8"
+export ip=192.168.125.34
 reject(){
     if ip=$1 subnet=${2:-255.255.255.0} sh "$d/hook" bound; then exit 1; fi
-    [ -s error ] && [ ! -e changed ] || exit 2
+    [ -s error ] && [ ! -e changed ] && [ ! -e offer ] || exit 2
     rm error
 }
-reject 192.168.123.5
+router=192.168.123.1 reject 192.168.123.5
 reject 192.168.99.5 255.255.0.0
 reject 10.10.0.50
 reject 172.16.78.11
@@ -33,27 +35,29 @@ reject 1.2.3.4
 reject 10.11.12.13 0.0.0.0
 reject '10.1.2.3;id'
 reject 10.10.0.130 255.255.255.128
-export router="192.168.125.1 192.168.125.2" dns="192.168.125.3 8.8.8.8"
-export ip=192.168.125.34
+reject 192.168.125.0
+reject 192.168.125.255
+reject 192.168.125.34 255.0.255.0
+for bad in '' 192.168.125.34 192.168.125.0 192.168.125.255 192.168.123.1 192.168.125.999 '192.168.125.1;id'; do
+    router="$bad" reject "$ip"
+done
+sh "$d/hook" deconfig
 sh "$d/hook" bound
-grep -qx '192.168.125.34/24 192.168.125.0/24' lease
-grep -qx '192.168.125.1 192.168.125.3,8.8.8.8 255.255.255.0 -' dhcp-options
-grep -q 'to 192.168.125.0/24 lookup 41980' changed
-if grep -Eq 'default|flush' changed; then exit 4; fi
-cp changed first
-sh "$d/hook" renew
-cmp changed first
-test ! -f renewed
-router=192.168.125.4 dns=198.18.0.2 sh "$d/hook" renew
-test -f renewed
-grep -qx '192.168.125.34/24 192.168.125.0/24 192.168.125.4 198.18.0.2 255.255.255.0 -' renewed
-router= dns= sh "$d/hook" renew
-grep -qx -- '192.168.125.34/24 192.168.125.0/24 - - 255.255.255.0 -' renewed
-domain='home.example.cn.' search='lab.test *.invalid ../config ;quit' sh "$d/hook" renew
-grep -q '255.255.255.0 home.example.cn,lab.test$' renewed
-cmp changed first
+grep -Fxq '192.168.125.34/24 192.168.125.0/24 192.168.125.1 192.168.125.3,8.8.8.8 255.255.255.0 192.168.125.3,8.8.8.8' offer
+mv offer lease
+router="192.168.125.255 192.168.125.4" dns="198.18.0.2 198.18.0.2" sh "$d/hook" renew
+grep -Fxq '192.168.125.34/24 192.168.125.0/24 192.168.125.4 198.18.0.2,198.18.0.2 255.255.255.0 198.18.0.2' offer
+dns= sh "$d/hook" renew
+grep -q ' - 255.255.255.0 -$' offer
+dns="0.0.0.0 127.0.0.1 10.10.0.1 192.168.125.34 172.16.78.5 224.0.0.1" sh "$d/hook" renew
+grep -q ' 255.255.255.0 -$' offer
 ip=192.168.125.35 sh "$d/hook" renew
-grep -q '^192.168.125.35/24 ' renewed
-if ip=192.168.123.35 sh "$d/hook" renew; then exit 3; fi
-[ -s error ]
-echo "DHCP hook OK"
+grep -q '^192.168.125.35/24 ' offer
+if ip=192.168.123.35 router=192.168.123.1 sh "$d/hook" renew; then exit 3; fi
+grep -q '重叠' error
+grep -q '^192.168.125.34/24 ' lease
+test ! -e changed
+rm error
+if sh "$d/hook" deconfig; then exit 4; fi
+grep -q '失效' error
+echo 'DHCP validation, gateway, resolver order and atomic renewals OK'

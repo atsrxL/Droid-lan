@@ -17,8 +17,6 @@ import java.util.concurrent.TimeUnit;
 public final class ResolverFlush {
     private ResolverFlush(){}
     private static int generation;
-    static String result="";
-    static boolean pending;
 
     // Started by app_process from this installed APK. Use the platform's typed
     // stub when available. Never guess a Binder transaction or change settings.
@@ -71,21 +69,17 @@ public final class ResolverFlush {
         finally{if(p!=null&&p.isAlive())p.destroy();}
         return "系统未确认刷新，接口可能不可用或权限不足";
     }
-    // Called on the main thread only after a policy acknowledgment or teardown.
+    // Called on the main thread only after a lease change or teardown.
     static void request(Context ctx,String local){
-        TrafficService.resetAssociations();
         int request=++generation;
         String apk=ctx.getApplicationInfo().sourceDir;
         Network network=ctx.getSystemService(ConnectivityManager.class).getActiveNetwork();
         String id=network==null?"":network.toString();
-        pending=true;result=local+"，正在请求系统刷新…";
-        TunnelService.update();
         new Thread(()->{
             String status=system(apk,id);
             new Handler(Looper.getMainLooper()).post(()->{
                 if(request!=generation)return;
-                pending=false;result=local+"。"+status+"。";
-                TunnelService.log(result);
+                TunnelService.log(local+"。"+status+"。");
             });
         },"resolver-flush").start();
     }
