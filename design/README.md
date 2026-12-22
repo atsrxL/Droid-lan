@@ -3,16 +3,6 @@
 This folder holds designs shown on the Design canvas in Paseo. The user looks at them there,
 points at elements and writes comments, and asks you to revise.
 
-## Droid LAN · 0.10.2-experimental (versionCode 30)
-
-The [three artboards](droid-lan-home/design.json) use offline examples. Each page starts in a different network state.
-
-- [At home](droid-lan-home/home.html) shows a Wi-Fi-only tablet. Review the matched SSID and IPv4 subnet or cancel and reschedule automatic recovery.
-- [Away](droid-lan-home/away.html) starts with a full connection on a phone. Choose 「断开 VXLAN」 to keep WG and restore the current network. Either 「连接 VXLAN」 or 「连接家庭网络」 completes the connection with DHCP. The main disconnect button and 「断开 WG」 end both layers after confirmation. With WG down, start WG before using the VXLAN button. Stop an active hotspot bridge before disconnecting just VXLAN.
-- [Overlapping subnets](droid-lan-home/overlap.html) shows a phone on Wi-Fi. Choose 「切换网络」 to clear the conflict, then connect. Both paths to VXLAN use the home interface for IPv4 except essential tunnel traffic, use DHCP DNS and block public IPv6 bypass.
-
-To compare devices on the same network, open [Away on a Wi-Fi-only tablet](droid-lan-home/away.html?cellular=0) or [At home on a phone](droid-lan-home/home.html?cellular=1). The `cellular` parameter overrides the page's hardware preset. Only cellular-capable devices show 「热点桥接」. SIM presence and the current uplink have no effect on navigation. Bridging still requires a cellular uplink.
-
 ## Layout
 
 - `design/<slug>/design.json`: the design's manifest.

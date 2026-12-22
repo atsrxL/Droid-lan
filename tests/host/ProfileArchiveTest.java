@@ -36,6 +36,13 @@ public final class ProfileArchiveTest {
                 .putString("wg.source",new String(new char[8400]).replace('\0','b')).putInt("vx.step",1).commit();
         Profile home=new Profile(ctx);
         ok(home.id.equals("home")&&home.v[5].equals("1122"),"legacy migration");
+        ok(!home.keepWG&&home.wgRoutes.isEmpty(),"safe defaults");
+        for(String invalid:new String[]{"0.0.0.0/0","10.0.1.1/24","127.0.0.1","224.0.0.0/4",
+                "1.2.3.4/33","10.1.1.1,10.1.0.0/16","1.2.3.4\nSTOP","1.2.3.4/32,1.2.3.4","10.60.0.0/16,10.60.2.0/24"}){
+            try{Profile.routes(invalid);throw new AssertionError(invalid);}catch(IllegalArgumentException expected){}
+        }
+        String networks="10.60.0.0/16,172.20.1.5/32";
+        ok(home.saveWGOptions(true,"10.60.0.0/16,172.20.1.5")&&home.wgRoutes.equals(networks),"CIDR conversion");
         home.ensureIdentity();
         String pub=home.publicKey(),mac=home.mac(),secret=home.secret();
         home.ensureIdentity();
@@ -73,6 +80,7 @@ public final class ProfileArchiveTest {
         home.save();
         ProfileArchive.create(ctx,"第二个 VNI",home);
         Profile copy=new Profile(ctx);
+        ok(copy.keepWG&&copy.wgRoutes.equals(networks)&&work.wgRoutes.isEmpty(),"independent routes");
         ok(!copy.hotspot&&!copy.localBridge&&new Profile(ctx,home.id).localBridge,"hotspot permission is profile-local");
         ok(copy.secret().equals(secret)&&copy.mac().equals(mac),"duplicate identity");
         ok(copy.wizard(ctx).getString("saved8","").equals("WG.20.1")&&!copy.wizard(ctx).getBoolean("rules",true),"copied router parameters");
@@ -100,6 +108,7 @@ public final class ProfileArchiveTest {
         new Profile(restored).generate();
         ok(ProfileArchive.importProfiles(restored,full,pass)==3,"restore count");
         Profile r=new Profile(restored);
+        ok(r.keepWG&&r.wgRoutes.equals(networks),"encrypted WG options");
         ok(!r.hotspot&&!r.localBridge,"restoring a backup must not grant hotspot access");
         ok(r.name().equals("家庭网络 (2)")&&r.secret().equals(secret)&&r.publicKey().equals(pub)&&r.mac().equals(mac),"encrypted identity");
         ok(Arrays.equals(r.v,home.v)
@@ -108,16 +117,22 @@ public final class ProfileArchiveTest {
         ok(vxCli.equals(RouterSettings.script(r,r.wizard(restored),VX_ONLY)),"restored VX details");
         ok(ProfileArchive.importProfiles(restored,plain,null)==3,"template count");
         Profile imported=new Profile(restored);
+        ok(imported.keepWG&&imported.wgRoutes.equals(networks),"JSON WG options");
         ok(!imported.publicKey().equals(pub)&&!imported.mac().equals(mac)&&imported.name().equals("家庭网络 (3)"),"template isolation");
         ok(wgCli.replace(pub,imported.publicKey()).equals(RouterSettings.script(imported,imported.wizard(restored),WG_ONLY)),"template CLI must use the new key");
         ok(vxCli.equals(RouterSettings.script(imported,imported.wizard(restored),VX_ONLY)),"template VX details");
         ok(new Profile(restored,r.id).publicKey().equals(pub),"overwrote profile");
         JSONObject prior=new JSONObject(json);
         JSONArray oldItems=prior.getJSONArray("profiles");
+        JSONObject wgOld=oldItems.getJSONObject(0).getJSONObject("wireguard");
+        wgOld.put("routes","10.1.0.0/16\nSTOP");
+        reject(restored,prior.toString().getBytes(StandardCharsets.UTF_8),null);
+        wgOld.remove("keepOnline");wgOld.remove("routes");
         oldItems.getJSONObject(0).put("routing",new JSONObject().put("routeMode","white").put("customDns","192.0.2.1"));
         oldItems.getJSONObject(1).getJSONObject("vxlan").put("discovery",true);
         Context oldCtx=new Context();new Profile(oldCtx).generate();
         ok(ProfileArchive.importProfiles(oldCtx,prior.toString().getBytes(StandardCharsets.UTF_8),null)==3,"old profiles");
+        ok(!new Profile(oldCtx).keepWG&&new Profile(oldCtx).wgRoutes.isEmpty(),"legacy WG defaults");
         ok(findByName(oldCtx,"工作室").v[5].equals("7788"),"old tunnel data");
         ok(!new String(ProfileArchive.exportProfiles(oldCtx,null),StandardCharsets.UTF_8).contains("192.0.2.1"),"obsolete fields discarded");
         String fullJson=new String(BackupCodec.decrypt(full,pass),StandardCharsets.UTF_8);

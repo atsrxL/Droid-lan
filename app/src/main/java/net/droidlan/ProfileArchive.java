@@ -25,6 +25,7 @@ final class ProfileArchive {
             if(copy==null)p.generate();
             else{
                 System.arraycopy(copy.v,0,p.v,0,8);
+                p.keepWG=copy.keepWG;p.wgRoutes=copy.wgRoutes;
                 p.home=copy.home;
                 p.homeEnabled=copy.homeEnabled;
                 p.resumeAway=copy.resumeAway;
@@ -76,6 +77,7 @@ final class ProfileArchive {
             Profile p=new Profile(ctx,id);
             JSONObject wg=new JSONObject(), vx=new JSONObject();
             for(int i=0;i<8;i++)(i<5?wg:vx).put(NAMES[i],p.v[i]);
+            wg.put("keepOnline",p.keepWG).put("routes",p.wgRoutes);
             JSONObject item=new JSONObject().put("name",p.name()).put("wireguard",wg)
                     .put("vxlan",vx).put("routerOS",wizard(p.wizard(ctx),full));
             if(full){
@@ -160,6 +162,11 @@ final class ProfileArchive {
                 Profile p=Profile.fresh(ctx);staged.add(p);
                 p.name(unique(used,str(item,"name")));
                 for(int k=0;k<8;k++)p.v[k]=str(k<5?wg:vx,NAMES[k]);
+                if(wg.has("keepOnline"))p.keepWG=bool(wg,"keepOnline");
+                if(wg.has("routes")){
+                    if(!(wg.get("routes") instanceof String))throw new IllegalArgumentException();
+                    p.wgRoutes=Profile.routes(wg.getString("routes"));
+                }
                 if(item.has("homeWifi")){
                     if(!full)throw new IllegalArgumentException("home Wi-Fi requires encrypted backup");
                     JSONObject wifi=item.getJSONObject("homeWifi");

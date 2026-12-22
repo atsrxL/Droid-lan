@@ -34,6 +34,7 @@ if [ "$mode" = check ]; then
     exit 0
 fi
 bridge=0
+wgRanges=
 owner=
 mac=
 case "$mode" in
@@ -47,7 +48,7 @@ case "$mode" in
 esac
 if [ "$mode" != repair ]; then
     if [ "$mode" = start-wg ]; then
-        read -r local peer host port pub wgnet
+        read -r local peer host port pub wgnet wgRanges
     else
         read -r local peer host port pub vni udp mtu mac wgnet
     fi
@@ -528,8 +529,45 @@ release_vx() {
     fi
     rm -f lease offer offer.tmp renewal error status vx-error dns4-failed dns6-failed tap-index
 }
+# Only the peer /32 is permanent. Publish the additional destinations as a
+# group after both cryptokey routing and the endpoint exception are ready.
+wg_routes_off() {
+    if [ -f wg-lookup ]; then
+        ip -4 rule del pref 8846 iif lo lookup 41980 2>/dev/null ||
+            policy_gone 4 8846 'lookup 41980' || return 1
+        rm -f wg-lookup
+    fi
+    [ -f wg-ranges ] || return 0
+    if [ -e "/sys/class/net/$W" ]; then
+        [ "$(cat wg-index)" = "$(cat "/sys/class/net/$W/ifindex")" ] || return 1
+        ip -4 route flush table 41980 dev "$W" proto 198 || return 1
+    fi
+    ip -4 route del throw "$(cat endpoint)/32" table 41980 proto 198 2>/dev/null ||
+        { installed=$(ip -4 route show table all proto 198) &&
+          ! printf '%s\n' "$installed" | grep '^throw ' | grep -q 'table 41980 '; } || return 1
+    if [ -z "${1:-}" ]; then
+        "$wg" set "$W" peer "$pub" allowed-ips "$peer/32" || return 1
+    fi
+    rm -f wg-ranges
+}
+wg_routes_on() {
+    [ -n "$wgRanges" ] && [ ! -e wg-ranges ] || return 0
+    case "$wgRanges" in *[!0-9.,/]*) fail "WireGuard 网段格式错误";; esac
+    policy_gone 4 8846 || fail "WireGuard 网段路由优先级被占用"
+    : > wg-ranges
+    ip -4 route add throw "$host/32" table 41980 proto 198 || fail "无法保留 WireGuard 公网入口"
+    for net in $(printf '%s' "$wgRanges" | tr ',' ' '); do
+        case "$net" in "$peer/32"|"$host/32"|"$local/32") continue;; */0) fail "不支持默认网段";; esac
+        ip -4 route add "$net" dev "$W" src "$local" table 41980 proto 198 || fail "无法添加 WireGuard 网段 $net"
+    done
+    "$wg" set "$W" peer "$pub" allowed-ips "$peer/32,$wgRanges" || fail "WireGuard 网段配置失败"
+    : > wg-lookup
+    ip -4 rule add pref 8846 iif lo lookup 41980 || { rm -f wg-lookup; fail "无法启用 WireGuard 网段"; }
+    echo "LOG 已启用 WireGuard 指定网段"
+}
 release_network() {
     release_vx
+    wg_routes_off exit || echo "CLEANUP_ERROR 未能移除 WireGuard 指定网段"
     if [ -n "${recovering:-}" ] && [ ! -e fixed-route ]; then recover_legacy; fi
     if [ -f wg-rule ]; then
         if ip -4 rule del pref 8841 to "$(cat wg-route 2>/dev/null || cat wgnet)" lookup 41980 2>/dev/null ||
@@ -568,7 +606,7 @@ cleanup() {
     release_network
     # Keep a failed operation's marker for the next repair. A clean session
     # leaves only the static metadata, logs and hook in its private directory.
-    for mark in wg-rule tap-lookup endpoint-route hotspot-guard hotspot-owner guard6-rules \
+    for mark in wg-rule wg-lookup wg-ranges tap-lookup endpoint-route hotspot-guard hotspot-owner guard6-rules \
                 dns4-udp dns4-tcp dns?-*-rule dns?-return-* dns?-table dns6-deny-* scope-device DLAN*; do
         if [ -e "$D/$mark" ]; then echo CLOSED; return; fi
     done
@@ -669,7 +707,7 @@ watch_pipe() {
             "SCOPE "*)
                 printf '%s\n' "${line#SCOPE }" > scope-request.tmp || break
                 mv scope-request.tmp scope-request || break ;;
-            WG|"VXLAN "*)
+            WG|"WG "*|"VXLAN "*)
                 seq=$((seq+1))
                 printf '%s\n' "$line" > command.tmp || break
                 mv command.tmp "command.$seq" || break ;;
@@ -688,7 +726,7 @@ check_wg() {
     last=$("$wg" show "$W" latest-handshakes | "$B" awk 'NR==1 {print $2}')
     [ -n "$last" ] || fail "WireGuard 对端已失效"
     if [ "$last" -gt 0 ]; then
-        [ $(($(date +%s)-last)) -lt 200 ] || fail "WireGuard 握手已过期"
+        [ $(($(date +%s)-last)) -lt 200 ] || { echo WG_TIMEOUT; fail "WireGuard 握手已过期"; }
     fi
 }
 echo "STEP 等待 WireGuard 握手"
@@ -696,9 +734,10 @@ start=$(date +%s)
 while :; do
     check_wg
     [ "$last" -gt 0 ] && break
-    [ $(($(date +%s)-start)) -lt 24 ] || fail "握手超时，请核对端点、公钥和路由器 Peer"
+    [ $(($(date +%s)-start)) -lt 24 ] || { echo WG_TIMEOUT; fail "握手超时，请核对端点、公钥和路由器 Peer"; }
     "$B" usleep 250000
 done
+wg_routes_on
 echo WG_READY
 phase=wg
 manual=0
@@ -802,6 +841,8 @@ take_over() {
         rm -f tap-lookup
         return 1
     fi
+    # 8844 now wins over 8846. Never drop the old routes before the new lookup exists.
+    wg_routes_off || fail "未能暂停 WireGuard 指定网段"
     echo "IPV6 limited"
     previousHealth=
 }
@@ -843,6 +884,8 @@ apply_lease() {
 }
 
 back_to_wg() {
+    check_wg
+    wg_routes_on
     set +e
     release_vx > vx-cleanup
     set -e
@@ -874,7 +917,18 @@ while :; do
         if [ "$bridge" = 1 ]; then
             echo "LOG 热点桥接需要完整隧道"
         elif [ "$verb" = WG ]; then
-            if [ "$phase" != wg ]; then back_to_wg; fi
+            if [ "$phase" != wg ]; then
+                # A downgrade may carry edits made while DHCP owned the route.
+                if [ -n "$vni" ]; then
+                    wg_ranges_next=$vni
+                    if [ "$wg_ranges_next" = - ]; then wg_ranges_next=; fi
+                    if [ "$wgRanges" != "$wg_ranges_next" ]; then
+                        wg_routes_off || fail "无法更新 WireGuard 网段"
+                        wgRanges=$wg_ranges_next
+                    fi
+                fi
+                back_to_wg
+            fi
             echo WG_ONLY
         elif [ "$phase" = wg ]; then
             manual=1

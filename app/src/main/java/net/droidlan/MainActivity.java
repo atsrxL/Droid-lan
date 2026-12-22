@@ -23,7 +23,8 @@ public final class MainActivity extends Activity {
     private Sheet diagnostics;
     private int checkNumber;
     static final int FULL=-1,AUTO=-2;
-    static final int HOTSPOT=5;
+    static final int HOTSPOT=5, WG_PAGE=6, VX_PAGE=7;
+    private LayerPanel layers;
     private Profile profile;
     private RouterWizard wizard;
     private String wizardMode="both";
@@ -219,6 +220,7 @@ public final class MainActivity extends Activity {
     void openSettings(){if(page!=1)openConnection();}
     void openConnection(){
         if(page==1){navigate(returnPage);return;}
+        if(page==WG_PAGE||page==VX_PAGE)vxTab=page==VX_PAGE;
         returnPage=page;show(1);
     }
     private void configurationPage(){
@@ -284,7 +286,7 @@ public final class MainActivity extends Activity {
         if(homePanel!=null)homePanel.detach();
         if(sheet!=null){sheet.dismiss();sheet=null;}
         if(shell!=null)expanded=sw>=760&&shell.open;
-        page=tab;root.removeAllViews();
+        page=tab;layers=null;root.removeAllViews();
         diagnostics=null;keyText=null;diagnose=null;applyTunnel=null;hotspot=null;homePanel=null;dashboard=null;logsPanel=null;
         shell=new NavigationShell(this,tab,expanded);
         add(root,shell,FULL,FULL);
@@ -294,6 +296,7 @@ public final class MainActivity extends Activity {
         body.setPadding(dp(edge),dp(sh<914?6:9),dp(edge),dp(sh<790?8:sh<914?10:16));
         scroll.addView(body,new ScrollView.LayoutParams(FULL,AUTO));shell.content(scroll);
         if(tab==0)dashboard=new Dashboard(this,body,profile,homeWatch);
+        else if(tab==WG_PAGE||tab==VX_PAGE)layers=new LayerPanel(this,body,profile,homeWatch,tab==WG_PAGE);
         else if(tab==1)settings();
         else if(tab==3)configurationPage();
         else if(tab==HOTSPOT)hotspot=new HotspotPanel(this,profile,body);
@@ -509,14 +512,17 @@ public final class MainActivity extends Activity {
     void confirmApply(){confirmApply(false);}
     void confirmApply(boolean enableShared){
         Sheet dialog=sheet("应用隧道配置？");
-        dialog.paragraph(wgOnly()&&!enableShared?"应用后仅重新连接 WireGuard，设备继续使用当前网络。":
+        dialog.paragraph(wgOnly()&&!enableShared?"应用后仅重新连接 WireGuard，指定网段经 WG，其他流量沿用当前网络。":
                 "立即应用会短暂断网，重新建立 WireGuard、VXLAN 并获取 DHCP 地址。稍后应用可保留当前连接。");
         if(localSelected(profile))dialog.paragraph("请先断开专用热点终端。重连时系统可能临时分配本地地址，待桥接就绪后再让终端接入隔离测试网。");
         else if(bridging()&&effective(profile).localBridge)dialog.paragraph("应用时会停止本次桥接使用的专用热点。");
         else if(enableShared||bridging())dialog.paragraph("重连期间热点可能恢复移动网络共享。请先断开热点终端，待桥接通过检查后再接入。");
         dialog.actions("稍后应用",()->{},"应用并重连",()->{
             Profile target=new Profile(this);
-            if(!live()||!canApply(target)||restarting)return;
+            if(!live()||restarting)return;
+            if(wgOnly()&&!enableShared){
+                if(!target.validWG()||target.publicKey().isEmpty()){toast("请先补全 WireGuard 配置");return;}
+            }else if(!canApply(target))return;
             if(enableShared&&target.sharedBridge()){
                 HotspotCheck.checkShared(this,()->{
                     if(live()&&!restarting)TunnelService.applyShared(this,target);
@@ -551,7 +557,7 @@ public final class MainActivity extends Activity {
         if(changingLayer||restarting||bridging())return;
         if(wgOnly()){
             if(!profile.valid()){openConnection();return;}
-            if(transportChanged(this,profile)){confirmApply();return;}
+            if(wgChanged(this,profile)){confirmApply();return;}
             service(VX_START);
         }else if(!address.isEmpty())service(VX_STOP);
     }
@@ -592,6 +598,7 @@ public final class MainActivity extends Activity {
     }
     void refresh(){
         if(isDestroyed()||wizard!=null)return;
+        if(layers!=null){layers.refresh();return;}
         if(page==HOTSPOT){hotspot.refresh();return;}
         if(page==3){
             diagnose.setEnabled(!busy);diagnose.setAlpha(busy?.55f:1f);

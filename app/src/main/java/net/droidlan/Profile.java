@@ -24,6 +24,8 @@ final class Profile {
     }
     HomeNetwork home;
     boolean homeEnabled,resumeAway,hotspot,localBridge;
+    boolean keepWG;
+    String wgRoutes="";
     final SharedPreferences prefs;
     final String id;
     static final String LEGACY="home";
@@ -75,6 +77,8 @@ final class Profile {
         cellular=hasCellular(c);
         prefs=c.getSharedPreferences(key.equals(LEGACY)?LEGACY:"home-"+key,Context.MODE_PRIVATE);
         for(int i=0;i<v.length;i++) v[i]=prefs.getString("cfg"+i,v[i]);
+        keepWG=prefs.getBoolean("keepWG",false);
+        wgRoutes=prefs.getString("wgRoutes","");
         String saved=prefs.getString("homeWifi","");
         if(!saved.isEmpty()){
             try{
@@ -92,6 +96,8 @@ final class Profile {
     }
     void save(){
         SharedPreferences.Editor e=prefs.edit()
+                .putBoolean("keepWG",keepWG)
+                .putString("wgRoutes",routes(wgRoutes))
                 .putBoolean("hotspot",hotspot)
                 .putBoolean("localBridge",hotspot&&localBridge)
                 .putBoolean("homeEnabled",homeEnabled)
@@ -213,6 +219,37 @@ final class Profile {
         String[] parts=cidr.split("/");
         int mask=-1<<(32-Integer.parseInt(parts[1]));
         return (ip4(parts[0])&mask)==(ip4(address)&mask);
+    }
+    // Only canonical, disjoint IPv4 destinations enter the root control pipe.
+    static String routes(String text){
+        if(text.trim().isEmpty())return "";
+        String[] entries=text.split(",",-1);
+        if(entries.length>64)throw new IllegalArgumentException("最多添加 64 个网段");
+        for(int i=0;i<entries.length;i++){
+            String[] parts=entries[i].trim().split("/",-1);
+            if(parts.length>2||!ipv4(parts[0])||parts.length==2&&!parts[1].matches("[1-9]|[12][0-9]|3[0-2]"))
+                throw new IllegalArgumentException("填写 IPv4 地址或网段，例如 10.60.0.0/16");
+            int bits=parts.length==1?32:Integer.parseInt(parts[1]);
+            int base=ip4(parts[0])&(-1<<(32-bits));
+            String network=(base>>>24)+"."+(base>>>16&255)+"."+(base>>>8&255)+"."+(base&255);
+            String cidr=network+"/"+bits;
+            if(!ipv4(network)||contains(cidr,"127.0.0.1")||contains(cidr,"224.0.0.0"))
+                throw new IllegalArgumentException("网段不能覆盖保留地址或默认路由");
+            if(!network.equals(parts[0]))throw new IllegalArgumentException("网段请填写 "+cidr);
+            for(int j=0;j<i;j++)if(contains(entries[j],network)||contains(cidr,entries[j].split("/")[0]))
+                throw new IllegalArgumentException("与 "+entries[j]+" 重复或重叠");
+            entries[i]=cidr;
+        }
+        return String.join(",",entries);
+    }
+    boolean saveWGOptions(boolean keep,String routes){
+        String list=routes(routes);
+        if(!prefs.edit().putBoolean("keepWG",keep).putString("wgRoutes",list).commit()){
+            prefs.edit().putBoolean("keepWG",keepWG).putString("wgRoutes",wgRoutes).commit();
+            return false;
+        }
+        keepWG=keep;wgRoutes=list;
+        return true;
     }
     String vxArgs(){
         if(!validMac(mac()))throw new IllegalStateException("Invalid TAP address");

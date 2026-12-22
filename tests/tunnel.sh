@@ -153,7 +153,7 @@ payload(){
     echo "$1"
     base="10.20.20.210 10.20.20.1 198.51.100.1 12121 $("$wg" pubkey <home.key)"
     if [ "$1" = start-wg ]; then
-        echo "$base 10.20.20.0/24"
+        echo "$base 10.20.20.0/24${ranges:+ $ranges}"
     else
         echo "$base $vxargs 10.20.20.0/24"
     fi
@@ -190,13 +190,24 @@ no_tap(){
     if iptables -t nat -S | grep -q REDIRECT;then exit 1;fi
     if iptables -S | grep -q DLAN4_ || ip6tables -S | grep -q DLAN6_;then exit 1;fi
     if ip -4 rule show |grep -q fwmark || ip -6 rule show |grep -q fwmark;then exit 1;fi
-    ip route get 172.19.5.6 |grep -q 'dev wan0'
+    ip route get 172.21.5.6 |grep -q 'dev wan0'
     ip -6 route get 2001:db8:1::53 |grep -q 'dev wan0'
 }
 wg_only(){
     test "$idx" = "$(cat /sys/class/net/dlwg0/ifindex)"
     ip route get 10.20.20.1 |grep -q 'dev dlwg0'
     ip route get 10.20.20.99 |grep -q 'dev wan0'
+    ip route get 198.51.100.1 |grep -q 'dev wan0'
+    if [ -n "${ranges:-}" ]; then
+        for dst in 172.19.5.6 10.55.0.10;do
+            ip -4 route get "$dst" uid 10080 |grep -q 'dev dlwg0'
+            busybox ping -q -c 1 -W 2 "$dst" >/dev/null
+        done
+        ip route get 10.55.0.11 |grep -q 'dev wan0'
+        "$wg" show dlwg0 allowed-ips |grep -q '172.19.0.0/16'
+    else
+        ip route get 172.19.5.6 |grep -q 'dev wan0'
+    fi
     busybox ping -q -c 1 -W 2 10.20.20.1 >/dev/null
     no_tap
 }
@@ -207,7 +218,9 @@ finish(){
     unset client
     if grep -q '^CLEANUP_ERROR' output;then tail -24 output;exit 1;fi
     test ! -e /sys/class/net/dlwg0
-    if ip -4 rule show |grep -q 'lookup 41980';then exit 1;fi
+    if ip -4 rule show |grep -Eq '^8846:|lookup 41980';then exit 1;fi
+    test -z "$(ip -4 route show table 41980 2>/dev/null || :)"
+    ip route get 172.19.5.6 |grep -q 'dev wan0'
     no_tap
 }
 check_online(){
@@ -216,6 +229,8 @@ check_online(){
     test "$(grep -n -m1 '^WG_READY' output |cut -d: -f1)" -lt "$(grep -n -m1 '^LEASE' output|cut -d: -f1)"
     test "$idx" = "$(cat /sys/class/net/dlwg0/ifindex)"
     grep -qx 'IPV6 limited' output
+    test "$("$wg" show dlwg0 allowed-ips |cut -f2)" = 10.20.20.1/32
+    if ip -4 rule show |grep -q '^8846:'; then exit 1;fi
     ip route get 198.51.100.1 |grep -q 'dev wan0'
     ip route get 127.0.0.1 |grep -q 'dev lo'
     ip route get 10.20.20.1 |grep -q 'dev dlwg0'
@@ -367,8 +382,9 @@ else
     finish
     mv session.real session
     echo 'WG remains usable without udhcpc OK'
-    # A real WG-only session. Upgrades reuse its peer and ifindex, and
-    # failures must leave neither app routing nor a hidden TAP process.
+    # A real WG-only session. Upgrades reuse its peer and ifindex.
+    # Include the outer endpoint in a wider network to check loop prevention.
+    ranges=172.19.0.0/16,10.55.0.10/32,198.51.100.0/24
     begin start-wg
     await_line '^WG_READY$'
     idx=$(cat /sys/class/net/dlwg0/ifindex)
@@ -397,8 +413,16 @@ else
         echo "VXLAN $vxargs" >&8
         check_online "$round"
         probe household.test 93.184.216.34
-        echo WG >&8
+        if [ "$round" = 1 ];then
+            ranges=172.19.0.0/16,10.55.0.10/32,192.168.22.0/24
+            echo "WG $ranges" >&8
+        else
+            ranges=
+            echo 'WG -' >&8
+        fi
         await_line '^WG_ONLY$' "$((round+1))"
+        if [ -n "$ranges" ];then ip route get 192.168.22.10 |grep -q 'dev dlwg0'
+        else ip route get 192.168.22.10 |grep -q 'dev wan0';fi
         wg_only
         probe physical.test 93.184.216.35
     done
@@ -406,12 +430,38 @@ else
     await_line '^CLOSED$'
     finish
     echo 'WG-only, failed upgrade rollback, cancel DHCP, upgrade, downgrade, repeat and STOP OK'
+    ranges=172.19.0.0/16
     begin start-wg
     await_line '^WG_READY$'
     ip link del dlwg0
     await_line '^ERROR WireGuard 接口'
     finish
     echo 'WG-only monitors interface loss OK'
+
+    # Refuse a foreign priority without changing the other owner's rule.
+    ip -4 rule add pref 8846 to 203.0.113.77/32 lookup main
+    begin start-wg
+    await_line '^ERROR .*优先级'
+    await_line '^CLOSED$'
+    ip -4 rule show |grep '^8846:' |grep -q '203.0.113.77'
+    ip -4 rule del pref 8846 to 203.0.113.77/32 lookup main
+    finish
+
+    # A dead root supervisor must not strand a rule or endpoint exception.
+    begin start-wg
+    await_line '^WG_READY$'
+    ip -4 route get 172.19.5.6 |grep -q 'dev dlwg0'
+    kill -KILL "$client"
+    wait "$client" 2>/dev/null || :
+    exec 8>&-
+    unset client
+    ranges=
+    begin start-wg
+    await_line '^RECOVERED$'
+    await_line '^WG_READY$'
+    ip -4 route get 172.19.5.6 |grep -q 'dev wan0'
+    finish
+    echo 'WG-only priority conflict and orphan route cleanup OK'
 fi
 fi
 if [ -n "${LIVE_CLASSES:-}" ];then

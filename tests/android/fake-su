@@ -82,7 +82,8 @@ if [ -f "$fixture.expect-start" ];then
 fi
 set -- $fields
 if [ "$mode" = start-wg ];then
-    test "$#" -eq 6
+    test "$#" -eq 6 || test "$#" -eq 7
+    if [ "$#" -eq 7 ];then echo "LOG wg ranges $7";fi
 else
     test "$#" -eq 10
 fi
@@ -104,6 +105,13 @@ hold(){
 }
 hold handshake
 echo WG_READY
+if [ -e "$fixture.hold-timeout" ];then
+    hold timeout
+    echo WG_TIMEOUT
+    echo "ERROR WireGuard 握手已过期"
+    echo CLOSED
+    exit 1
+fi
 lease(){
     echo "STEP 正在获取 DHCP 地址"
     if [ "$host" = 203.0.113.94 ];then
@@ -167,7 +175,8 @@ while IFS= read -r command;do
             fi
             layer=vx
             lease;;
-        WG)
+        WG|WG\ *)
+            if [ "$command" != WG ];then echo "LOG restored $command";fi
             test "$layer" = vx
             echo 'LOG layer WG'
             hold downgrade

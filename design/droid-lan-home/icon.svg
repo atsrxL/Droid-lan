@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 40 40" role="img" aria-label="Droid LAN">
+<rect width="40" height="40" rx="10" fill="#fff"/>
+<g transform="translate(-4 -3.4)" fill="none" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+<path d="M13,22 L22.4,13.8 Q24,12.5 25.6,13.8 L35,22 M15.2,20.4 V31.1 Q15.2,33.5 17.6,33.5 H24" stroke="#245aec"/><path d="M23.9,29 V33.5 H30.7 Q32.8,33.5 32.8,31.4 V24 M24,24.2 a2.4,2.4 0,1 0,0 4.8 a2.4,2.4 0,1 0,0 -4.8 Z" stroke="#008b82"/>
+</g>
+</svg>

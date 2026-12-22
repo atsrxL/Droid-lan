@@ -114,6 +114,11 @@ final class Artwork extends View {
                 c.drawRoundRect(4,3,20,21,3,3,pen);shape(c,8,8,16,8);shape(c,8,12,16,12);shape(c,8,16,13,16);break;
             case "check":
                 shape(c,12,2,20,5,20,12,18,17,12,22,6,17,4,12,4,5,12,2);shape(c,8.5f,11.5f,11,14,15.8f,9);break;
+            case "wg-layer":
+                Path shield=new Path();shield.moveTo(12,2.5f);shield.lineTo(3.8f,5.7f);
+                shield.lineTo(3.8f,11.3f);shield.cubicTo(3.8f,16.6f,7.4f,19.6f,12,21.6f);
+                shield.cubicTo(16.6f,19.6f,20.2f,16.6f,20.2f,11.3f);shield.lineTo(20.2f,5.7f);shield.close();
+                c.drawPath(shield,pen);c.drawCircle(12,10.6f,2.2f,pen);shape(c,12,13,12,16);break;
             case "wg":
                 c.drawRoundRect(4,10,20,21,3,3,pen);c.drawArc(7,3,17,16,180,180,false,pen);
                 shape(c,12,14,12,17);break;

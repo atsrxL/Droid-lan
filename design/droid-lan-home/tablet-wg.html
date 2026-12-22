@@ -1,0 +1,1752 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Droid LAN · Y700 · WireGuard</title>
+<style>
+  :root{
+    --accent:#285af2;--home:#07856c;--radius:22px;--gap:14px;--headline:28px;--mesh:1;
+    --initial-scheme:light dark;
+    color-scheme:var(--initial-scheme);
+    --bg:light-dark(#f3f6fb,#0b1018);
+    --paper:light-dark(#fff,#161e2a);
+    --raised:light-dark(#fff,color-mix(in srgb,var(--accent) 42%,#243651));
+    --ink:light-dark(#102038,#eef3fc);
+    --sub:light-dark(#5f7088,#a6b6ce);
+    --stroke:light-dark(#e0e7f2,#293649);
+    --line:light-dark(#e9eef6,#283548);
+    --tint:light-dark(#f1f4f9,#202b3c);
+    --neutral:light-dark(#40506a,#cfdbef);
+    --action:light-dark(var(--accent),color-mix(in srgb,var(--accent) 45%,#f4f8ff));
+    --positive:light-dark(color-mix(in srgb,var(--home) 90%,#062424),color-mix(in srgb,var(--home) 25%,#87ffe3));
+    --soft:color-mix(in srgb,var(--accent) 10%,var(--paper));
+    --mint:color-mix(in srgb,var(--home) 10%,var(--paper));
+    --warn:light-dark(#9f4904,#ffc477);
+    --amber-surface:light-dark(#fff7e9,#31271d);
+    --side:20px;--pad:19px;--shadow:0 2px 5px #1c427006,0 1px 1px #1c427003;
+    --rail-size:60px;--rail-touch:44px;--rail-panel:206px;--toolbar-size:64px;
+    font-family:Inter,-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,"PingFang SC","Microsoft YaHei","Noto Sans CJK SC",sans-serif;
+    font-synthesis:weight;color:var(--ink);background:var(--bg);
+    font-size:15px;line-height:1.42;-webkit-font-smoothing:antialiased;
+  }
+  *{box-sizing:border-box}
+  body,h1,h2,h3,p,dl,dd,ol{margin:0}
+  body{min-width:300px;background:var(--bg)}
+  button,select,input{font:inherit;color:inherit}
+  button{appearance:none;cursor:pointer;border:0;padding:0;background:none;touch-action:manipulation}
+  button:active:not(:disabled){filter:brightness(.94)}
+  button:disabled,input:disabled,select:disabled{cursor:default;opacity:.48}
+  button:focus-visible,select:focus-visible,input:focus-visible{outline:3px solid #68a4ff;outline-offset:3px}
+  [hidden]{display:none!important}
+  svg{display:block;flex:none}
+  .grow{flex:1;min-width:0}
+  .row{display:flex;align-items:center}
+  h1,h2,h3,b,strong{font-weight:650}
+  h2{font-size:17px;line-height:1.4;letter-spacing:.1px}
+  h3,.option b{font-size:15px;letter-spacing:.04px;line-height:1.4}
+  p,.small{display:block;color:var(--sub);font-size:12.5px;line-height:1.55;margin-top:3px}
+  .number,.host,.matrix,.metrics strong,dd,time{font-variant-numeric:tabular-nums;letter-spacing:.12px}
+  .device{
+    height:100vh;height:100svh;max-width:620px;margin:auto;position:relative;
+    display:grid;grid-template-columns:var(--rail-size) minmax(0,1fr);
+    grid-template-rows:37px var(--toolbar-size) minmax(0,1fr) 22px;
+  }
+  .system{grid-column:1/-1;grid-row:1;justify-content:space-between;align-self:end;height:30px;padding:0 26px;color:var(--ink);line-height:1}
+  .system strong{font-family:Arial,sans-serif;letter-spacing:.2px;font-weight:700;font-size:15px}
+  .signals{gap:6px}.signals .i{stroke-width:2.25}
+  header{grid-column:2;grid-row:2;min-width:0;padding:0 var(--side);gap:10px}
+  .wordmark{font-size:23px;letter-spacing:-1px;font-weight:740;font-family:Inter,Arial,sans-serif}
+  .profile,.theme-glyph{height:40px;justify-content:center;background:var(--paper);border:1px solid var(--stroke);box-shadow:var(--shadow)}
+  .profile{gap:7px;font-size:13px;font-weight:600;padding:0 12px;border-radius:24px}
+  .profile .i:first-child{color:var(--action)}.profile .i:last-child{color:var(--sub);stroke-width:2}
+  /* The theme button stays accessible above the compact navigation backdrop. */
+  .appearance{position:relative;z-index:4;display:grid;flex:none}
+  .theme-cycle{width:44px;height:44px;margin:-2px;border-radius:50%;display:grid;place-items:center}
+  .theme-glyph{width:40px;display:grid;place-items:center;border-radius:50%;color:var(--ink)}
+  @media(hover:hover){.theme-cycle:hover .theme-glyph{color:var(--action);border-color:var(--action)}}
+  main{grid-column:2;grid-row:3;min-width:0;overflow:auto;scrollbar-width:none;padding:9px var(--side) 16px;overscroll-behavior:contain}
+  main::-webkit-scrollbar,.sheet-body::-webkit-scrollbar{display:none}
+  .dashboard{
+    container:dashboard / inline-size;display:grid;grid-template-columns:minmax(0,1fr);gap:var(--gap);
+    min-height:calc(100% - 1px);max-height:1100px;
+    grid-template-rows:122px minmax(78px,.34fr) minmax(226px,1fr) minmax(116px,.51fr);
+  }
+  .card,.resume,.reason{background:var(--paper);border-radius:var(--radius);box-shadow:var(--shadow);border:1px solid var(--stroke);min-width:0}
+  .card{padding:15px var(--pad)}
+  /* Preserve the artwork as a small leading illustration. The last column stays actionable. */
+  .hero{
+    position:relative;isolation:isolate;overflow:hidden;display:grid;
+    grid-template-columns:clamp(52px,18vw,82px) minmax(0,1fr);align-items:center;gap:9px;
+    padding:0 17px 0 11px;border-radius:var(--radius);color:#fff;
+    background:radial-gradient(72% 140% at 5% 100%,#377af1,transparent 90%),linear-gradient(118deg,#2353c4,#153b99);
+    box-shadow:0 5px 15px -8px #1d4bc057;
+  }
+  .illustration{display:block;position:relative;transform:translateZ(0);width:100%;height:auto;color:#b2d9ff;mask-image:radial-gradient(ellipse closest-side,#000 77%,transparent 106%)}
+  .hero-content{
+    min-width:0;display:grid;align-items:center;grid-template-columns:minmax(0,1fr) auto;
+    grid-template-areas:"mode action" "title action" "address action";gap:3px 8px;
+  }
+  .mode{grid-area:mode;gap:8px;color:#edf3ff;font-weight:550;font-size:12px;line-height:1.5}
+  .mode i{height:6px;width:6px;flex:none;background:#60f7ca;box-shadow:0 0 0 3px #78fce323;border-radius:50%;margin-left:3px}
+  h1{grid-area:title;font-size:min(calc(var(--headline) - 4px),6vw);line-height:1.35;letter-spacing:-.55px;font-weight:700}
+  .host{grid-area:address;font-size:15px;line-height:1.5;font-weight:500;letter-spacing:.2px;color:#edf3ff}
+  .primary{
+    grid-area:action;align-self:center;justify-self:end;gap:6px;justify-content:center;white-space:nowrap;
+    font-weight:650;border-radius:13px;background:light-dark(white,#e4edff);color:#174ebb;padding:0 13px;
+    min-height:44px;font-size:14px;box-shadow:0 3px 9px #0b25801c;
+  }
+  .primary .i{stroke-width:2.04}
+  [data-scene="away"] .hero{background:radial-gradient(68% 143% at 1% 100%,#493fc7,transparent 90%),linear-gradient(118deg,#233b99,#15275e)}
+  [data-scene="away"] .primary{color:#203881}
+  [data-scene="away"] .illustration{color:#97b6ff}
+  [data-scene="overlap"] .hero{
+    background:linear-gradient(110deg,light-dark(#ffe3af,#513317),light-dark(#fff3db,#34261b));color:light-dark(#552e12,#fff0d3);
+    box-shadow:inset 0 0 0 1px light-dark(#f2ddbb,#63401f),0 4px 14px -8px #ba681d2e;
+  }
+  [data-scene="overlap"] .illustration{color:#d8831c}
+  [data-scene="overlap"] .mode,[data-scene="overlap"] .host{color:light-dark(#8f5016,#ffd197)}
+  [data-scene="overlap"] .mode i{background:light-dark(#d76304,#ffab51);box-shadow:0 0 0 4px #ffa63b35}
+  [data-scene="overlap"] .primary{background:light-dark(#753d11,#ffbf75);color:light-dark(#fff,#432105);box-shadow:0 3px 8px #7c461318}
+  .offline .primary .i,.wg-only .primary .i{display:none}
+  body.wg-only .hero{background:linear-gradient(118deg,#267477,#174c69)}
+  .resume,.reason{padding:10px 15px;gap:12px;border-color:color-mix(in srgb,var(--home) 18%,var(--paper));background:var(--mint);border-radius:calc(var(--radius) - 3px);box-shadow:none}
+  .resume h3{color:light-dark(color-mix(in srgb,var(--home) 71%,#061f23),var(--positive));font-size:14.5px}
+  .resume p{color:light-dark(color-mix(in srgb,var(--home) 45%,#485b67),#add1d1);font-size:12px}
+  .soft{padding:0 13px;font-size:13px;border-radius:12px;min-height:40px;font-weight:650;background:var(--paper);color:var(--positive);box-shadow:0 1px 3px #11392d10}
+  .reason{background:var(--amber-surface);border-color:light-dark(#f4e4c7,#513d2b)}
+  .reason p{color:light-dark(#805739,#e0bf9c)}.reason h3{color:light-dark(#713909,#ffce92)}
+  .tile{width:39px;height:39px;flex:none;color:var(--action);background:var(--soft);border-radius:13px;display:grid;place-items:center;position:relative}
+  .tile.green{color:var(--positive);background:color-mix(in srgb,var(--home) 21%,var(--paper));border-radius:50%}
+  .tile.gold{color:var(--warn);background:light-dark(#ffe8c5,#573820);border-radius:50%}
+  .tile .i{stroke-width:1.9}
+  .section-head{height:30px;justify-content:space-between}
+  .link{display:inline-flex;align-items:center;gap:3px;color:var(--action);font-size:13px;font-weight:600;min-height:40px}
+  .link .i{stroke-width:2.2}
+  .path,.mini,.comparison{display:flex;flex-direction:column}
+  .path{padding-bottom:11px}
+  .hops{position:relative;flex:1;display:grid;grid-template-rows:repeat(3,1fr);margin-top:3px}
+  .hops:before{content:"";position:absolute;left:19px;top:16%;bottom:16%;border-left:1.5px dashed light-dark(#b8c9ea,#475f89)}
+  .hop,.summary{gap:13px}
+  .hop h3{font-family:Inter,Arial,sans-serif;font-weight:660;font-size:15.5px}
+  .hop p{margin-top:2px;font-size:12.5px}
+  .hop+.hop{position:relative}
+  .hop+.hop:after{content:"";position:absolute;height:1px;top:0;right:0;left:52px;background:var(--line)}
+  .badge{line-height:1;padding:7px 10px;border-radius:9px;white-space:nowrap;font-size:12px;font-weight:550}
+  .muted{background:var(--tint);color:var(--sub)}
+  .success,.is-match{background:var(--mint);color:var(--positive)}
+  .is-match{display:flex;align-items:center;gap:5px;font-size:13px;font-weight:600;background:transparent}
+  .summary{flex:1;margin-top:7px}
+  .summary>.i{color:var(--sub)}
+  .option{width:100%;text-align:left}
+  .metrics{display:grid;grid-template-columns:1.05fr 1fr 1fr;align-items:center;padding:10px 0}
+  .metrics>div{display:flex;align-items:center;flex-direction:column;gap:5px}
+  .metrics>div+div{border-left:1px solid var(--stroke)}
+  .metrics p{display:flex;align-items:center;gap:5px;margin:0;font-size:12.5px}
+  .metrics svg{color:var(--action);stroke-width:2.1}
+  .metrics [data-dc-id="rx-metric"] svg{color:var(--positive)}
+  .metrics strong{font-size:18px;font-family:Arial,sans-serif;letter-spacing:0}
+  .metrics small{font-size:12px;font-weight:600;color:var(--sub)}
+  .matrix{display:grid;flex:1;grid-template-rows:repeat(3,1fr);margin-top:7px}
+  .compare-row{display:grid;grid-template-columns:.72fr 1.18fr 1.18fr;gap:6px;align-items:center;font-size:12.5px;color:var(--sub)}
+  .compare-row+.compare-row{border-top:1px solid var(--line)}
+  .compare-row b{font-size:12.5px;letter-spacing:-.05px;color:var(--ink);font-weight:550}
+  .compare-row:first-child b{color:var(--sub);font-size:12px}
+  .compare-row.diff{border-radius:9px;margin:0 -8px;padding:0 8px;background:var(--amber-surface);border-color:transparent}
+  .compare-row.diff span,.compare-row.diff b:nth-child(2){color:var(--warn);font-weight:650}
+  /* The rail stays within reach on every page. Only wide screens reflow when opened. */
+  .sidebar{
+    grid-column:1;grid-row:2/4;z-index:4;display:flex;flex-direction:column;
+    width:var(--rail-size);min-height:0;overflow:hidden auto;scrollbar-width:none;
+    padding:0 calc((var(--rail-size) - var(--rail-touch)) / 2) 12px;touch-action:pan-y pinch-zoom;
+    background:var(--paper);color:var(--sub);border-radius:0 20px 20px 0;
+    box-shadow:inset -1px 0 var(--stroke),var(--shadow);
+    transition:width .21s ease,box-shadow .21s ease;user-select:none;-webkit-user-select:none;
+  }
+  .rail-shade{grid-column:1/-1;grid-row:2/4;z-index:3;background:light-dark(#09183544,#01071281)}
+  .rail-open .sidebar{width:var(--rail-panel);box-shadow:inset -1px 0 var(--stroke),8px 0 32px #03143518}
+  .rail-control{
+    display:grid;align-items:center;grid-template-columns:var(--rail-touch) minmax(0,1fr);
+    width:100%;height:var(--rail-touch);flex:none;white-space:nowrap;touch-action:pan-y pinch-zoom;
+    border-radius:15px;text-align:left;color:inherit;transition:color .15s,background-color .15s;
+  }
+  .rail-control:focus-visible{outline-offset:-2px}
+  .rail-control>span:first-child{grid-area:1/1;display:grid;place-items:center}
+  .rail-control b{grid-area:1/2;display:none;margin-left:9px;letter-spacing:.1px;font-size:15px;font-weight:560}
+  .rail-control:active{background:var(--tint)}
+  @media(hover:hover){.rail-control:hover{background:var(--tint);color:var(--ink)}}
+  .rail-open .rail-control b{display:block}
+  .rail-switch{margin-block:calc((var(--toolbar-size) - var(--rail-touch)) / 2);color:var(--neutral)}
+  .rail-switch b{font-size:14px}
+  .rail-arrow{transform-box:fill-box;transform-origin:center;transition:transform .2s}
+  .rail-open .rail-arrow{transform:rotate(180deg)}
+  .rail-links{display:flex;flex-direction:column;gap:10px;margin:9px 0 18px}
+  .tab[aria-current="page"]{background:var(--soft);color:var(--action)}
+  .tab[aria-current="page"] b{font-weight:670}
+  .tab[aria-current="page"] svg{stroke-width:2.05}
+  .rail-end{margin-top:auto}
+  .rail-end:before{content:"";display:block;height:1px;background:var(--stroke);margin:0 7px 11px}
+  .rail-settings{color:var(--neutral)}
+  .gesture{grid-column:1/-1;grid-row:4;place-self:center;height:4px;background:var(--ink);border-radius:4px;width:114px}
+  @media(min-width:760px){
+    .device{max-width:834px;transition:grid-template-columns .21s ease}
+    .rail-open{grid-template-columns:var(--rail-panel) minmax(0,1fr)}
+    .sidebar{border-radius:20px}
+    .rail-open .sidebar{box-shadow:inset 0 0 0 1px var(--stroke),var(--shadow)}
+    .rail-links{gap:12px}
+  }
+  /* Detail screens and the local prototype controls */
+  .stack{display:flex;flex-direction:column;gap:var(--gap)}
+  .page-heading{min-height:43px;justify-content:space-between;gap:10px}
+  .page-heading h2{font-size:24px;font-weight:700;letter-spacing:-.4px}
+  .page-heading .soft,.pale{color:var(--action);background:var(--soft)}
+  .page-heading .soft{display:flex;align-items:center;gap:6px}
+  .switch{width:46px;height:27px;flex:none;appearance:none;cursor:pointer;border:0;border-radius:30px;background:light-dark(#d2dae6,#44536b);position:relative;margin:0}
+  .switch:checked{background:light-dark(var(--accent),color-mix(in srgb,var(--accent) 78%,white))}
+  .switch:after{content:"";position:absolute;top:3px;left:3px;width:21px;height:21px;background:#fff;box-shadow:0 1px 4px #1424512b;border-radius:50%;transition:transform .15s}
+  .switch:checked:after{transform:translateX(19px)}
+  .setting{gap:12px;min-height:49px}
+  .setting b{font-size:14.5px;font-weight:600}
+  .setting span.small{font-size:12px;max-width:260px}
+  .setting-title{gap:9px;min-height:35px;display:flex;align-items:center}
+  .setting-title .i{color:var(--action)}
+  .setting+.setting,.separate{border-top:1px solid var(--line)}
+  .separate{margin-top:15px;padding-top:14px}
+  .saved{padding:14px 15px;border-radius:15px;background:var(--bg);margin:12px 0}
+  .saved>.row{gap:6px;margin-bottom:9px}
+  .saved>.row b{font-size:14px}
+  .saved .badge{font-size:11.5px;padding:6px 8px}
+  .warning{color:var(--warn);background:light-dark(#ffedcc,#48331d)}
+  dl.fields{display:grid;grid-template-columns:auto minmax(0,1fr);gap:9px 10px;align-items:center;font-size:13px;line-height:1.45}
+  .fields dt{color:var(--sub)}
+  .fields dd{text-align:right;overflow-wrap:anywhere;font-weight:540}
+  .buttons{display:flex;gap:10px}
+  .button{height:44px;min-height:44px;padding:0 17px;display:inline-flex;align-items:center;justify-content:center;gap:7px;border-radius:13px;font-size:14px;font-weight:630;line-height:1.2}
+  .solid{background:var(--accent);color:#fff}
+  .neutral{background:var(--tint);color:var(--neutral)}
+  .red{background:light-dark(#fff0ed,#462628);color:light-dark(#b33c2b,#ffa79d)}
+  .full{width:100%}
+  .locked{margin-top:12px;font-size:12px;color:var(--sub);background:var(--tint);display:flex;align-items:center;border-radius:12px;padding:9px 12px;gap:9px}
+  .locked button,.locked b{font-size:12.5px;font-weight:630;color:var(--action);min-height:29px}
+  .tunnel-lines{margin:12px 0;font-size:13px;background:var(--tint);color:var(--sub);border-radius:13px;padding:12px}
+  .tunnel-lines div{gap:5px}.tunnel-lines div+div{margin-top:12px}
+  .tunnel-lines .i{color:var(--sub)}.tunnel-lines strong{font-weight:580}
+  .dispatch select{font-size:14px;border:1px solid var(--stroke);border-radius:12px;background:var(--paper);padding:10px 11px;font-weight:580;max-width:60%}
+  .event{display:flex;align-items:flex-start;padding:16px 0;gap:12px;font-size:13px}
+  .event+.event{border-top:1px solid var(--stroke)}
+  .event time{font-size:12.5px;color:var(--sub);line-height:20px;flex:none}
+  .event b{font-weight:570;line-height:20px}
+  .event:before{content:"";width:7px;height:7px;flex:none;border-radius:50%;background:var(--accent);margin-top:6px}
+  .event:first-child:before{background:var(--home)}
+  .timeline{list-style:none;padding:0}
+  .empty{padding:46px 0;text-align:center;color:var(--sub)}
+  .sheet{width:min(100%,620px);max-width:100%;max-height:90vh;max-height:90svh;margin:auto auto 0;padding:0;border:0;overflow:hidden;background:var(--paper);color:var(--ink);border-radius:calc(var(--radius) + 5px) calc(var(--radius) + 5px) 0 0;box-shadow:0 -20px 60px #00123b17}
+  .sheet:before{content:"";display:block;margin:10px auto 0;width:41px;height:4px;border-radius:3px;background:light-dark(#d7deea,#52637d)}
+  .sheet-head{padding:12px 19px 5px 23px;gap:15px}
+  .sheet-head h2{font-size:21px}
+  .close{width:39px;height:39px;display:grid;place-items:center;background:var(--bg);border-radius:50%;color:var(--sub)}
+  .sheet-body{overflow:auto;scrollbar-width:none;max-height:calc(90svh - 76px);padding:10px 23px 28px;overscroll-behavior:contain}
+  [data-sheet="createap"] input:not([type="checkbox"]){width:100%;min-width:0;border:1px solid var(--stroke);border-radius:10px;background:var(--paper);color:var(--ink);padding:10px 12px;font-size:15px}
+  .sheet-body .buttons{margin-top:20px}
+  .sheet-body .buttons button{flex:1}
+  .sheet-body p{font-size:14px;line-height:1.65;margin:0}
+  .sheet-body .fields{font-size:14px;gap:13px;margin:17px 0 10px}
+  .sheet-body .note{font-size:12.5px;margin-top:12px}
+  .banner{display:flex;align-items:center;gap:10px;font-size:14px;font-weight:580;padding:13px;border-radius:14px;border:1px solid transparent}
+  .sheet-body .option{padding:14px 0;gap:12px;border-bottom:1px solid var(--stroke)}
+  .editor-group h3{display:flex;align-items:center;font-size:16px;gap:9px;margin:10px 0}
+  .editor-group h3 svg{color:var(--action)}
+  .editor-group label{display:flex;align-items:center;justify-content:space-between;gap:10px;font-size:13px;padding:5px 0;color:var(--sub)}
+  .editor-group input{font-size:14px;padding:10px 12px;width:57%;min-width:0;border-radius:11px;background:var(--bg);color:var(--ink);border:1px solid var(--stroke);text-align:right}
+  .editor-group input[readonly]{color:var(--sub)}
+  .editor-group+.editor-group{border-top:1px solid var(--stroke);padding-top:8px;margin-top:14px}
+  .notice{pointer-events:none;position:fixed;z-index:5;bottom:34px;left:50%;transform:translateX(-50%);border:0;border-radius:14px;padding:13px 18px;font-size:13px;background:light-dark(#172844,#dbe6fa);color:light-dark(white,#182941);box-shadow:0 4px 12px #0e244126;max-width:90vw;width:max-content}
+  .appearance .notice{
+    position:absolute;left:auto;right:0;top:calc(100% + 8px);bottom:auto;transform:none;
+    padding:8px 12px;border-radius:11px;font-weight:550;line-height:1.4;
+  }
+  .appearance .notice:before{
+    content:"";position:absolute;top:-4px;right:16px;width:8px;height:8px;
+    background:inherit;transform:rotate(45deg);border-radius:1.5px;
+  }
+  .offline .illustration{filter:saturate(.22);opacity:.76}
+  .offline .mode i{background:#c3d8ea;box-shadow:0 0 0 4px #c3d8ea28}
+  .offline .primary{color:#1d3e73}
+  .offline .host{font-size:14px;text-wrap:balance}
+  .summary .small,.setting .small{ text-wrap:balance }
+  @media(prefers-reduced-motion:reduce){*{transition:none!important}}
+  .wordmark{white-space:nowrap}
+  @media(max-height:913px){
+    .device{--toolbar-size:58px;grid-template-rows:33px var(--toolbar-size) minmax(0,1fr) 20px}
+    main{padding-top:6px;padding-bottom:10px}
+    .dashboard{gap:calc(var(--gap) * .85)}
+    .path,.mini,.comparison{padding-block:11px}
+    .path{padding-bottom:7px}
+    .section-head{height:27px}.summary{margin-top:4px}
+    .metrics{padding-block:7px}.metrics>div{gap:3px}
+  }
+  @media(max-width:369px){
+    .reason{gap:8px}.reason .tile{height:32px;width:32px}
+    .editor-group label{font-size:12px}.buttons{gap:7px}.button{padding-inline:11px}
+    .sheet-body{padding-inline:18px}
+    .hop h3{font-size:15px}
+    .dispatch select{font-size:13px}
+  }
+  @media(max-height:789px){
+    .device{--toolbar-size:52px;grid-template-rows:29px var(--toolbar-size) minmax(0,1fr) 18px}
+    .system{height:26px}
+    .appearance .notice{top:calc(100% + 6px);padding:5px 10px;font-size:12px;line-height:1.25}
+    main{padding-block:6px 8px}
+    .dashboard{gap:calc(var(--gap) * .7)}
+    .summary{margin-top:2px}
+    .mini,.path,.comparison{padding-block:8px}
+    .section-head{height:25px}
+    .resume,.reason{padding-block:6px}.metrics{padding-block:4px}
+    .tile{height:35px;width:35px}.hops:before{left:17px}
+    .metrics>div{gap:1px}
+  }
+  @media(min-width:600px) and (min-height:960px){
+    :root{--side:32px;--pad:26px}
+    .device,.sheet{max-width:834px}
+    .device{--toolbar-size:82px;--rail-size:76px;--rail-touch:50px;grid-template-rows:42px var(--toolbar-size) minmax(0,1fr) 26px}
+    .system{padding-inline:38px}
+    .dashboard{min-height:calc(100% - 1px);gap:calc(var(--gap) * 1.35)}
+    h2{font-size:20px}.link{font-size:15px}.primary{font-size:16px;min-height:50px;padding-inline:22px}
+    .hop h3,h3,.option b,.resume h3{font-size:17px}.hop p,p,.small,.resume p,.setting span.small{font-size:14px}
+    .tile{width:46px;height:46px;border-radius:14px}.hops:before{left:22px}
+    .hop,.summary,.resume,.reason{gap:16px}
+    .resume,.reason{padding-inline:24px}
+    .badge,.is-match{font-size:14px}.metrics strong{font-size:23px}.metrics p{font-size:14px}
+    .compare-row,.compare-row b,.compare-row:first-child b{font-size:15px}
+    .soft{font-size:14px;min-height:44px;padding-inline:20px}
+    .sheet-body{padding-inline:32px}.sheet-head{padding-inline:32px}
+  }
+  /* Deliberate palette for the surfaces that carry status and input feedback. */
+  .switch:disabled,.dispatch select:disabled,.buttons .button:disabled{opacity:.7}
+  .sheet::backdrop{background:light-dark(#0a18346b,#02050dcc)}
+  .offline .hero{background:linear-gradient(117deg,light-dark(#1f355d,#253b58),light-dark(#4b678f,#1d2d46))}
+  .offline .metrics strong{color:var(--sub)}
+  /* Keep the connection action beside the address, including on small phones. */
+  @media(max-width:529px){
+    :root{--side:14px;--pad:16px}
+    header{gap:8px}.wordmark{font-size:21px}
+    .profile{padding-inline:10px;gap:6px}
+    .hero{padding:0 13px 0 8px;gap:7px;grid-template-columns:15vw minmax(0,1fr)}
+    .hero-content{column-gap:6px}
+    h1{font-size:min(calc(var(--headline) - 5px),5.1vw)}
+    .primary{padding-inline:11px;font-size:13px;gap:5px}
+    .mode{font-size:11.5px}.host{font-size:14px}
+    .resume,.reason{gap:10px;padding-inline:12px}.soft{padding-inline:10px}
+    .compare-row{grid-template-columns:.65fr 1.15fr 1.15fr;font-size:12px;gap:4px}
+    .compare-row b{font-size:12px}
+    .summary,.hop{gap:10px}
+  }
+  @media(max-width:410px){
+    :root{--rail-size:54px;--side:12px;--pad:13px}
+    .profile .i:first-child,.primary .i{display:none}
+    .hero{grid-template-columns:14vw minmax(0,1fr);padding-right:11px;gap:6px}
+    .primary{padding-inline:10px;font-size:12.5px}
+    .mode{font-size:11px;gap:6px}.host,.offline .host{font-size:13px}
+    .resume p,.reason p{font-size:11.5px}.resume,.reason{gap:8px}
+    .compare-row,.compare-row b{font-size:11.5px}
+    .badge{padding-inline:8px}
+    .summary,.hop{gap:9px}
+    .hop p,.small{font-size:12px}
+    .metrics strong{font-size:16px}
+    .metrics small{font-size:11px}
+  }
+  @media(max-width:369px){
+    :root{--rail-size:50px;--side:9px;--pad:11px}
+    header{gap:6px}.profile{font-size:12px;padding:0 8px;gap:5px}
+    .wordmark{font-size:19px}
+    header>svg{width:30px;height:30px}
+    .resume>.tile{display:none}
+    .hero{grid-template-columns:12vw minmax(0,1fr);gap:5px;padding-inline:6px 9px}
+    .hero-content{column-gap:4px}
+    .primary{padding-inline:9px;font-size:12px}
+    .compare-row{gap:2px;grid-template-columns:.6fr 1.13fr 1.13fr;font-size:11px}
+    .compare-row b,.compare-row:first-child b{font-size:11px;letter-spacing:-.15px}
+    .badge,.is-match{font-size:11.5px}
+    .summary,.hop{gap:8px}
+    .tunnel-lines{padding-inline:9px;font-size:12px}
+    .saved{padding-inline:10px}
+  }
+  @media(max-width:340px){
+    :root{--side:8px;--pad:10px}
+    header>svg{display:none}
+    .hero{grid-template-columns:36px minmax(0,1fr)}
+    .mode{font-size:10.5px}
+    .host,.offline .host{font-size:12px}
+    .offline .hero{grid-template-columns:31px minmax(0,1fr)}
+    .offline .host{font-size:11px;letter-spacing:0}
+    .compare-row b{font-size:10.5px}.compare-row{letter-spacing:-.25px;font-size:10.5px}
+    .hop p,.small,.resume p{font-size:11px}
+    .badge{padding-inline:6px;font-size:11px}
+    .metrics strong{font-size:15px}
+    .metrics small{font-size:10px}
+    .buttons .button{font-size:13px;padding-inline:8px}
+    .setting{gap:7px}
+  }
+  @media(max-height:913px){
+    .dashboard{grid-template-rows:110px minmax(68px,.35fr) minmax(202px,1.06fr) minmax(99px,.51fr)}
+  }
+  @media(max-height:789px){
+    .dashboard{grid-template-rows:98px minmax(64px,.34fr) minmax(199px,1.05fr) minmax(92px,.49fr)}
+    .hero-content{row-gap:1px}
+  }
+  @container dashboard (max-width:249px){
+    .hero{grid-template-columns:30px minmax(0,1fr)}.mode{font-size:10px;gap:5px}
+  }
+  @container dashboard (min-width:486px){
+    .hero{grid-template-columns:94px minmax(0,1fr);gap:16px;padding:0 24px 0 16px}
+    h1{font-size:var(--headline)}.host{font-size:16px}.mode{font-size:14px}.primary{padding-inline:21px}
+  }
+  @media(min-width:600px) and (min-height:960px){
+    .dashboard{grid-template-rows:148px minmax(88px,.35fr) minmax(266px,1fr) minmax(128px,.51fr)}
+  }
+  @media(min-height:960px){
+    @container dashboard (min-width:530px){
+      .hero{grid-template-columns:112px minmax(0,1fr);gap:24px;padding-inline:21px 30px}
+      .hero-content{row-gap:5px}h1{font-size:calc(var(--headline) + 2px)}
+      .host{font-size:18px}.mode{font-size:15px}
+    }
+  }
+  .layer-actions{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+  .layer-actions button{
+    min-height:40px;padding:6px 8px;border-radius:13px;border:1px solid var(--stroke);
+    background:var(--paper);color:var(--action);font-size:13px;font-weight:600;box-shadow:var(--shadow);
+  }
+  .layer-actions button:disabled{color:var(--sub);opacity:.65}
+  .layer-actions button:enabled:active{background:var(--soft)}
+  body[data-scene="away"] .dashboard{grid-template-rows:122px auto minmax(78px,.3fr) minmax(388px,1fr)}
+  .lease-facts{display:grid;align-items:center;grid-template-columns:auto minmax(0,1fr);gap:8px 12px;border-top:1px solid var(--line);padding-top:10px;margin:6px 0 1px;font-size:13px;line-height:1.42}
+  .lease-facts dt{color:var(--sub)}.lease-facts dd{color:var(--ink);text-align:right;font-weight:600;margin:0;overflow-wrap:anywhere;white-space:pre-line;font-variant-numeric:tabular-nums}
+  .connection-note{border-top:1px solid var(--line);margin:8px 0 3px;padding-top:10px}
+  @media(max-height:913px){
+    body[data-scene="away"] .dashboard{grid-template-rows:110px auto 68px minmax(362px,1fr)}
+  }
+  @media(max-height:789px){
+    body[data-scene="away"] .dashboard{grid-template-rows:98px auto 64px minmax(332px,1fr)}
+    .lease-facts{font-size:12px;gap:6px 8px;padding-top:7px}
+  }
+  @media(min-width:600px) and (min-height:960px){
+    body[data-scene="away"] .dashboard{grid-template-rows:148px auto 132px minmax(432px,1fr)}
+    .lease-facts{font-size:15px;gap:10px 14px}
+    .layer-actions button{min-height:44px;font-size:15px}
+  }
+  /* A local preview of the foreground notification, drawn above the app. */
+  .system .signals{margin-left:auto}
+  .system [data-dc-id="tunnel-indicator"]{display:grid;place-items:center;width:36px;height:30px;border-radius:10px;color:inherit}
+  .system:has([data-dc-id="tunnel-indicator"]:not([hidden])){touch-action:none;cursor:pointer}
+  .tunnel-shade{
+    position:fixed;inset:0 0 auto;margin:0 auto;padding:20px 14px 12px;
+    width:min(100%,540px);max-width:100%;max-height:95svh;border:0;border-radius:0 0 28px 28px;
+    background:var(--bg);color:var(--ink);box-shadow:0 16px 46px #0a183428;
+  }
+  .tunnel-shade::backdrop{background:#07122659;backdrop-filter:blur(4px)}
+  .shade-head{justify-content:space-between;padding:0 8px 14px;font-size:14px;color:var(--sub)}
+  .shade-head strong{color:var(--ink);font-size:17px}
+  .shade-head .close{height:36px;width:36px;background:var(--paper)}
+  .shade-card{border:1px solid var(--stroke);border-radius:var(--radius);background:var(--paper);padding:16px 18px 10px}
+  .shade-app{gap:10px;margin-bottom:12px;color:var(--sub);font-size:13px;font-weight:550}
+  .shade-app .tile{border-radius:50%;width:32px;height:32px}
+  .shade-action{width:100%;text-align:left;display:grid;gap:7px;font-size:16px}
+  .shade-rates{display:flex;gap:5px 18px;flex-wrap:wrap;font-size:14px;letter-spacing:.1px;font-variant-numeric:tabular-nums}
+  .shade-ip{font-size:13px;color:var(--sub);font-variant-numeric:tabular-nums}
+  .shade-stop{display:block;margin-top:8px;font-size:14px;min-height:40px;padding-right:16px;font-weight:650;color:var(--action)}
+  .shade-handle{display:block;width:40px;height:4px;border-radius:4px;background:var(--sub);opacity:.32;margin:15px auto 0}
+  .layer-actions{gap:8px;margin-top:calc(8px - var(--gap))}
+  .wg-only [data-dc-id="path-vx" role="button" tabindex="0" data-act="vxlan"] .tile,.wg-only [data-dc-id="path-lease" role="button" tabindex="0" data-act="vxlan"] .tile,.offline .hop .tile{background:var(--tint);color:var(--sub)}
+  .wg-only .metrics strong{color:var(--sub)}
+  .wg-only .hops:before,.offline .hops:before{border-color:var(--stroke)}
+  body[data-scene="away"] .path .hops{min-height:177px}
+  .path .hop{padding-block:6px}
+  .lease-facts{row-gap:7px}
+  .connection-note{font-size:12px;line-height:1.5}
+  .scope-status{display:flex;width:100%;align-items:center;gap:9px;text-align:left;font-size:13px;font-weight:600;
+    border-radius:13px;min-height:44px;padding:10px 12px;background:var(--soft);color:var(--action);margin-top:12px}
+  .scope-status small{font-size:12px;font-weight:550}
+  .scope-status svg{flex-shrink:0}
+  @media(max-width:429px){.scope-status small{display:none}}
+  @media(min-width:600px) and (min-height:960px){
+    .layer-actions{margin-top:calc(10px - var(--gap)*1.35);gap:12px}
+    .path{padding-block:20px}
+    body[data-scene="away"] .path .hops{margin-top:10px;min-height:255px}
+    .lease-facts{row-gap:12px;padding:18px 4px 6px}
+    .connection-note{font-size:14px;line-height:1.65;margin-top:12px;padding-top:12px}
+    .scope-status{margin-top:16px;font-size:15px;min-height:50px;padding:12px 15px}
+    .scope-status small{font-size:14px}
+    .system [data-dc-id="tunnel-indicator"]{width:42px}
+    .metrics strong{font-size:24px}
+    .device .hop+.hop:after{left:62px}
+    .device .hop .i{width:25px;height:25px}
+    .metrics small{font-size:15px}
+    .event{font-size:15px;padding-block:20px}
+    .event time{font-size:14px}
+  }
+  /* Dedicated transport pages share the same connection and profile. */
+  .layer-page{--layer-tone:var(--action);--layer-bg:var(--soft);--layer-height:105px}
+  .layer-page[data-page="wireguard"]{--layer-tone:var(--positive);--layer-bg:var(--mint)}
+  .layer-top{gap:8px;justify-content:space-between;min-height:40px}
+  .layer-top h1{font-size:clamp(20px,5.4vw,var(--headline));letter-spacing:-.6px}
+  .layer-top .link{gap:4px;white-space:nowrap}
+  .layer-card{display:flex;gap:11px;align-items:center;position:relative;isolation:isolate;overflow:hidden;border-radius:var(--radius);min-height:var(--layer-height);padding:16px var(--pad);background:linear-gradient(115deg,#353eab,#192e72);color:#fff}
+  [data-page="wireguard"] .layer-card{background:linear-gradient(115deg,#217675,#164368)}
+  .layer-card.idle{background:linear-gradient(116deg,#3c5679,#22395c)}
+  .layer-pattern{position:absolute;z-index:-1;inset:0 0 0 auto;height:100%;opacity:calc(.26 * var(--mesh));color:#b4eaff}
+  .layer-emblem{display:grid;place-items:center;width:44px;aspect-ratio:1;flex:none;background:#ffffff15;border:1px solid #ffffff45;border-radius:15px;color:#f3feff}
+  .layer-card h2{display:flex;gap:7px;align-items:center;font-size:17px;line-height:1.3}
+  .layer-card h2::before{content:"";width:7px;height:7px;border-radius:50%;background:#66f3c4;box-shadow:0 0 0 3px #66f3c418}
+  .layer-card.idle h2::before{background:#b8cadf;box-shadow:none}
+  .layer-card p{font-size:12px;color:#edf7ff;overflow-wrap:anywhere;line-height:1.5;margin-top:5px}
+  .layer-card .button{padding-inline:12px;background:#f5f9ff;color:#203881;font-size:13px;white-space:nowrap}
+  [data-page="wireguard"] .layer-card .button{color:#155661}
+  .layer-card .button:disabled{opacity:.72}
+  .layer-page .section-head{gap:10px;height:auto;min-height:30px}
+  .layer-page .section-head .link{min-height:34px}
+  .layer-page .setting{gap:12px}
+  .layer-page .setting .small{max-width:none}
+  .layer-page .setting .tile{background:var(--layer-bg);color:var(--layer-tone)}
+  .layer-page .fields{margin-top:12px;font-size:14px;gap:12px}
+  .layer-page .fields dd{font-weight:600}
+  .rail-control[data-act="vxlan"] b{font-size:14px}
+  [data-dc-id="vx-lease-dns"]{white-space:pre-line}
+  .layer-page .hint{font-size:13px;line-height:1.6;margin-top:10px}
+  .layer-page .route-summary{display:flex;align-items:center;gap:7px;color:var(--layer-tone);margin:2px 0 9px;font-size:13px;font-weight:550}
+  .network-items{list-style:none;margin:0;padding:0}
+  .network-items li{display:flex;align-items:center;gap:8px;border-top:1px solid var(--line);min-height:52px}
+  .network-items li:first-child{border:0}
+  .network-edit,.network-remove{display:flex;align-items:center;min-height:44px;border-radius:10px;gap:10px;text-align:left}
+  .network-edit{font-size:14px;font-weight:590;font-variant-numeric:tabular-nums}
+  .network-edit svg{color:var(--layer-tone)}.network-remove{justify-content:center;color:var(--sub);width:40px}
+  .network-edit:enabled:hover,.network-remove:enabled:hover{background:var(--tint)}
+  .network-remove:enabled:hover{color:light-dark(#a52a3f,#fda7b4)}
+  .network-add{width:100%;margin-top:8px;gap:7px}
+  .network-add svg{stroke-width:2}
+  .layer-link{gap:11px;text-align:left;width:100%;color:var(--ink)}
+  .layer-link>.i{color:var(--sub)}
+  .layer-page .rule-note{padding:11px 12px;margin-top:12px;background:var(--tint);border-radius:12px;font-size:12.5px;line-height:1.55;color:var(--sub)}
+  .layer-page .action-count{font-size:12px;font-weight:600;color:var(--layer-tone);background:var(--layer-bg);border-radius:20px;padding:4px 10px}
+  .layer-page .lease-empty{font-size:14px;padding:14px 0 6px}
+  .network-input{display:block;width:100%;border:1px solid var(--stroke);padding:13px;border-radius:12px;font-size:17px;background:var(--bg);color:var(--ink);margin:8px 0 10px}
+  .network-input[aria-invalid=true]{border-color:var(--warn)}
+  .sheet-body .network-error{color:var(--warn);font-size:13px;margin-top:5px}
+  .sheet-body .network-example{font-size:13px;color:var(--sub)}
+  .sheet-body .network-canonical{padding:9px 12px;background:var(--mint);color:var(--positive);border-radius:10px;margin-top:10px;font-size:13px}
+  .layer-settings{display:flex;gap:8px;background:var(--tint);padding:4px;border-radius:13px;margin:3px 0 14px}
+  .layer-settings button{flex:1;min-height:38px;font-weight:600;font-size:13px;color:var(--sub);border-radius:10px}
+  .layer-settings [aria-pressed="true"]{background:var(--paper);box-shadow:var(--shadow);color:var(--action)}
+  .editor-group[hidden]+.editor-group{padding-top:0;margin-top:0;border-top:0}
+  .hop[data-act]{cursor:pointer}
+  .hop[data-act] .badge{margin-right:2px}
+  .hop[data-act]>.i{color:var(--sub);margin-left:-6px}
+  .layer-pages-shortcut{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+  .layer-pages-shortcut button{font-size:13px;padding:0 5px}
+  @media(max-width:389px){
+    .layer-top h1{font-size:19px}
+    [data-dc-id="wg-param-endpoint"]{font-size:11px}
+    .layer-page .fields dt{max-width:68px}
+    .layer-card{gap:7px;padding-inline:12px}
+    .layer-emblem,.layer-page .setting .tile{display:none}
+    .layer-card .button{padding-inline:9px;font-size:12px}
+    .layer-page .fields{font-size:13px;gap:10px 6px}
+    .layer-card h2{font-size:15px}
+    .layer-page .network-edit{font-size:13px;gap:6px}
+    .layer-top .link{font-size:12px}
+    .layer-pages-shortcut button{font-size:12px}
+    .layer-settings button{font-size:12px}
+  }
+  @media(min-width:600px){
+    .layer-page{--layer-height:128px}
+    .layer-card{gap:18px}.layer-emblem{width:62px;border-radius:20px}.layer-emblem .i{width:34px;height:34px}
+    .layer-card h2{font-size:23px;gap:10px}.layer-card p{font-size:15px}
+    .layer-card .button{padding-inline:22px;min-height:48px;font-size:15px}
+    .layer-page .card{padding-block:19px}
+    .layer-page .fields{margin-top:16px;gap:14px;font-size:15px}
+    .layer-page .hint,.layer-page .setting .small,.layer-page .rule-note{font-size:14px}
+    .layer-page .setting b{font-size:17px}
+    .network-items li{min-height:56px}.network-edit{font-size:16px}
+    .layer-page .route-summary{font-size:15px;margin-block:6px}
+    .layer-page .section-head h2{font-size:18px}
+    .layer-page .layer-link{gap:16px}
+  }
+</style>
+<link rel="stylesheet" href="tweaks.css">
+</head>
+<body data-scene="away" data-cellular="0" data-start="wg" class="wg-only">
+<div class="device" data-dc-id="app-shell">
+<div class="system row" data-dc-id="system-bar"><strong data-dc-id="system-time">09:41</strong>
+  <button type="button" data-dc-id="tunnel-indicator" hidden aria-haspopup="dialog" aria-label="查看隧道网速通知">
+    <span data-dc-id="icon-full"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linejoin="round" stroke-linecap="round"><path d="M2 20V10L12 2.5 22 10V20M8.5 10V20L5.5 17M8.5 20L11.5 17M15.5 20V10L12.5 13M15.5 10L18.5 13"/></svg></span>
+    <span data-dc-id="icon-wg" hidden><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M3 10 12 3 21 10V21H3ZM7 14H17"/></svg></span>
+  </button>
+  <div class="row signals" data-dc-id="system-signals"><svg width="18" height="15" viewBox="0 0 18 15" aria-hidden="true"><path fill="currentColor" d="M1 13h2.7V9H1zM5.4 13H8V6H5.4zM9.7 13h2.7V3H9.7zM14 13h2.7V.5H14Z"/></svg><svg class="i" aria-hidden="true" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><path d="M2 8c5.4-5 14.6-5 20 0M5.5 12a9.9 9.9 0 0 1 13 0M9 16a4.6 4.6 0 0 1 6 0"/><circle cx="12" cy="19.5" r="1" fill="currentColor" stroke="none"/></svg><svg width="24" height="12" viewBox="0 0 24 12" aria-hidden="true"><rect x=".7" y=".7" width="20.2" height="10.6" rx="3" fill="none" stroke="currentColor" opacity=".65"/><rect x="2.4" y="2.4" width="15.5" height="7.2" rx="1.4" fill="currentColor"/><rect x="22" y="4" width="1.6" height="4" rx=".8" fill="currentColor"/></svg></div></div>
+<div class="rail-shade" data-dc-id="rail-dismiss" aria-hidden="true" hidden></div>
+<aside class="sidebar" id="side-navigation" data-dc-id="bottom-bar" aria-label="侧栏">
+  <button type="button" class="rail-control rail-switch" data-dc-id="rail-toggle" aria-controls="side-navigation" aria-expanded="false" title="展开侧栏" aria-label="展开侧栏">
+    <span><svg data-dc-id="rail-toggle-icon" aria-hidden="true" width="23" height="23" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.85">
+      <rect x="2.25" y="3.5" width="19.5" height="17" rx="3.25"/><path d="M8.5 4v16"/><path class="rail-arrow" d="m14 9 3 3-3 3"/>
+    </svg></span><b data-dc-id="rail-toggle-label">收起侧栏</b>
+  </button>
+  <nav class="rail-links" data-dc-id="tabs" aria-label="主导航">
+    <button type="button" data-dc-id="nav-dashboard" data-act="dashboard" aria-current="page" class="rail-control tab" title="连接" aria-label="连接"><span><svg class="i" aria-hidden="true" width="23" height="23" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><path d="m3 10 9-7.5 9 7.5v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/><path d="M9 16h6"/></svg></span><b>连接</b></button>
+    <button type="button" data-dc-id="nav-wireguard" data-act="wireguard" class="rail-control tab" title="WireGuard" aria-label="WireGuard"><span><svg class="i" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2.5 3.8 5.7v5.6c0 5.3 3.6 8.3 8.2 10.3 4.6-2 8.2-5 8.2-10.3V5.7Z"/><circle cx="12" cy="10.6" r="2.2"/><path d="M12 13v3"/></svg></span><b>WireGuard</b></button>
+    <button type="button" data-dc-id="nav-vxlan" data-act="vxlan" class="rail-control tab" title="VXLAN + DHCP" aria-label="VXLAN + DHCP"><span><svg class="i" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m2 7 10-5 10 5-10 5Zm0 5 10 5 10-5M2 17l10 5 10-5"/></svg></span><b>VXLAN + DHCP</b></button>
+    <button type="button" data-dc-id="nav-config" data-act="config" class="rail-control tab" title="配置" aria-label="配置"><span><svg class="i" aria-hidden="true" width="23" height="23" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><path d="M2.4 7.2h3.8m6.2 0h9.2M2.4 16.8h9.2m6.2 0h3.8"/><circle cx="9.3" cy="7.2" r="3.1"/><circle cx="14.7" cy="16.8" r="3.1"/></svg></span><b>配置</b></button>
+    <button type="button" data-dc-id="nav-hotspot" hidden data-act="bridge" class="rail-control tab" title="热点桥接" aria-label="热点桥接"><span><svg class="i" aria-hidden="true" width="23" height="23" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round"><path d="M5.3 4.57a10 10 0 0 0 0 14.86m13.4 0a10 10 0 0 0 0-14.86M8 7.53a6 6 0 0 0 0 8.94m8 0a6 6 0 0 0 0-8.94"/><circle cx="12" cy="12" r="2.3" fill="currentColor" stroke="none"/></svg></span><b>热点桥接</b></button>
+    <button type="button" data-dc-id="nav-logs" data-act="logs" class="rail-control tab" title="日志" aria-label="日志"><span><svg class="i" aria-hidden="true" width="23" height="23" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><path d="M6 2.8h12a2.5 2.5 0 0 1 2.5 2.5v13.4a2.5 2.5 0 0 1-2.5 2.5H6a2.5 2.5 0 0 1-2.5-2.5V5.3A2.5 2.5 0 0 1 6 2.8Z"/><path d="M8 7.6h8M8 12h8m-8 4.4h4.5"/></svg></span><b>日志</b></button>
+  </nav>
+  <div class="rail-end" data-dc-id="rail-end">
+    <button type="button" data-dc-id="transport-settings" data-act="editor" class="rail-control rail-settings" aria-label="设置，网络连接配置" aria-haspopup="dialog" title="网络连接配置">
+      <span><svg data-dc-id="settings-icon" class="i" aria-hidden="true" width="23" height="23" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><path d="m9.48 3.65.74-1.51h3.56l.74 1.51 1.9.8 1.6-.53 2.52 2.52-.53 1.6.8 1.9 1.32.72v3.08l-1.32.72-.8 1.9.53 1.6-2.52 2.52-1.6-.53-1.9.8-.74 1.51h-3.56l-.74-1.51-1.9-.8-1.6.53-2.52-2.52.53-1.6-.8-1.9-1.32-.72v-3.08l1.32-.72.8-1.9-.53-1.6 2.52-2.52 1.6.53Z"/><circle cx="12" cy="12.3" r="3.55"/></svg></span>
+      <b data-dc-id="settings-label">设置</b>
+    </button>
+  </div>
+</aside>
+<header class="row" data-dc-id="toolbar"><svg data-dc-id="app-mark" aria-hidden="true" width="37" height="37" viewBox="0 0 40 40">
+<rect x="1" y="1" width="38" height="38" rx="11" fill="#fff" stroke="#dee6f4"/>
+<g transform="translate(-4 -3.4)" fill="none" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+<path d="M13,22 L22.4,13.8 Q24,12.5 25.6,13.8 L35,22 M15.2,20.4 V31.1 Q15.2,33.5 17.6,33.5 H24" stroke="#245aec"/><path d="M23.9,29 V33.5 H30.7 Q32.8,33.5 32.8,31.4 V24 M24,24.2 a2.4,2.4 0,1 0,0 4.8 a2.4,2.4 0,1 0,0 -4.8 Z" stroke="#008b82"/>
+</g>
+</svg><strong class="grow wordmark" data-dc-id="product-name">Droid LAN</strong><button type="button" data-dc-id="profile" data-act="profile" class="profile row"><svg class="i" aria-hidden="true" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><path d="m3 10 9-7.5 9 7.5v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/><path d="M9 16h6"/></svg><span data-dc-id="profile-name">Y700 · 家庭</span><svg class="i" aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><path d="m5.5 9 6.5 6.5L18.5 9"/></svg></button>
+  <section class="appearance" data-dc-id="appearance" aria-label="外观">
+    <button type="button" class="theme-cycle" data-dc-id="theme-picker" aria-label="外观自动，切换为浅色">
+      <span id="appearance-label" data-dc-id="appearance-label" hidden>外观</span>
+      <span class="theme-mode" data-dc-id="theme-auto">
+        <span class="theme-glyph" data-dc-id="theme-auto-input"><svg data-dc-id="theme-auto-icon" aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85"><circle cx="12" cy="12" r="9.25"/><path d="M12 2.75a9.25 9.25 0 0 0 0 18.5Z" fill="currentColor" stroke="none"/></svg></span>
+        <span class="theme-value" hidden data-dc-id="theme-auto-caption">自动</span>
+      </span>
+      <span class="theme-mode" data-dc-id="theme-light" hidden>
+        <span class="theme-glyph" data-dc-id="theme-light-input"><svg data-dc-id="theme-light-icon" aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round"><circle cx="12" cy="12" r="4.3"/><path d="M12 1.5v2.2M12 20.3v2.2M1.5 12h2.2M20.3 12h2.2M4.6 4.6l1.5 1.5m11.8 11.8 1.5 1.5M4.6 19.4l1.5-1.5M17.9 6.1l1.5-1.5"/></svg></span>
+        <span class="theme-value" hidden data-dc-id="theme-light-caption">浅色</span>
+      </span>
+      <span class="theme-mode" data-dc-id="theme-dark" hidden>
+        <span class="theme-glyph" data-dc-id="theme-dark-input"><svg data-dc-id="theme-dark-icon" aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linejoin="round"><path d="M20.9 14A9.2 9.2 0 0 1 10 3.1 9.15 9.15 0 1 0 20.9 14Z"/></svg></span>
+        <span class="theme-value" hidden data-dc-id="theme-dark-caption">深色</span>
+      </span>
+    </button>
+  </section>
+</header>
+<main data-dc-id="content">
+<div class="dashboard" data-dc-id="dashboard" data-page="dashboard">
+<section class="hero" data-dc-id="status-card"><svg class="illustration" data-dc-id="status-illustration" viewBox="189 14 210 214" preserveAspectRatio="xMidYMid meet" role="img" aria-label="跨越地球的加密链路" xmlns="http://www.w3.org/2000/svg"><defs>
+  <linearGradient id="meshFade"><stop stop-color="white" stop-opacity="0"/><stop offset=".37" stop-color="white" stop-opacity="0"/><stop offset="1" stop-color="white"/></linearGradient>
+  <mask id="fade"><rect width="400" height="260" fill="url(#meshFade)"/></mask>
+  <pattern id="mesh" width="52" height="26" patternUnits="userSpaceOnUse"><path d="M0 0 52 26M52 0 0 26" fill="none" stroke="currentColor" stroke-width=".75"/><circle cx="26" cy="13" r="1.35" fill="currentColor"/></pattern>
+  <linearGradient id="edge" x1="0" y1="0" x2=".8" y2="1"><stop stop-color="#d8eaff"/><stop offset=".4" stop-color="#8ebdff"/><stop offset="1" stop-color="#3d73db"/></linearGradient>
+  <linearGradient id="metal" x1=".2" y1=".1" x2=".8" y2="1"><stop stop-color="#fdffff"/><stop offset=".65" stop-color="#eaf4ff"/><stop offset="1" stop-color="#bfd9ff"/></linearGradient>
+  <linearGradient id="front"><stop stop-color="#729aeb"/><stop offset=".05" stop-color="#9cc3ff"/><stop offset=".92" stop-color="#6e9cee"/><stop offset="1" stop-color="#3b66c5"/></linearGradient>
+  <linearGradient id="right"><stop stop-color="#2855b5"/><stop offset="1" stop-color="#578aea"/></linearGradient>
+  <linearGradient id="pole"><stop stop-color="#84aaf4"/><stop offset=".32" stop-color="#fff"/><stop offset=".59" stop-color="#e4f5ff"/><stop offset=".9" stop-color="#7fabf6"/><stop offset="1" stop-color="#5689da"/></linearGradient>
+  <linearGradient id="light" x1="0" y1="0" x2=".44" y2="1"><stop stop-color="#ddffff"/><stop offset=".56" stop-color="#9afff0"/><stop offset="1" stop-color="#44ffd6"/></linearGradient>
+  <filter id="soft" x="-60%" y="-60%" width="220%" height="220%"><feGaussianBlur stdDeviation="6"/></filter>
+  <filter id="haze" x="-70%" y="-70%" width="240%" height="240%"><feGaussianBlur stdDeviation="12"/></filter>
+  <radialGradient id="shine"><stop stop-color="#8bd4ff" stop-opacity=".76"/><stop offset="1" stop-color="#71adff" stop-opacity="0"/></radialGradient>
+</defs>
+<g style="opacity:var(--mesh)" mask="url(#fade)"><rect y="-30" x="-10" width="430" height="302" fill="url(#mesh)" opacity=".21"/></g><circle cx="185" cy="17" r="1.7" fill="currentColor" opacity="0.8"/><circle cx="258" cy="87" r="1" fill="currentColor" opacity="0.35"/><circle cx="331" cy="223" r="0.85" fill="currentColor" opacity="0.55"/><circle cx="194" cy="209" r="1.25" fill="currentColor" opacity="0.5"/><circle cx="267" cy="45" r="1.7" fill="currentColor" opacity="0.8"/><circle cx="340" cy="163" r="1" fill="currentColor" opacity="0.35"/><circle cx="203" cy="131" r="0.85" fill="currentColor" opacity="0.55"/><circle cx="276" cy="165" r="1.25" fill="currentColor" opacity="0.5"/><circle cx="349" cy="49" r="1.7" fill="currentColor" opacity="0.8"/><circle cx="212" cy="215" r="1" fill="currentColor" opacity="0.35"/><circle cx="285" cy="231" r="0.85" fill="currentColor" opacity="0.55"/><circle cx="358" cy="97" r="1.25" fill="currentColor" opacity="0.5"/><circle cx="221" cy="29" r="1.7" fill="currentColor" opacity="0.8"/><circle cx="294" cy="27" r="1" fill="currentColor" opacity="0.35"/><circle cx="367" cy="91" r="0.85" fill="currentColor" opacity="0.55"/><circle cx="230" cy="221" r="1.25" fill="currentColor" opacity="0.5"/><circle cx="303" cy="201" r="1.7" fill="currentColor" opacity="0.8"/><circle cx="376" cy="31" r="1" fill="currentColor" opacity="0.35"/><circle cx="239" cy="143" r="0.85" fill="currentColor" opacity="0.55"/><circle cx="312" cy="105" r="1.25" fill="currentColor" opacity="0.5"/><circle cx="385" cy="133" r="1.7" fill="currentColor" opacity="0.8"/><circle cx="248" cy="227" r="1" fill="currentColor" opacity="0.35"/><circle cx="321" cy="171" r="0.85" fill="currentColor" opacity="0.55"/><defs>
+  <radialGradient id="world" cx=".31" cy=".19" r=".86"><stop stop-color="#658aff"/><stop offset=".42" stop-color="#3c55cf"/><stop offset=".9" stop-color="#1d308d"/><stop offset="1" stop-color="#334dc9"/></radialGradient>
+  <linearGradient id="glass" x1=".2" y1="0" x2=".7" y2="1"><stop stop-color="#b5d8ff"/><stop offset=".45" stop-color="#80a7ff"/><stop offset="1" stop-color="#6f88fc" stop-opacity=".63"/></linearGradient>
+  <linearGradient id="orbit"><stop stop-color="#debfff"/><stop offset=".36" stop-color="#fff"/><stop offset="1" stop-color="#59fff3"/></linearGradient>
+  <clipPath id="ball"><circle r="78.6"/></clipPath>
+  <pattern id="dots" width="3.7" height="3.7" patternUnits="userSpaceOnUse"><circle cx="1.8" cy="1.8" r="1.08" fill="#d3edff"/></pattern>
+</defs>
+<g transform="translate(299 126) rotate(-19)">
+  <circle r="85" fill="#6378fa" filter="url(#haze)"/>
+  <ellipse rx="118" ry="33" stroke="#8dbfff" stroke-width="1.3" fill="none" opacity=".8"/>
+  <circle r="79" stroke="#a9dcff" stroke-width="1.6" fill="url(#world)"/>
+  <g clip-path="url(#ball)">
+    <g fill="none" stroke="#a8c8ff" opacity=".44" stroke-width=".7"><path d="M0-79 C-94.25-78 -94.25 78 0 79"/><path d="M0-79 C-65.25-78 -65.25 78 0 79"/><path d="M0-79 C-34.8-78 -34.8 78 0 79"/><path d="M0-79 C0-78 0 78 0 79"/><path d="M0-79 C34.8-78 34.8 78 0 79"/><path d="M0-79 C65.25-78 65.25 78 0 79"/><path d="M0-79 C94.25-78 94.25 78 0 79"/><ellipse cy="-58" rx="53.64" ry="3.99"/><ellipse cy="-35" rx="70.82" ry="7.81"/><ellipse cy="-10" rx="78.36" ry="9.82"/><ellipse cy="16" rx="77.36" ry="9.54"/><ellipse cy="40" rx="68.12" ry="7.14"/><ellipse cy="60" rx="51.39" ry="3.57"/></g>
+    <path d="M-84-10-76-47-54-68-22-84 0-79-4-72-33-67-37-60-29-58-17-60-14-48-29-42-27-35-36-28-41-17-31-12-25-2-29 3-25 6-11 8-2 15-7 30-17 37-23 55-34 64-30 40-35 32-38 18-33 8-42 1-51-5-56-17-70-17ZM18-69 13-59 22-54 25-45 35-44 34-38 19-43 11-31 7-36 4-28 11-20 22-21 28-16 21-12 9-17 0-11-6-2 2 12 13 15 17 31 21 39 31 37 44 23 45 14 58 1 49 0 39-12 44-15 55-5 64-7 68 8 77 11 72 27 82 41 96-43 42-65Z" fill="url(#dots)" opacity=".82"/>
+    <path d="M-76-2Q-49-87 21-77" stroke="#addefe" opacity=".24" stroke-width="6" fill="none"/>
+  </g>
+  <path id="trail" d="M-113-10C-147 54 132 39 117-3" stroke="url(#orbit)" stroke-width="1.7" fill="none"/>
+  <use href="#trail" stroke-width="5" filter="url(#soft)"/>
+  <g transform="translate(-68 28)"><circle r="8" fill="#0dfdee" filter="url(#soft)"/><circle r="4.5" fill="#fff" stroke="#63fff5" stroke-width="2"/></g>
+  <g transform="translate(50 -58)"><circle r="11" fill="#eefaff" filter="url(#soft)"/><circle r="3.4" fill="#fff"/><circle r="7.1" fill="none" stroke="#fff"/></g>
+  <path d="M-68 28Q-64-86 50-58" stroke="#a8fff9" stroke-width="1.7" stroke-dasharray="3 4" fill="none"/>
+</g>
+<g transform="translate(327 162)">
+  <path d="M0-34 33-22V0Q32 26 0 40-31 26-33 0V-22Z" fill="#151d73" filter="url(#soft)"/>
+  <path d="M0-34 33-22V0Q32 26 0 40-31 26-33 0V-22Z" fill="url(#glass)" stroke="#defcff" stroke-width="2"/>
+  <path d="M0-29 28-18V0Q26 22 0 34-26 22-28 0V-18Z" fill="#173abb" stroke="#9fceff" stroke-width="1.4"/>
+  <path d="M0-28V33Q26 22 28 0V-18Z" fill="#2b62e1"/>
+  <path d="M-8 0v-5a8 8 0 0 1 16 0v5" stroke="#fff" stroke-width="4" fill="none"/>
+  <rect x="-13" y="-2" width="26" height="19" rx="5" fill="url(#metal)"/><path d="M0 5v5" stroke="#254fcd" stroke-width="3.5" stroke-linecap="round"/>
+</g></svg><div class="hero-content"><div class="row mode" data-dc-id="transport"><i aria-hidden="true"></i><span data-dc-id="transport-name">WireGuard</span></div><h1 data-dc-id="status-title">WG 已连接</h1><div class="host" data-dc-id="status-ip">当前网络直连</div><button type="button" data-dc-id="primary" data-act="start" class="primary row"><svg class="i" aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2v9M6.4 5a9 9 0 1 0 11.2 0"/></svg><span data-dc-id="primary-text">连接家庭网络</span></button></div></section>
+<div class="layer-actions" data-dc-id="layer-actions" role="group" aria-label="分步连接">
+  <button type="button" data-dc-id="toggle-wg" data-act="toggle-wg">断开 WG</button>
+  <button type="button" data-dc-id="toggle-vxlan" data-act="toggle-vxlan">连接 VXLAN</button>
+</div>
+<section class="card metrics" data-dc-id="traffic"><div data-dc-id="time-metric"><p data-dc-id="time-caption"><svg class="i" aria-hidden="true" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9.3"/><path d="M12 6.5V12l3.5 2"/></svg>连接时长</p><strong data-dc-id="time-value">—</strong></div><div data-dc-id="rx-metric"><p data-dc-id="rx-caption"><svg class="i" aria-hidden="true" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v17m-6-6 6 6 6-6"/></svg>接收</p><strong data-dc-id="rx-value">—</strong></div><div data-dc-id="tx-metric"><p data-dc-id="tx-caption"><svg class="i" aria-hidden="true" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><path d="M12 21V4m-6 6 6-6 6 6"/></svg>发送</p><strong data-dc-id="tx-value">—</strong></div></section>
+<section class="card path" data-dc-id="connection-path"><div class="row section-head"><h2 data-dc-id="path-title">连接路径</h2><button type="button" data-dc-id="path-open" data-act="editor" class="link">编辑配置<svg class="i" aria-hidden="true" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><path d="m9.5 5.5 6.5 6.5-6.5 6.5"/></svg></button></div><div class="hops"><div class="hop row" data-dc-id="path-wg" role="button" tabindex="0" data-act="wireguard"><span data-dc-id="wg-icon" class="tile "><svg class="i" aria-hidden="true" width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><rect x="4.3" y="10" width="15.4" height="11.5" rx="3"/><path d="M7.2 10V7.4a4.8 4.8 0 0 1 9.6 0V10M12 14.5v2.7"/></svg></span><div class="grow"><h3 data-dc-id="wg-name">WireGuard</h3><p class="number" data-dc-id="wg-detail">10.20.20.222</p></div><span class="badge success" data-dc-id="wg-status">已握手</span></div><div class="hop row" data-dc-id="path-vx" role="button" tabindex="0" data-act="vxlan"><span data-dc-id="vx-icon" class="tile "><svg class="i" aria-hidden="true" width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><path d="M2 7 12 2l10 5-10 5ZM2 12l10 5 10-5M2 17l10 5 10-5"/></svg></span><div class="grow"><h3 data-dc-id="vx-name">VXLAN</h3><p class="number" data-dc-id="vx-detail">VNI 222   ·   UDP 4789</p></div><span class="badge muted" data-dc-id="vx-status">待连接</span></div><div class="hop row" data-dc-id="path-lease" role="button" tabindex="0" data-act="vxlan"><span data-dc-id="lease-icon" class="tile "><svg class="i" aria-hidden="true" width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><rect x="2.5" y="3.7" width="19" height="13.7" rx="2.7"/><path d="M12 17.4v3.2m-4.5 0h9M6.4 13.4h2"/></svg></span><div class="grow"><h3 data-dc-id="lease-name">DHCP</h3><p class="number" data-dc-id="lease-detail">连接后获取家庭 IP 地址</p></div><span class="badge muted" data-dc-id="lease-status">待连接</span></div></div><dl class="lease-facts" data-dc-id="lease-values" hidden><dt>子网掩码</dt><dd data-dc-id="lease-mask">255.255.255.0</dd><dt>家庭网关</dt><dd data-dc-id="lease-gateway">192.168.123.254</dd><dt>DHCP DNS</dt><dd data-dc-id="lease-dns">198.18.0.2</dd>
+<dt>IPv6</dt><dd data-dc-id="active-ipv6">已限制公网直连</dd>
+<dt data-dc-id="bridge-label" hidden>热点桥接</dt><dd data-dc-id="bridge-value" hidden>已桥接 · wlan0</dd></dl>
+<button type="button" class="scope-status" data-dc-id="scope-status" data-act="logs" hidden>
+  <svg width="19" height="19" aria-hidden="true" viewBox="0 0 24 24" stroke="currentColor" fill="none" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2 3.8 5.2v6.1c0 4.7 3.2 8.2 8.2 10.7 5-2.5 8.2-6 8.2-10.7V5.2Z"/><path d="m8.5 12 2.4 2.4 4.8-5.2"/></svg>
+  <span class="grow" data-dc-id="scope-label">已接管链路本地 DNS</span>
+  <small data-dc-id="scope-log-link">查看日志</small>
+  <svg width="16" height="16" aria-hidden="true" viewBox="0 0 24 24" stroke="currentColor" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 6 6 6-6 6"/></svg>
+</button>
+<p class="connection-note" data-dc-id="connection-note" aria-live="polite">当前仅连接路由器。上网和 DNS 继续使用当前网络。</p></section>
+</div>
+<section class="stack layer-page" data-page="wireguard" data-dc-id="wireguard-page" hidden>
+  <div class="row layer-top" data-dc-id="wg-page-heading">
+    <h1 data-dc-id="wg-title">WireGuard</h1>
+    <button type="button" class="link" data-dc-id="wg-configure" data-act="edit-wg"><svg class="i" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m4 16 12-12a2.8 2.8 0 0 1 4 4L8 20l-5 1Zm10-10 4 4"/></svg>编辑配置</button>
+  </div>
+  <section class="layer-card" data-dc-id="wg-connection">
+    <svg class="layer-pattern" viewBox="0 0 278 120" fill="none" stroke="currentColor" aria-hidden="true">
+      <g stroke-width="1.15"><path d="M-30 126Q94 13 156 55T291 -25"/><path d="M-23 126Q94 21 156 59T291 -17"/><path d="M-16 126Q94 29 156 63T291 -9"/><path d="M-9 126Q94 37 156 67T291 -1"/><path d="M-2 126Q94 45 156 71T291 7"/><path d="M5 126Q94 53 156 75T291 15"/><path d="M12 126Q94 61 156 79T291 23"/><path d="M19 126Q94 69 156 83T291 31"/><path d="M26 126Q94 77 156 87T291 39"/><path d="M33 126Q94 85 156 91T291 47"/></g>
+    </svg>
+    <span class="layer-emblem" data-dc-id="wg-emblem"><svg class="i" width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2.5 3.8 5.7v5.6c0 5.3 3.6 8.3 8.2 10.3 4.6-2 8.2-5 8.2-10.3V5.7Z"/><circle cx="12" cy="10.6" r="2.2"/><path d="M12 13v3"/></svg></span>
+    <div class="grow"><h2 data-dc-id="wg-state">未连接</h2><p data-dc-id="wg-caption"></p></div>
+    <button class="button" type="button" data-dc-id="wg-power" data-act="toggle-wg">连接</button>
+  </section>
+  <button type="button" class="button solid" data-dc-id="wg-apply" data-act="apply" hidden>应用并重连</button>
+  <section class="card" data-dc-id="background-card">
+    <label class="setting row" data-dc-id="background-setting">
+      <span class="tile"><svg class="i" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 11a9 9 0 0 1 16.7-3.6l1.5 2.5M21 13a9 9 0 0 1-16.7 3.6l-1.5-2.5M21 4v6h-6M3 20v-6h6"/></svg></span>
+      <span class="grow"><b data-dc-id="background-title">后台保持在线</b><span class="small" data-dc-id="background-desc"></span></span>
+      <input class="switch" role="switch" type="checkbox" data-dc-id="background-toggle" aria-label="后台保持 WireGuard 在线">
+    </label>
+  </section>
+  <section class="card" data-dc-id="wg-peer-card">
+    <div class="row section-head"><h2 data-dc-id="wg-peer-title">隧道参数</h2><span class="badge muted" data-dc-id="wg-handshake">未握手</span></div>
+    <dl class="fields" data-dc-id="wg-peer-values">
+      <dt data-dc-id="wg-param-local-label">本机地址</dt><dd data-dc-id="wg-param-local">—</dd>
+      <dt data-dc-id="wg-param-peer-label">对端地址</dt><dd data-dc-id="wg-param-peer">—</dd>
+      <dt data-dc-id="wg-param-endpoint-label">公网入口</dt><dd data-dc-id="wg-param-endpoint">—</dd>
+    </dl>
+  </section>
+  <section class="card" data-dc-id="wg-routes">
+    <div class="row section-head"><h2 data-dc-id="wg-route-title">通过 WG 访问的网段</h2><span class="action-count" data-dc-id="route-count"></span></div>
+    <p class="hint" data-dc-id="wg-route-hint"></p>
+    <ul class="network-items" data-dc-id="network-list"></ul>
+    <button type="button" data-dc-id="add-network" class="button pale network-add" data-act="new-route"><svg class="i" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14M12 5v14"/></svg>添加 IP 网段</button>
+    <p class="hint" data-dc-id="route-caption" aria-live="polite"></p>
+  </section>
+  <button type="button" class="card layer-link row" data-dc-id="goto-vxlan" data-act="vxlan">
+    <span class="tile"><svg class="i" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m2 7 10-5 10 5-10 5Zm0 5 10 5 10-5M2 17l10 5 10-5"/></svg></span><span class="grow"><b>VXLAN + DHCP</b><span class="small" data-dc-id="vx-link-detail"></span></span><svg class="i" width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>
+  </button>
+</section>
+<section class="stack layer-page" data-page="vxlan" data-dc-id="vxlan-page" hidden>
+  <div class="row layer-top" data-dc-id="vx-page-heading">
+    <h1 data-dc-id="vx-title">VXLAN + DHCP</h1>
+    <button type="button" class="link" data-dc-id="vx-configure" data-act="edit-vx"><svg class="i" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m4 16 12-12a2.8 2.8 0 0 1 4 4L8 20l-5 1Zm10-10 4 4"/></svg>编辑配置</button>
+  </div>
+  <section class="layer-card" data-dc-id="vx-connection">
+    <svg class="layer-pattern" viewBox="0 0 278 120" fill="none" stroke="currentColor" aria-hidden="true">
+      <g stroke-width="1.15"><path d="M-30 126Q94 13 156 55T291 -25"/><path d="M-23 126Q94 21 156 59T291 -17"/><path d="M-16 126Q94 29 156 63T291 -9"/><path d="M-9 126Q94 37 156 67T291 -1"/><path d="M-2 126Q94 45 156 71T291 7"/><path d="M5 126Q94 53 156 75T291 15"/><path d="M12 126Q94 61 156 79T291 23"/><path d="M19 126Q94 69 156 83T291 31"/><path d="M26 126Q94 77 156 87T291 39"/><path d="M33 126Q94 85 156 91T291 47"/></g>
+    </svg>
+    <span class="layer-emblem" data-dc-id="vx-emblem"><svg class="i" width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m2 7 10-5 10 5-10 5Zm0 5 10 5 10-5M2 17l10 5 10-5"/></svg></span>
+    <div class="grow"><h2 data-dc-id="vx-state">未连接</h2><p data-dc-id="vx-caption"></p></div>
+    <button class="button" type="button" data-dc-id="vx-power" data-act="toggle-vxlan">连接</button>
+  </section>
+  <button type="button" class="button solid" data-dc-id="vx-apply" data-act="apply" hidden>应用并重连</button>
+  <button type="button" class="card layer-link row" data-dc-id="goto-wireguard" data-act="wireguard">
+    <span class="tile green"><svg class="i" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2.5 3.8 5.7v5.6c0 5.3 3.6 8.3 8.2 10.3 4.6-2 8.2-5 8.2-10.3V5.7Z"/><circle cx="12" cy="10.6" r="2.2"/><path d="M12 13v3"/></svg></span><span class="grow"><b>WireGuard</b><span class="small" data-dc-id="wg-link-detail"></span></span>
+    <span class="badge muted" data-dc-id="wg-link-status"></span><svg class="i" width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>
+  </button>
+  <section class="card" data-dc-id="vx-options">
+    <div class="row section-head"><h2 data-dc-id="vx-options-title">VXLAN 参数</h2><span class="badge muted" data-dc-id="vx-forwarding"></span></div>
+    <dl class="fields" data-dc-id="vx-options-list">
+      <dt data-dc-id="vx-param-vni-label">VNI</dt><dd data-dc-id="vx-param-vni">—</dd>
+      <dt data-dc-id="vx-param-port-label">UDP 端口</dt><dd data-dc-id="vx-param-port">—</dd>
+      <dt data-dc-id="vx-param-mtu-label">TAP MTU</dt><dd data-dc-id="vx-param-mtu">—</dd>
+    </dl>
+  </section>
+  <section class="card" data-dc-id="vx-lease">
+    <div class="row section-head"><h2 data-dc-id="vx-lease-title">DHCP 租约</h2><span class="badge muted" data-dc-id="vx-lease-state"></span></div>
+    <p class="lease-empty" data-dc-id="vx-lease-empty">接通 VXLAN 后，将向家庭路由器申请 IPv4 地址。</p>
+    <dl class="fields" data-dc-id="vx-lease-list">
+      <dt data-dc-id="vx-lease-address-label">家庭 IP</dt><dd data-dc-id="vx-lease-address">—</dd>
+      <dt data-dc-id="vx-lease-mask-label">子网掩码</dt><dd data-dc-id="vx-lease-mask">—</dd>
+      <dt data-dc-id="vx-lease-gateway-label">默认网关</dt><dd data-dc-id="vx-lease-gateway">—</dd>
+      <dt data-dc-id="vx-lease-dns-label">DHCP DNS</dt><dd data-dc-id="vx-lease-dns">—</dd>
+      <dt data-dc-id="vx-lease-ipv6-label">IPv6</dt><dd data-dc-id="vx-lease-ipv6">—</dd>
+    </dl>
+    <button type="button" class="scope-status" data-dc-id="vx-dns-log" data-act="logs" hidden><svg class="i" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m4 3 16 0v6H4zM4 13h16v6H4zM7 6h1m-1 10h1"/></svg><span class="grow">已接管链路本地 DNS</span><small>查看日志</small><svg class="i" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg></button>
+    <p data-dc-id="vx-route-hint" class="rule-note"></p>
+  </section>
+  <p class="hint" data-dc-id="vx-stop-hint"></p>
+</section>
+<section data-page="config" class="stack" data-dc-id="configuration" hidden>
+  <div class="row page-heading" data-dc-id="config-heading">
+    <h2 data-dc-id="config-title">配置</h2>
+    <button type="button" data-act="diagnostic" data-dc-id="environment-test" class="soft"><svg class="i" aria-hidden="true" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2 3.8 5.2v6.1c0 4.7 3.2 8.2 8.2 10.7 5-2.5 8.2-6 8.2-10.7V5.2Z"/><path d="m8.5 12 2.4 2.4 4.8-5.2"/></svg>环境检测</button>
+  </div>
+  <section class="card stack" data-dc-id="tunnel-summary">
+    <div class="row page-heading">
+      <h2 class="grow" data-dc-id="tunnel-title">Y700 · 家庭</h2>
+      <button type="button" class="soft" data-dc-id="edit-tunnel" data-act="editor">编辑配置</button>
+    </div>
+    <p data-dc-id="live-hint">仅连接 WG 时使用当前网络。VXLAN 获取家庭 DHCP 地址后，设备通过家庭网关上网，使用下发的 DNS。</p>
+    <button type="button" class="button solid" data-dc-id="live-action" data-act="apply" hidden>应用并重连</button>
+  </section>
+  <section class="card" data-dc-id="recognition-panel">
+    <label class="setting-title" data-dc-id="recognition-label">
+      <svg class="i" aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><path d="M2 8c5.4-5 14.6-5 20 0M5.5 12a9.9 9.9 0 0 1 13 0M9 16a4.6 4.6 0 0 1 6 0"/><circle cx="12" cy="19.5" r="1" fill="currentColor" stroke="none"/></svg><b class="grow" data-dc-id="recognition-title">家庭网络识别</b>
+      <input class="switch" data-edit data-dc-id="switch-recognition" type="checkbox" role="switch" aria-label="家庭网络识别" checked>
+    </label>
+    <div class="saved" data-dc-id="remembered-wifi">
+      <div class="row"><b class="grow" data-dc-id="saved-ssid">Home Wi-Fi</b><span class="badge muted" data-dc-id="saved-match">当前在外</span></div>
+      <dl class="fields" data-dc-id="saved-fields">
+        <dt data-dc-id="lan-field">家庭网段</dt><dd data-dc-id="lan-value">192.168.123.0/24</dd>
+        <dt data-dc-id="gateway-field" hidden></dt><dd data-dc-id="gateway-value" hidden></dd>
+        <dt data-dc-id="mac-field" hidden></dt><dd data-dc-id="mac-value" hidden></dd>
+        <dt data-dc-id="ap-field" hidden></dt><dd data-dc-id="ap-value" hidden></dd>
+      </dl>
+    </div>
+    <div data-dc-id="no-identity" class="saved" hidden><b data-dc-id="empty-title">尚未设置家庭网络</b><p data-dc-id="empty-description">在家连接 Wi-Fi 后记住当前网络。仅记录 Wi-Fi 名称（SSID）和 IPv4 网段，支持多 AP 漫游。读取名称需要 Root，记录仅随加密备份导出。</p></div>
+    <div class="buttons" data-dc-id="memory-actions">
+      <button type="button" data-dc-id="remember" data-act="remember" class="button pale grow" data-edit>重新记住当前 Wi-Fi</button>
+      <button type="button" data-dc-id="forget" data-act="forget" class="button red" data-edit>忘记</button>
+    </div>
+    <div class="separate" data-dc-id="away-preference"><label class="setting row" data-dc-id="setting-auto">
+  <span class="grow"><b data-dc-id="label-auto">离家自动恢复</b><span class="small" data-dc-id="hint-auto">手动断开后，本次离家不再恢复。</span></span>
+  <input class="switch" type="checkbox" role="switch" data-dc-id="switch-auto" aria-label="离家自动恢复" checked data-edit>
+</label></div>
+    <div class="locked" data-dc-id="session-lock" hidden><svg class="i" aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><rect x="4.3" y="10" width="15.4" height="11.5" rx="3"/><path d="M7.2 10V7.4a4.8 4.8 0 0 1 9.6 0V10M12 14.5v2.7"/></svg>
+      <span class="grow" data-dc-id="lock-hint">已安排本次离家恢复</span>
+      <button type="button" data-dc-id="unlock" data-act="arm">取消恢复</button>
+    </div>
+  </section>
+  <section class="card mini row page-heading" data-dc-id="update-card">
+    <b class="grow" data-dc-id="installed-version">Droid LAN · 0.11.0 实验版</b>
+    <button type="button" class="soft" data-dc-id="check-updates" data-act="updates">检查更新</button>
+  </section>
+</section>
+<section class="stack" data-page="bridge" data-dc-id="hotspot-page" hidden>
+  <div class="row page-heading" data-dc-id="hotspot-heading">
+    <h2 data-dc-id="hotspot-page-title">热点桥接</h2>
+    <span class="badge warning" data-dc-id="hotspot-experiment">实验预览</span>
+  </div>
+  <section class="card stack" data-dc-id="local-ap-panel">
+    <div class="row"><h2 class="grow" data-dc-id="local-ap-title">专用热点</h2><span class="small" data-dc-id="local-ap-state">已关闭</span></div>
+    <span class="small" data-dc-id="local-ap-detail">首页只连接手机隧道。通过 Root 启动专用热点时默认自动桥接，就绪后再接入终端。</span>
+    <button class="button solid" data-dc-id="local-ap-action" type="button" data-act="createap">创建专用热点</button>
+    <button class="button pale" data-dc-id="local-ap-qr" type="button" data-act="shareap" hidden>连接二维码</button>
+  </section>
+  <section class="card" data-dc-id="hotspot-panel">
+    <label class="setting-title" data-dc-id="hotspot-label">
+      <svg class="i" aria-hidden="true" width="23" height="23" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round"><path d="M5.3 4.57a10 10 0 0 0 0 14.86m13.4 0a10 10 0 0 0 0-14.86M8 7.53a6 6 0 0 0 0 8.94m8 0a6 6 0 0 0 0-8.94"/><circle cx="12" cy="12" r="2.3" fill="currentColor" stroke="none"/></svg><b class="grow" data-dc-id="hotspot-title">启用桥接</b>
+      <input class="switch" data-dc-id="hotspot-toggle" type="checkbox" role="switch" aria-label="启用热点桥接">
+    </label>
+    <div class="saved" data-dc-id="hotspot-state" aria-live="polite">
+      <b data-dc-id="hotspot-status">已关闭</b>
+      <p class="note" data-dc-id="hotspot-detail">每台终端独立获取家庭 DHCP 租约，使用家庭网关和 DNS。</p>
+      <p class="note" data-dc-id="hotspot-limit" hidden>仅支持 IPv4。终端请重新获取地址。大 UDP 包可能丢失，建议终端 MTU 1360 或更低。</p>
+    </div>
+    <button class="button solid" type="button" data-dc-id="hotspot-apply" data-act="apply" hidden>应用并重连</button>
+    <div class="separate stack" data-dc-id="hotspot-inspection">
+      <button type="button" class="button pale" data-dc-id="hotspot-precheck" data-act="precheck">热点桥接预检</button>
+      <span class="small" data-dc-id="hotspot-precheck-note">启动专用热点会自动检查。这里可以单独查看诊断结果。</span>
+    </div>
+  </section>
+  <section class="card" data-dc-id="hotspot-devices">
+    <div data-dc-id="hotspot-empty"><h2>关联终端</h2><p class="note">桥接后可查看终端 IP、MAC 和转发流量。</p></div>
+      <div data-dc-id="hotspot-clients" hidden>
+        <b data-dc-id="hotspot-count">关联终端 · 2　演示数据</b>
+        <div class="tunnel-lines">
+          <div class="row" data-dc-id="hotspot-client-a"><div class="grow"><b>192.168.123.56</b><div class="small">MAC　02:77:02:00:00:01</div><div class="small">已转发　↑ 1.1 MB　↓ 7.9 MB</div></div></div>
+          <div class="row" data-dc-id="hotspot-client-b"><div class="grow"><b>IP 未确认</b><div class="small">MAC　02:77:02:00:00:02</div><div class="small">已转发　↑ 328 B　↓ 0 B</div></div></div>
+        </div>
+      </div>
+  </section>
+</section>
+<section class="stack" data-page="logs" data-dc-id="log-page" hidden>
+  <div class="row page-heading" data-dc-id="log-heading">
+    <h2 data-dc-id="log-title">运行日志</h2>
+    <button type="button" class="soft" data-act="clear" data-dc-id="clear-log">清空</button>
+  </div>
+  <section class="card" data-dc-id="timeline">
+    <div class="row section-head"><h2 data-dc-id="log-section">本次会话</h2><span class="badge muted" data-dc-id="log-profile">Y700 · 家庭</span></div>
+    <ol class="timeline" data-dc-id="event-list" aria-live="polite">
+      <li class="event" data-dc-id="event-0"><time>09:40:42</time><b>WG 已连接，继续使用当前网络</b></li>
+      <li class="event" data-dc-id="event-1"><time>09:40:42</time><b>WireGuard 握手成功</b></li>
+      <li class="event" data-dc-id="event-2"><time>09:40:40</time><b>已连接 Studio Wi-Fi</b></li>
+    </ol>
+    <p class="empty" data-dc-id="empty-log" hidden>暂无日志</p>
+  </section>
+</section>
+</main>
+<div class="gesture" data-dc-id="gesture"></div>
+</div>
+<dialog data-dc-id="detail-drawer" class="sheet" aria-labelledby="drawer-title">
+  <div class="row sheet-head">
+    <h2 id="drawer-title" data-dc-id="drawer-title" class="grow"></h2>
+    <button type="button" data-act="close" data-dc-id="dismiss" class="close" aria-label="关闭"><svg class="i" aria-hidden="true" width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><path d="M6 6l12 12M6 18 18 6"/></svg></button>
+  </div>
+  <section class="sheet-body" data-dc-id="sheet-createap" data-sheet="createap" hidden>
+    <p>默认自动桥接，取消勾选可仅本地通信。画板使用演示数据，请勿填写真实密码。</p>
+    <div class="stack saved">
+      <label><input type="checkbox" data-dc-id="local-ap-root" checked> 启动后自动桥接</label>
+      <span class="small" data-dc-id="local-ap-root-hint">仅使用 Root。检查通过后自动连接，已连接的隧道会重连一次。仅限隔离测试网。</span>
+      <label class="stack">热点名称<input data-dc-id="local-ap-ssid" type="text" autocomplete="off" value="DroidLAN-Demo"></label>
+      <label class="stack">热点密码<input data-dc-id="local-ap-pass" type="password" autocomplete="new-password" value="LocalExample47"></label>
+      <label><input type="checkbox" data-dc-id="local-ap-show"> 显示密码</label>
+      <label class="row dispatch"><b class="grow">频段</b><select data-dc-id="local-ap-band"><option>2.4 GHz</option><option>5 GHz</option></select></label>
+    </div>
+    <div class="row"><p class="note grow" data-dc-id="local-ap-memory">启动时自动记住配置。画板仅在当前页面内演示。</p>
+      <button type="button" class="link" data-dc-id="local-ap-forget" data-act="forgetap" hidden>忘记配置</button>
+    </div>
+    <div class="buttons"><button data-dc-id="local-ap-save" type="button" data-act="saveap" class="button pale">仅保存</button><button data-dc-id="local-ap-start" type="button" data-act="startap" class="button solid">启动专用热点</button></div>
+  </section>
+  <section class="sheet-body" data-dc-id="sheet-shareap" data-sheet="shareap" hidden>
+    <img data-dc-id="local-ap-code" alt="演示热点连接二维码" style="display:block;width:min(210px,100%);image-rendering:pixelated;margin:auto" src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACUAAAAlAQAAAADt5R2uAAAAtUlEQVR4XmP4DwQ/GDDJD9JfHSoYvl/Kj69g+BJxNhBIBk26CCRjTYDk96vH71cwfBANBar5/9+tHqjekWvVD4a/1gdDgOygfO4fDJ8Mnk8Dyk6a/fAHw7+3hio/GL4cPfz2B8PPpfnWPxj+hHK8ApqQ+DnoB8P3AMflPxi+/rgvXsHwNUSfEeiG7+GlQHPEj4QCZe+VFAP1Bu1kBtoeEPQJSAZ3MgDFr7kC9X4Q2XcZm/vBJADPZoOoQ3LSUQAAAABJRU5ErkJggg==">
+    <dl class="fields"><dt>热点名称</dt><dd data-dc-id="local-ap-name"></dd><dt>密码</dt><dd data-dc-id="local-ap-password"></dd></dl>
+    <p class="note">画板仅展示默认示例的二维码。应用会为当前热点在本机生成二维码。</p>
+  </section>
+  <section class="sheet-body" data-dc-id="sheet-stopap" data-sheet="stopap" hidden>
+    <p>已连接的终端将断开。手机的家庭隧道保持原状。</p>
+    <div class="buttons"><button type="button" class="button pale" data-act="close">取消</button><button data-dc-id="local-ap-stop" type="button" data-act="endap" class="button red">停止热点</button></div>
+  </section>
+  <section class="sheet-body" data-dc-id="sheet-precheck" data-sheet="precheck" hidden>
+    <b data-dc-id="precheck-status"></b>
+    <p class="note" data-dc-id="precheck-note">画板仅演示预检结果，未读取设备状态或更改当前连接。</p>
+    <button class="button pale" data-dc-id="precheck-close" data-act="close" type="button">关闭</button>
+  </section>
+  <section class="sheet-body" data-dc-id="sheet-hotspot" data-sheet="hotspot" hidden>
+    <p data-dc-id="hotspot-notice">只在隔离测试网使用。热点终端和家庭设备可以互相访问，请仅允许可信终端连接。</p>
+    <p class="note" data-dc-id="hotspot-requirements">需要蜂窝上行和单频热点。请先断开终端，待隔离验证通过再接入。关闭系统共享热点的桥接后可能恢复移动网络共享。</p>
+    <div class="buttons">
+      <button class="button pale" data-dc-id="hotspot-cancel" data-act="close" type="button">取消</button>
+      <button class="button solid" data-dc-id="hotspot-allow" data-act="allow-hotspot" type="button">允许并启用</button>
+    </div>
+  </section>
+  <section class="sheet-body" data-dc-id="sheet-details" data-sheet="details" hidden>
+<div class="banner success" data-dc-id="verdict"><svg class="i" aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2 3.8 5.2v6.1c0 4.7 3.2 8.2 8.2 10.7 5-2.5 8.2-6 8.2-10.7V5.2Z"/><path d="m8.5 12 2.4 2.4 4.8-5.2"/></svg>Wi-Fi 名称和 IPv4 网段匹配</div>
+  <dl data-dc-id="details-observed" class="fields"><dt data-dc-id="observed-ssid-label">当前 Wi-Fi</dt><dd data-dc-id="observed-ssid">Home Wi-Fi</dd>
+<dt data-dc-id="observed-subnet-label">IPv4 网段</dt><dd data-dc-id="observed-subnet">192.168.123.0/24</dd>
+<dt data-dc-id="observed-gw-label" hidden></dt><dd data-dc-id="observed-gw" hidden></dd>
+<dt data-dc-id="observed-mac-label" hidden></dt><dd data-dc-id="observed-mac" hidden></dd>
+<dt data-dc-id="observed-peer-label" hidden></dt><dd data-dc-id="observed-peer" hidden></dd></dl>
+  <p class="note" data-dc-id="identification-method">Wi-Fi 名称（SSID）和网段（含前缀长度）都相同就视为在家。切换 AP 无需重新记住网络。</p>
+  <div class="buttons"><button type="button" class="button pale" data-dc-id="manage-recognition" data-act="config">管理家庭网络</button><button type="button" class="button solid" data-dc-id="verdict-action" data-act="close">完成</button></div>
+</section>
+  <section class="sheet-body" data-dc-id="sheet-profile" data-sheet="profile" hidden>
+<div class="banner success" data-dc-id="profile-current"><svg class="i" aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><path d="m3 10 9-7.5 9 7.5v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/><path d="M9 16h6"/></svg>Y700 · 家庭</div>
+  <dl data-dc-id="details-profile" class="fields"><dt data-dc-id="profile-device-label">本机设备</dt><dd data-dc-id="profile-device">Y700 · Wi-Fi 版</dd>
+<dt data-dc-id="profile-address-label">WireGuard 地址</dt><dd data-dc-id="profile-address">10.20.20.222</dd>
+<dt data-dc-id="profile-wg-label">路由器隧道地址</dt><dd data-dc-id="profile-wg">10.20.20.1</dd>
+<dt data-dc-id="profile-vni-label">VXLAN VNI</dt><dd data-dc-id="profile-vni">222</dd></dl>
+  <p class="note" data-dc-id="profile-note">Wi-Fi 版平板可单独连接 WG，也可以同时连接 WG 和 VXLAN。</p>
+  <div class="buttons"><button type="button" class="button pale" data-dc-id="recognition-btn" data-act="config">家庭网络识别</button><button type="button" class="button solid" data-dc-id="transport-btn" data-act="editor">隧道配置</button></div>
+</section>
+  <section class="sheet-body" data-dc-id="sheet-network-edit" data-sheet="network-edit" hidden>
+    <form data-dc-id="network-form">
+      <label data-dc-id="network-label" for="wg-range">IPv4 地址或 CIDR 网段</label>
+      <input id="wg-range" class="network-input" data-dc-id="network-input" required placeholder="例如 192.168.50.0/24" autocomplete="off" autocapitalize="off" spellcheck="false" aria-describedby="network-guide network-error">
+      <p id="network-guide" class="network-example" data-dc-id="network-guide">单个 IP 自动使用 /32。对端地址已包含，无需重复添加。</p>
+      <p class="network-canonical" data-dc-id="network-canonical" hidden></p>
+      <p id="network-error" class="network-error" data-dc-id="network-error" role="alert" hidden></p>
+      <div class="buttons"><button type="button" class="button neutral" data-act="close" data-dc-id="network-cancel">取消</button>
+      <button class="button solid" type="submit" data-dc-id="network-save">保存</button></div>
+    </form>
+  </section>
+  <section class="sheet-body" data-dc-id="sheet-network-remove" data-sheet="network-remove" hidden>
+    <p data-dc-id="network-remove-summary"></p>
+    <div class="buttons"><button type="button" data-dc-id="network-keep" data-act="close" class="button neutral">取消</button>
+    <button type="button" data-dc-id="network-confirm-remove" class="button red">移除网段</button></div>
+  </section>
+  <section class="sheet-body" data-dc-id="sheet-editor" data-sheet="editor" hidden>
+<form data-dc-id="tunnel-form">
+    <div class="layer-settings" data-dc-id="layer-settings"><button type="button" data-act="select-wg" data-dc-id="tab-edit-wg">WireGuard</button><button type="button" data-act="select-vx" data-dc-id="tab-edit-vx">VXLAN + DHCP</button></div>
+    <section class="editor-group" data-dc-id="wg-editor">
+      <h3 data-dc-id="wg-heading"><svg class="i" aria-hidden="true" width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><rect x="4.3" y="10" width="15.4" height="11.5" rx="3"/><path d="M7.2 10V7.4a4.8 4.8 0 0 1 9.6 0V10M12 14.5v2.7"/></svg>WireGuard</h3>
+      <label data-dc-id="form-endpoint"><span>公网入口</span><input data-dc-id="input-endpoint" name="endpoint" type="text" value="home.example.com" required maxlength="80"  autocomplete="off" spellcheck="false"></label><label data-dc-id="form-listen"><span>UDP 端口</span><input data-dc-id="input-listen" name="listen" type="number" value="12121" required maxlength="80" min="1" max="65535" autocomplete="off" spellcheck="false"></label><label data-dc-id="form-local"><span>本机隧道 IP</span><input data-dc-id="input-local" name="local" type="text" value="10.20.20.222" required maxlength="80"  autocomplete="off" spellcheck="false"></label><label data-dc-id="form-peer"><span>对端隧道 IP</span><input data-dc-id="input-peer" name="peer" type="text" value="10.20.20.1" required maxlength="80"  autocomplete="off" spellcheck="false"></label>
+    </section>
+    <section class="editor-group" data-dc-id="vx-editor">
+      <h3 data-dc-id="vx-heading"><svg class="i" aria-hidden="true" width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><path d="M2 7 12 2l10 5-10 5ZM2 12l10 5 10-5M2 17l10 5 10-5"/></svg>VXLAN</h3>
+      <label data-dc-id="form-vni"><span>VNI</span><input data-dc-id="input-vni" name="vni" type="number" value="222" required min="1" max="16777215" autocomplete="off" spellcheck="false"></label><label data-dc-id="form-port"><span>UDP 端口</span><input data-dc-id="input-port" name="port" type="number" value="4789" required maxlength="80" min="1" max="65535" autocomplete="off" spellcheck="false"></label><label data-dc-id="form-mtu"><span>TAP MTU</span><input data-dc-id="input-mtu" name="mtu" type="number" value="1360" required min="576" max="1370" autocomplete="off" spellcheck="false"></label>
+    </section>
+    <p class="note" data-dc-id="editor-info">示例配置只保存在当前预览中。</p>
+    <div class="buttons"><button data-dc-id="editor-done" type="submit" class="button solid">保存配置</button></div>
+  </form>
+</section>
+  <section class="sheet-body" data-dc-id="sheet-apply" data-sheet="apply" hidden>
+    <p data-dc-id="apply-description">修改已保存。立即应用会短暂断网，重新建立 WireGuard、VXLAN 并获取 DHCP 地址。稍后应用可保留当前连接。</p>
+    <div class="buttons">
+      <button type="button" class="button pale" data-dc-id="apply-later" data-act="defer">稍后应用</button>
+      <button type="button" class="button solid" data-dc-id="apply-now" data-act="reconnect">应用并重连</button>
+    </div>
+  </section>
+  <section class="sheet-body" data-dc-id="sheet-network" data-sheet="network" hidden>
+<p data-dc-id="switch-advice">选择一个与家庭网段不同的网络。此处仅模拟切换，不会改变设备设置。</p>
+    <button type="button" class="row option" data-dc-id="choose-cell" data-act="cell"><span class="tile"><svg class="i" aria-hidden="true" width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="9" r="1.5"/><path d="m8 21 4-10.5L16 21M7.6 5a6 6 0 0 0 0 8m8.8-8a6 6 0 0 1 0 8M4.6 2a10 10 0 0 0 0 14m14.8-14a10 10 0 0 1 0 14"/></svg></span><span class="grow"><b data-dc-id="option-cell">使用移动数据</b><span class="small" data-dc-id="desc-cell">5G · 关闭本次 Wi-Fi 连接</span></span><svg class="i" aria-hidden="true" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><path d="m9.5 5.5 6.5 6.5-6.5 6.5"/></svg></button><button type="button" class="row option" data-dc-id="choose-other" data-act="other"><span class="tile"><svg class="i" aria-hidden="true" width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><path d="M2 8c5.4-5 14.6-5 20 0M5.5 12a9.9 9.9 0 0 1 13 0M9 16a4.6 4.6 0 0 1 6 0"/><circle cx="12" cy="19.5" r="1" fill="currentColor" stroke="none"/></svg></span><span class="grow"><b data-dc-id="option-other">切换到 Studio Wi-Fi</b><span class="small" data-dc-id="desc-other">192.168.50.0/24 · 无网段冲突</span></span><svg class="i" aria-hidden="true" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><path d="m9.5 5.5 6.5 6.5-6.5 6.5"/></svg></button>
+    <div class="buttons"><button type="button" class="button neutral" data-dc-id="switch-cancel" data-act="close">取消</button></div>
+</section>
+  <section class="sheet-body" data-dc-id="sheet-updates" data-sheet="updates" hidden>
+    <dl class="fields" data-dc-id="release-fields"><dt>当前版本</dt><dd>0.11.0-experimental</dd><dt>版本号</dt><dd>31</dd><dt>更新来源</dt><dd>atsrxL/Droid-lan · GitHub Releases</dd></dl>
+    <div class="banner success" data-dc-id="latest-result">未发现更高版本的安装包</div>
+    <p class="note" data-dc-id="release-scope">此处为演示。应用会检查正式版和实验预览版，安装前验证摘要和签名。</p>
+    <div class="buttons"><button type="button" class="button solid" data-dc-id="update-close" data-act="close">完成</button></div>
+  </section>
+  <section class="sheet-body" data-dc-id="sheet-repair" data-sheet="repair" hidden>
+    <div class="banner success" data-dc-id="repair-result">残留检查完成，隧道接口可用</div>
+    <p class="note" data-dc-id="repair-scope">此处为演示。仅清理可确认归属的异常退出残留，不会启动隧道或热点。</p>
+    <div class="buttons"><button type="button" class="button solid" data-dc-id="repair-close" data-act="close">完成</button></div>
+  </section>
+  <section class="sheet-body" data-dc-id="sheet-diagnostic" data-sheet="diagnostic" hidden>
+<div class="banner success" data-dc-id="environment-summary"><svg class="i" aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2 3.8 5.2v6.1c0 4.7 3.2 8.2 8.2 10.7 5-2.5 8.2-6 8.2-10.7V5.2Z"/><path d="m8.5 12 2.4 2.4 4.8-5.2"/></svg>示例设备环境正常</div>
+    <dl data-dc-id="details-environment" class="fields"><dt data-dc-id="environment-root-label">Root 权限</dt><dd data-dc-id="environment-root">已授权</dd>
+<dt data-dc-id="environment-wg-label">WireGuard 内核模块</dt><dd data-dc-id="environment-wg">可用</dd>
+<dt data-dc-id="environment-tap-label">TAP 虚拟网卡</dt><dd data-dc-id="environment-tap">可用</dd>
+<dt data-dc-id="environment-dhcp-label">DHCP 客户端</dt><dd data-dc-id="environment-dhcp">可用</dd></dl>
+    <button type="button" class="button pale" data-dc-id="repair-tunnel" data-act="repair">清理隧道残留</button>
+    <p class="note" data-dc-id="diagnostic-scope">这里展示检测结果的样式。预览不会申请系统权限。</p>
+    <div class="buttons"><button type="button" class="button solid" data-dc-id="environment-close" data-act="close">完成</button></div>
+</section>
+  <section class="sheet-body" data-dc-id="sheet-remember" data-sheet="remember" hidden>
+<p data-dc-id="remember-note">Wi-Fi 名称（SSID）和网段都相同时，会自动断开隧道，使用 Wi-Fi 直连。同名同网段的多个 AP 可直接漫游。</p>
+    <dl data-dc-id="details-capture" class="fields"><dt data-dc-id="capture-name-label">Wi-Fi 名称</dt><dd data-dc-id="capture-name">Home Wi-Fi</dd>
+<dt data-dc-id="capture-net-label">家庭网段</dt><dd data-dc-id="capture-net">192.168.123.0/24</dd>
+<dt data-dc-id="capture-gw-label" hidden></dt><dd data-dc-id="capture-gw" hidden></dd>
+<dt data-dc-id="capture-mac-label" hidden></dt><dd data-dc-id="capture-mac" hidden></dd></dl>
+    <div class="buttons"><button type="button" class="button neutral" data-dc-id="cancel-save" data-act="close">取消</button><button type="button" class="button solid" data-dc-id="remember-confirm" data-act="save-wifi">记住并启用</button></div>
+</section>
+  <section class="sheet-body" data-dc-id="sheet-forget" data-sheet="forget" hidden>
+<p data-dc-id="forget-message">清除这套配置记住的 Home Wi-Fi，并关闭自动识别和离家恢复。隧道参数会保留。</p>
+    <div class="buttons"><button type="button" class="button neutral" data-dc-id="forget-cancel" data-act="close">取消</button><button type="button" class="button red" data-dc-id="forget-confirm" data-act="forget-wifi">忘记此网络</button></div>
+</section>
+  <section class="sheet-body" data-dc-id="sheet-disconnect" data-sheet="disconnect" hidden>
+    <p data-dc-id="disconnect-summary">将释放家庭 DHCP 地址，断开 VXLAN 和 WireGuard 并恢复原网络。手动断开后，本次离家不再自动恢复。</p>
+    <div class="buttons"><button type="button" class="button neutral" data-dc-id="disconnect-cancel" data-act="close">保持连接</button><button type="button" class="button red" data-dc-id="disconnect-confirm" data-act="stop">断开连接</button></div>
+  </section>
+  <section class="sheet-body" data-dc-id="sheet-clear" data-sheet="clear" hidden>
+<p data-dc-id="clear-message">清除本次预览中的全部运行记录。</p>
+    <div class="buttons"><button type="button" class="button neutral" data-dc-id="clear-cancel" data-act="close">取消</button><button type="button" class="button red" data-dc-id="clear-confirm" data-act="clear-now">清空日志</button></div>
+</section>
+</dialog>
+<dialog class="tunnel-shade" data-dc-id="notification-shade" aria-labelledby="notification-heading">
+  <div class="row shade-head" data-dc-id="notification-heading" id="notification-heading">
+    <strong>09:41</strong><span>通知预览</span>
+    <button class="close" type="button" data-dc-id="notification-close" aria-label="收起通知">
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 15 6-6 6 6"/></svg>
+    </button>
+  </div>
+  <section class="shade-card" data-dc-id="tunnel-notification">
+    <div class="row shade-app" data-dc-id="notification-app"><span class="tile"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linejoin="round" stroke-linecap="round"><path d="M2 20V10L12 2.5 22 10V20M8.5 10V20L5.5 17M8.5 20L11.5 17M15.5 20V10L12.5 13M15.5 10L18.5 13"/></svg></span>Droid LAN</div>
+    <button class="shade-action" type="button" data-dc-id="notification-open" aria-label="查看连接状态">
+      <b data-dc-id="notification-title">Droid LAN · 隧道已连接</b>
+      <span class="shade-rates" data-dc-id="notification-speed"><span data-dc-id="rate-down">↓ 下载 1.8 MB/s</span><span data-dc-id="rate-up">↑ 上传 96.0 KB/s</span></span>
+      <span class="shade-ip" data-dc-id="notification-address"></span>
+    </button>
+    <button type="button" class="shade-stop" data-dc-id="notification-stop">断开</button>
+  </section>
+  <span class="shade-handle" aria-hidden="true"></span>
+</dialog>
+
+<div class="notice" role="status" aria-live="polite" data-dc-id="message" hidden></div>
+<script>
+(function(){
+  'use strict'
+  const one = sel => document.querySelector(sel)
+  const parts = sel => Array.from(document.querySelectorAll(sel))
+  const part = name => one('[data-dc-id="'+name+'"]')
+  const label = (name,value) => { const el=part(name); if(el)el.textContent=value }
+  const scene = document.body.dataset.scene
+  const home = scene==='home'
+  const form = part('tunnel-form')
+  const drawer = part('detail-drawer')
+  const settings = {remembered:true,armed:home,uplink:''}
+  let connection=document.body.dataset.start??(scene==='away'?'full':'off')
+  const hasWg=()=>connection!=='off'
+  const canConnect=()=>document.body.dataset.scene==='away'
+  // An offline device preset, independent of the simulated uplink.
+  const cellular=new URLSearchParams(location.search).get('cellular')??document.body.dataset.cellular
+  const hasCellular=cellular==='1'
+  part('nav-hotspot').hidden=!hasCellular
+  part('choose-cell').hidden=!hasCellular
+  one('.signals svg').style.display=hasCellular?'':'none'
+  if(hasCellular&&scene==='away')one('.signals .i').style.display='none'
+  label('profile-device',hasCellular?'X70':'Y700 · Wi-Fi 版')
+  if(!hasCellular){
+    label('uplink-description','选择其他 Wi-Fi')
+    label('repair-scope','此处为演示。仅清理可确认归属的异常退出残留。')
+  }
+  const titles = {
+    'network-edit':'添加 IP 网段','network-remove':'移除网段？',
+    createap:'创建专用热点',shareap:'连接专用热点',stopap:'停止专用热点？',
+    precheck:'热点桥接预检 · 演示',hotspot:'允许热点接入家庭网络？',apply:'应用隧道配置？',
+    details:'家庭网络识别',profile:'当前配置',editor:'网络连接配置',network:'切换网络',
+    diagnostic:'环境检测',updates:'应用更新',repair:'清理隧道残留',
+    remember:'设为家庭 Wi-Fi？',forget:'忘记家庭 Wi-Fi？',disconnect:'断开连接？',clear:'清空运行日志？'
+  }
+  const shell=part('app-shell')
+  const rail=part('bottom-bar')
+  const railToggle=part('rail-toggle')
+  const shade=part('rail-dismiss')
+  const wide=matchMedia('(min-width:760px)')
+  function setRail(expanded){
+    const overlay=expanded && !wide.matches
+    shell.classList.toggle('rail-open',expanded)
+    railToggle.setAttribute('aria-expanded',String(expanded))
+    railToggle.title=expanded?'收起侧栏':'展开侧栏'
+    railToggle.setAttribute('aria-label',railToggle.title)
+    shade.hidden=!overlay
+    part('profile').inert=overlay
+    part('content').inert=overlay
+    if(overlay&&!rail.contains(document.activeElement))railToggle.focus({preventScroll:true})
+  }
+  setRail(wide.matches)
+  wide.addEventListener('change',()=>setRail(wide.matches))
+  railToggle.addEventListener('click',()=>setRail(!shell.classList.contains('rail-open')))
+  shade.addEventListener('click',()=>setRail(false))
+  document.addEventListener('keydown',e=>{
+    if(e.key==='Escape'&&!drawer.open&&!part('notification-shade').open&&shell.classList.contains('rail-open')){
+      setRail(false)
+      railToggle.focus({preventScroll:true})
+    }
+  })
+  // A horizontal pull on the rail must not also activate the item under the finger.
+  let pull,swiped=false
+  rail.addEventListener('pointerdown',e=>{
+    if(!e.isPrimary||e.button!==0)return
+    swiped=false
+    pull={id:e.pointerId,x:e.clientX,y:e.clientY}
+    const target=e.target.closest('button')||rail
+    target.setPointerCapture(e.pointerId)
+  })
+  rail.addEventListener('pointercancel',()=>{pull=null})
+  rail.addEventListener('pointerup',e=>{
+    if(!pull||pull.id!==e.pointerId)return
+    const dx=e.clientX-pull.x,dy=e.clientY-pull.y
+    pull=null
+    if(Math.abs(dx)<32||Math.abs(dx)<Math.abs(dy)*1.25)return
+    swiped=true
+    setRail(dx>0)
+  })
+  rail.addEventListener('click',e=>{
+    if(swiped&&e.detail){e.stopPropagation();e.preventDefault()}
+    swiped=false
+  },true)
+
+  // Tap the current glyph to cycle through system, light and dark.
+  const root=document.documentElement
+  const themeButton=part('theme-picker')
+  const schemes={auto:'light dark',light:'light',dark:'dark'}
+  const modes=Object.keys(schemes)
+  const modeName=key=>part('theme-'+key+'-caption').textContent
+  const nextMode=key=>modes[(modes.indexOf(key)+1)%modes.length]
+  let initial,storageKey,theme
+  function chooseAppearance(mode){
+    theme=modes.includes(mode)?mode:initial
+    root.style.colorScheme=theme===initial?'':schemes[theme]
+    modes.forEach(key=>part('theme-'+key).hidden=key!==theme)
+    themeButton.title='当前外观为'+modeName(theme)+'，切换至'+modeName(nextMode(theme))
+    themeButton.setAttribute('aria-label',themeButton.title)
+  }
+  function readPreset(){
+    const preset=getComputedStyle(root).getPropertyValue('--initial-scheme').trim()
+    const next=preset==='dark'||preset==='light'?preset:'auto'
+    if(initial===next)return
+    initial=next
+    storageKey='droid-lan-home.appearance.'+initial
+    let saved
+    try{saved=localStorage.getItem(storageKey)}catch{} // Some canvas previews isolate browser storage.
+    chooseAppearance(saved)
+  }
+  readPreset()
+  // Canvas tweaks can update the root CSS variable without reloading an artboard.
+  const presets=new MutationObserver(readPreset)
+  presets.observe(root,{attributes:true,attributeFilter:['style']})
+  presets.observe(document.head,{subtree:true,childList:true,characterData:true})
+  // Canvas can inline the tweak stylesheet in its preview frame.
+  document.querySelector('link[href="tweaks.css"]')?.addEventListener('load',readPreset)
+  themeButton.addEventListener('click',()=>{
+    chooseAppearance(nextMode(theme))
+    try{localStorage.setItem(storageKey,theme)}catch{}
+    notify(theme==='auto'?'自动 · 跟随系统':modeName(theme)+'模式',part('appearance'))
+  })
+  window.addEventListener('storage',e=>{
+    if(e.key===storageKey)chooseAppearance(e.newValue)
+  })
+  let timer, sequence=0
+  const savedTunnel = () => Object.fromEntries(Array.from(form.elements)
+    .filter(el=>el.name).map(el=>[el.name,el.defaultValue]))
+  let runningTunnel = savedTunnel()
+  let hotspot=false, runningHotspot=false, dedicated=false, localRun=false, bindingLost=false
+    const ranges=['10.60.0.0/16','172.18.8.0/24']
+  let installed=connection==='wg'?ranges.slice():[]
+  const rangeChanged=()=>connection==='wg'&&installed.join()!==ranges.join()
+  const keep=part('background-toggle')
+  keep.checked=connection==='wg'
+  keep.onchange=()=>{
+    renderLayers()
+    notify(keep.checked?'仅 WG 握手超时后自动重试':'已关闭自动重试，当前连接保持不变')
+  }
+  function renderLayers(){
+    const wg=hasWg(),full=connection==='full',alone=connection==='wg',saved=savedTunnel()
+    const w=wg?runningTunnel:saved, vx=full?runningTunnel:saved
+    function badge(id,active,yes,no){
+      label(id,active?yes:no)
+      part(id).className='badge '+(active?'success':'muted')
+    }
+    for(const key of ['wg','vx']){
+      const connected=key==='wg'?wg:full
+      part(key+'-connection').classList.toggle('idle',!connected)
+      label(key+'-state',connected?'已连接':'未连接')
+      part(key+'-power').disabled=!canConnect()||(key==='vx'&&runningHotspot)
+      label(key+'-power',connected?'断开':'连接')
+      part(key+'-apply').hidden=!pending()
+    }
+    const why=canConnect()?'':scene==='home'?'已在家庭网络，使用 Wi-Fi 直连':'网段重叠，请先切换网络'
+    label('wg-caption',why||(full?'已承载 VXLAN':alone?'仅 WireGuard · '+w.local:'建立到路由器的加密隧道'))
+    label('vx-caption',why||(full?part('lease-detail').textContent:wg?'WireGuard 已就绪':'将同时连接 WireGuard'))
+    label('background-desc',keep.checked?'仅 WG 握手超时后自动重试，手动断开即停止。':'单独连接 WG 后在后台运行，开启后掉线自动重试。')
+    badge('wg-handshake',wg,'已握手','未握手')
+    for(const key of ['local','peer'])label('wg-param-'+key,w[key])
+    label('wg-param-endpoint',w.endpoint+':'+w.listen)
+    label('route-count',ranges.length+' 个')
+    label('wg-route-hint',full?'完整连接期间暂停。断开 VXLAN 后自动恢复。':rangeChanged()?'已保存，应用并重连后生效。':'仅单独连接 WG 时生效，其他流量和 DNS 沿用当前网络。')
+    const list=part('network-list')
+    list.replaceChildren()
+    ranges.forEach((cidr,i)=>{
+      const li=document.createElement('li')
+      li.dataset.dcId='wg-net-'+i
+      const edit=document.createElement('button'),remove=document.createElement('button')
+      edit.type=remove.type='button'
+      edit.className='network-edit grow'
+      edit.innerHTML='<svg class="i" width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="6" cy="6" r="3"/><circle cx="18" cy="18" r="3"/><path d="M9 6h9a3 3 0 0 1 0 6H6a3 3 0 0 0 0 6h9"/></svg>'
+      edit.append(cidr)
+      edit.dataset.dcId='wg-edit-'+i
+      edit.setAttribute('aria-label','编辑 '+cidr)
+      edit.onclick=()=>editNetwork(i)
+      remove.className='network-remove'
+      remove.dataset.dcId='wg-remove-'+i
+      remove.setAttribute('aria-label','移除 '+cidr)
+      remove.innerHTML='<svg class="i" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg>'
+      remove.onclick=()=>{
+        label('network-remove-summary','移除 '+cidr+'？其他网段保持不变。')
+        part('network-confirm-remove').onclick=()=>{ranges.splice(i,1);saveNetworks()}
+        open('network-remove')
+      }
+      li.append(edit,remove);list.append(li)
+    })
+    label('route-caption',!ranges.length?'还没有网段。仅 WG 时可访问隧道对端。':'点网段可编辑。对端需允许转发并具备回程路由。')
+    label('vx-link-detail',full?'家庭网关已接管 IPv4':'获取家庭租约并接管 IPv4')
+    label('wg-link-detail',wg?w.local+' → '+w.peer:'查看 WG 连接与后台设置')
+    badge('wg-link-status',wg,'已握手','未连接')
+    badge('vx-forwarding',full,'转发中','待连接')
+    for(const key of ['vni','port','mtu'])label('vx-param-'+key,vx[key])
+    badge('vx-lease-state',full,'已获取','未获取')
+    part('vx-lease-list').hidden=!full
+    part('vx-lease-empty').hidden=full
+    for(const [key,source] of Object.entries({address:'lease-detail',mask:'lease-mask',gateway:'lease-gateway',dns:'lease-dns',ipv6:'active-ipv6'})){
+      label('vx-lease-'+key,full?part(source)?.innerHTML.replace(/<br\s*\/?>/gi,'\n').replace(/<[^>]+>/g,'')||'未提供':'—')
+    }
+    part('vx-dns-log').hidden=!full||!onWifi()
+    label('vx-route-hint',full?'全部 IPv4 通过家庭网关，普通 DNS 使用 DHCP 下发的地址。WG 指定网段已暂停。':'获取租约后，全部 IPv4 通过家庭网关，暂停 WG 指定网段。')
+    label('vx-stop-hint',runningHotspot?'热点桥接需要完整隧道，请先停止桥接。':'单独断开 VXLAN 会保留 WG，并恢复指定网段。')
+    if(alone&&installed.length){
+      label('status-ip',installed.length+' 个网段走 WG')
+      label('connection-note','仅指定网段通过 WG，其他流量和 DNS 沿用当前网络。')
+    }
+  }
+  const netInput=part('network-input')
+  let editing=-1
+  function editNetwork(index){
+    editing=index
+    netInput.value=ranges[index]||''
+    checkNetwork(false)
+    open('network-edit')
+    label('drawer-title',index<0?'添加 IP 网段':'编辑 IP 网段')
+    netInput.focus()
+  }
+  function parseNetwork(raw){
+    const [ip,len='32',...rest]=raw.split('/'),octets=ip.split('.')
+    if(rest.length||!/^(?:[1-9]|[12]\d|3[0-2])$/.test(len)||octets.length!==4||
+      !octets.every(v=>/^(?:0|[1-9]\d{0,2})$/.test(v)&&Number(v)<256))return null
+    const start=octets.reduce((n,v)=>n*256+Number(v),0),size=2**(32-Number(len)),base=start-start%size
+    const end=base+size-1
+    if(base<2**24||base<=127*2**24&&end>=127*2**24||end>=224*2**24)return null
+    const cidr=[24,16,8,0].map(n=>base>>>n&255).join('.')+'/'+len
+    return {start,base,end,cidr}
+  }
+  function checkNetwork(show=true){
+    const raw=netInput.value.trim(),net=parseNetwork(raw)
+    let error=''
+    if(!net)error='请填写有效的 IPv4 地址或网段'
+    else if(net.start!==net.base)error='网段请填写 '+net.cidr
+    else if(editing===-1&&ranges.length>=64)error='最多添加 64 个网段'
+    else ranges.forEach((x,i)=>{
+      const other=parseNetwork(x)
+      if(i!==editing&&net.base<=other.end&&net.end>=other.base)error='与 '+x+' 重复或重叠'
+    })
+    part('network-error').hidden=!show||!error
+    label('network-error',error)
+    netInput.setAttribute('aria-invalid',String(show&&!!error))
+    part('network-canonical').hidden=!!error
+    label('network-canonical',error?'':'保存为 '+net.cidr)
+    return error?'':net.cidr
+  }
+  netInput.oninput=()=>checkNetwork(!!netInput.value)
+  function saveNetworks(){
+    drawer.close()
+    updateSettings()
+    notify(rangeChanged()?'网段已保存，应用并重连后生效':connection==='full'?'已保存，断开 VXLAN 后生效':'网段已保存')
+  }
+  part('network-form').onsubmit=e=>{
+    e.preventDefault()
+    const cidr=checkNetwork()
+    if(!cidr)return
+    if(editing<0)ranges.push(cidr)
+    else ranges[editing]=cidr
+    saveNetworks()
+  }
+  function selectEditor(key){
+    for(const k of ['wg','vx']){
+      part(k+'-editor').hidden=k!==key
+      part('tab-edit-'+k).setAttribute('aria-pressed',String(k===key))
+    }
+  }
+  function tunnelChanged(){
+    const saved=savedTunnel()
+    const fields=connection==='wg'?['endpoint','listen','local','peer']:Object.keys(saved)
+    return fields.some(key=>runningTunnel[key]!==saved[key])
+  }
+  const pending=()=>hasWg()&&(rangeChanged()||tunnelChanged()||hotspot!==runningHotspot||bindingLost)
+  let localAp=false, rememberedAp=null, bridgeIssue=''
+  const localName=part('local-ap-ssid'),localKey=part('local-ap-pass')
+  const autoBridge=part('local-ap-root')
+  const bridgeHint=()=>label('local-ap-root-hint',autoBridge.checked?'仅使用 Root。检查通过后自动连接，已连接的隧道会重连一次。仅限隔离测试网。':'仅使用 Root。只开本地热点，手机隧道保持原状。')
+  autoBridge.addEventListener('change',bridgeHint)
+  part('local-ap-show').addEventListener('change',e=>{localKey.type=e.target.checked?'text':'password'})
+  function renderLocalAp(){
+    label('local-ap-state',localAp?'运行中 · 演示':'已关闭')
+    label('local-ap-detail',localAp?localName.value+' · '+part('local-ap-band').value+' · WPA2 · Root'+(bridgeIssue?' · 未桥接 · '+bridgeIssue:localRun&&!bindingLost?' · 专用桥接':' · 仅本地通信'):'首页只连接手机隧道。通过 Root 启动专用热点时默认自动桥接，就绪后再接入终端。')
+    const button=part('local-ap-action')
+    button.dataset.act=localAp?'stopap':'createap'
+    button.disabled=!localAp&&((hotspot&&!dedicated)||(runningHotspot&&!localRun))
+    button.textContent=localAp?'停止专用热点':'创建专用热点'
+    button.className=localAp?'button red':'button solid'
+    part('local-ap-qr').hidden=!localAp
+    label('local-ap-name',localAp?localName.value:'')
+    label('local-ap-password',localAp?localKey.value:'')
+    part('local-ap-code').hidden=localName.value!=='DroidLAN-Demo'||localKey.value!=='LocalExample47'
+    label('hotspot-detail',bridgeIssue?'请解决上方提示的问题后重试。':bindingLost?'原热点已停止，请创建 Root 专用热点。':localAp&&!localRun?'打开开关可将当前 Root 专用热点接入隔离测试网。':'每台终端独立获取家庭 DHCP 租约，使用家庭网关和 DNS。')
+  }
+  function bridgeBlock(){
+    if(dedicated&&!localAp)return '请先通过 Root 创建专用热点。'
+    if(home||settings.uplink==='Studio Wi-Fi'||(scene==='overlap'&&!settings.uplink))return '暂不能桥接 · 请使用蜂窝网络'
+    return ''
+  }
+  function bridgeDedicated(){
+    bridgeIssue=bridgeBlock()
+    if(bridgeIssue){updateSettings();return}
+    hotspot=dedicated=true
+    tunnel('full',true)
+    eventLine('Root 专用热点桥接已就绪')
+    notify('桥接已就绪，可以连接终端')
+  }
+  function saveHotspot(enabled){
+    hotspot=enabled
+    dedicated=enabled&&localAp
+    updateSettings()
+    if(pending())open('apply')
+    else notify('热点桥接设置已保存')
+  }
+  function notify(message,anchor=document.body){
+    clearTimeout(timer)
+    const box=part('message')
+    anchor.append(box)
+    box.textContent=message
+    box.hidden=false
+    timer=setTimeout(()=>{box.hidden=true},anchor===document.body?2400:1400)
+  }
+  function eventLine(message){
+    const item=document.createElement('li')
+    item.className='event'
+    item.dataset.dcId='session-event-'+(++sequence)
+    const time=document.createElement('time')
+    time.textContent='09:41:'+String(sequence%60).padStart(2,'0')
+    const text=document.createElement('b')
+    text.textContent=message
+    item.append(time,text)
+    part('event-list').prepend(item)
+    part('empty-log').hidden=true
+  }
+  document.addEventListener('keydown',e=>{
+    if(e.target.matches('.hop[data-act]')&&(e.key==='Enter'||e.key===' ')){e.preventDefault();navigate(e.target.dataset.act)}
+  })
+  function navigate(name){
+    if(name==='bridge'&&!hasCellular)return
+    part('message').hidden=true
+    drawer.close()
+    if(!wide.matches)setRail(false)
+    parts('[data-page]').forEach(el=>el.hidden=el.dataset.page!==name)
+    parts('.tab').forEach(el=>{
+      if(el.dataset.act===name)el.setAttribute('aria-current','page')
+      else el.removeAttribute('aria-current')
+    })
+    part('content').scrollTop=0
+  }
+  function open(name){
+    if(!hasCellular&&['createap','shareap','stopap','precheck','hotspot'].includes(name))return
+    if(name==='disconnect'){
+      const summary=connection==='wg'?'将断开 WireGuard。':'将释放家庭 DHCP 地址，断开 VXLAN 和 WireGuard 并恢复原网络。'
+      const bridgeNote=!runningHotspot?'':localRun?'将停止本次桥接使用的专用热点。':'热点将恢复系统共享，可能消耗移动流量。'
+      label('disconnect-summary',summary+'手动断开后，本次离家不再自动恢复。'+bridgeNote)
+    }
+    if(name==='apply'){
+      label('apply-description',connection==='wg'&&!hotspot?
+        '重新连接 WG 后，只有指定网段和隧道对端通过 WG。稍后应用可保留当前连接。':
+        '立即应用会重新建立 WireGuard、VXLAN 并获取 DHCP 地址。稍后应用可保留当前连接。')
+    }
+    part('message').hidden=true
+    parts('[data-sheet]').forEach(el=>el.hidden=el.dataset.sheet!==name)
+    label('drawer-title',titles[name])
+    if(name==='editor'){
+      if(!wide.matches)setRail(false)
+      form.reset()
+      selectEditor(part('vxlan-page').hidden?'wg':'vx')
+      label('editor-info',pending()?'已保存。点「应用并重连」启用更改。':connection==='wg'?'修改 WG 参数需要重连。VXLAN 参数在下次连接时生效。':hasWg()?'更改后可以立即应用或稍后重连。':'示例参数仅保存在当前预览中。')
+      label('editor-done',hasWg()?'应用':'保存配置')
+    }
+    if(!drawer.open)drawer.showModal()
+    part('sheet-'+name).scrollTop=0
+  }
+  function updateSettings(){
+    renderConnection()
+    renderLayers()
+    renderLocalAp()
+    const refused=runningHotspot&&settings.uplink==='Studio Wi-Fi'
+    const activeHotspot=runningHotspot&&!refused&&!bindingLost
+    part('local-ap-qr').disabled=!!bridgeIssue||(dedicated||localRun&&!bindingLost)&&!activeHotspot
+    const bridgeStatus=bindingLost?'已隔离 · 需要重连':refused?'已拒绝桥接 · 请使用蜂窝网络':activeHotspot?'已桥接 · wlan0':hasWg()?'未桥接':hotspot?'连接隧道后检查热点':'已关闭'
+    part('hotspot-toggle').checked=hotspot
+    label('bridge-value',bridgeStatus)
+    label('hotspot-status',bridgeStatus+(hasWg()&&hotspot!==runningHotspot?' · 重连后'+(hotspot?'启用':'关闭'):''))
+    part('hotspot-apply').hidden=!bridgeIssue&&(!hasWg()||(hotspot===runningHotspot&&!bindingLost)||(bindingLost&&!localAp&&dedicated))
+    part('hotspot-apply').dataset.act=bridgeIssue?'retryap':'apply'
+    label('hotspot-apply',bridgeIssue?'重试桥接':'应用并重连')
+    part('hotspot-empty').hidden=activeHotspot
+    part('hotspot-clients').hidden=!activeHotspot
+    part('hotspot-limit').hidden=!hotspot&&!runningHotspot
+    const enabled=part('switch-recognition').checked
+    const auto=part('switch-auto')
+    auto.disabled=!enabled
+    part('session-lock').hidden=!settings.armed
+    part('environment-test').disabled=hasWg()||settings.armed
+    label('lock-hint','已安排本次离家恢复')
+    part('live-action').hidden=!pending()
+    part('remembered-wifi').hidden=!settings.remembered
+    part('no-identity').hidden=settings.remembered
+    part('forget').hidden=!settings.remembered
+    label('remember',settings.remembered?'重新记住当前 Wi-Fi':'记住当前 Wi-Fi')
+    const collision=scene==='overlap'&&!settings.uplink
+    label('saved-match',!enabled?'识别已关闭':home?'已在家庭网络':collision?'网段重叠':'当前在外')
+    part('saved-match').className='badge '+(!enabled?'muted':home?'success':collision?'warning':'muted')
+    if(collision){
+      const saved=settings.remembered
+      label('saved-net-header',saved?'家庭 Wi-Fi':'上次 DHCP')
+      label('saved-name',saved?'Home Wi-Fi':'—')
+      label('reason-title',saved?'当前 Wi-Fi 与家中网段相同':'与上次 DHCP 网段重叠')
+      label('reason-note',saved?'Wi-Fi 名称不同，已暂停连接。':'已忘记家庭 Wi-Fi，请切换网络再连接。')
+      part('compare-open').hidden=!saved
+      part('row-name').classList.toggle('diff',saved)
+      part('row-net').classList.toggle('diff',!saved)
+    }
+    if(home){
+      label('status-title',enabled?'已在家庭网络':'识别已关闭')
+      label('primary-text',enabled?'识别详情':'设置识别')
+      label('match-state',enabled?'已匹配':'未启用')
+      label('wifi-name',settings.remembered?'Home Wi-Fi':'尚未设置')
+      label('wifi-detail',settings.remembered?'家庭网段  192.168.123.0/24':'连接家里的 Wi-Fi 后记住网络')
+      const active=enabled&&auto.checked
+      label('resume-title',settings.armed?'离家后自动恢复':active?'本次离家未安排连接':'离家自动恢复已关闭')
+      label('resume-note',settings.armed?'网络可用后重新连接隧道':active?'可安排下一次离家连接':'离家后可手动连接隧道')
+      label('resume-btn',settings.armed?'取消恢复':active?'离家时连接':'去配置')
+      part('resume-btn').dataset.act=active?'arm':'config'
+      part('primary').dataset.act=enabled?'details':'config'
+    }
+  }
+  const shadeDialog=part('notification-shade')
+  // Sample rates only while the notification preview is visible.
+  const samples=[['1.8 MB/s','96.0 KB/s'],['2.1 MB/s','112 KB/s'],['1.5 MB/s','74.2 KB/s'],['812 KB/s','42.3 KB/s']]
+  let sampleTimer
+  shadeDialog.addEventListener('close',()=>clearInterval(sampleTimer))
+  const systemBar=part('system-bar')
+  const indicator=part('tunnel-indicator')
+  const onWifi=()=>!hasCellular||settings.uplink==='Studio Wi-Fi'
+  let pullTop=null
+  function showNotification(){
+    if(!hasWg()||shadeDialog.open)return
+    if(!wide.matches)setRail(false)
+    shadeDialog.showModal()
+    if(connection==='full'&&!matchMedia('(prefers-reduced-motion: reduce)').matches){
+      let i=0
+      sampleTimer=setInterval(()=>{
+        const [down,up]=samples[++i%samples.length]
+        label('rate-down','↓ 下载 '+down)
+        label('rate-up','↑ 上传 '+up)
+      },1000)
+    }
+  }
+  systemBar.addEventListener('click',showNotification)
+  systemBar.addEventListener('pointerdown',e=>{
+    if(!hasWg())return
+    pullTop=e.clientY
+    systemBar.setPointerCapture(e.pointerId)
+  })
+  systemBar.addEventListener('pointercancel',()=>{pullTop=null})
+  systemBar.addEventListener('pointermove',e=>{
+    if(pullTop!==null&&e.clientY-pullTop>24){pullTop=null;showNotification()}
+  })
+  systemBar.addEventListener('pointerup',()=>{pullTop=null})
+  shadeDialog.addEventListener('click',e=>{
+    if(e.target===shadeDialog&&e.clientY>shadeDialog.getBoundingClientRect().bottom)shadeDialog.close()
+  })
+  part('notification-close').onclick=()=>shadeDialog.close()
+  part('notification-open').onclick=()=>{shadeDialog.close();navigate('dashboard')}
+  part('notification-stop').onclick=()=>{shadeDialog.close();changeConnection('stop')}
+  function renderNotification(){
+    const full=connection==='full'
+    indicator.hidden=!hasWg()
+    indicator.setAttribute('aria-label',full?'查看隧道网速通知':'查看 WireGuard 连接通知')
+    indicator.title=indicator.getAttribute('aria-label')
+    part('icon-full').hidden=!full
+    part('icon-wg').hidden=full
+    part('notification-app').querySelector('.tile').replaceChildren(part(full?'icon-full':'icon-wg').firstElementChild.cloneNode(true))
+    label('notification-title',full?'Droid LAN · 隧道已连接':'Droid LAN')
+    part('notification-speed').hidden=!full
+    label('notification-address',full?'隧道地址　'+part('lease-detail').textContent:'WG 已连接，当前网络直连')
+  }
+  function renderConnection(){
+    const wg=hasWg()
+    const full=connection==='full'
+    part('layer-actions').hidden=!canConnect()
+    if(!canConnect())return
+    part('toggle-wg').disabled=false
+    part('toggle-vxlan').disabled=!wg||runningHotspot
+    label('toggle-wg',wg?'断开 WG':'连接 WG')
+    label('toggle-vxlan',full?'断开 VXLAN':'连接 VXLAN')
+
+    document.body.classList.toggle('offline',!wg)
+    document.body.classList.toggle('wg-only',connection==='wg')
+    label('transport-name',full?'WireGuard + VXLAN':wg?'WireGuard':'隧道未连接')
+    label('status-title',full?'隧道已连接':wg?'WG 已连接':'未连接')
+    const current=wg?runningTunnel:savedTunnel()
+    label('status-ip',full?'192.168.123.86':'当前网络直连')
+    label('primary-text',full?'断开连接':'连接家庭网络')
+    part('primary').dataset.act=full?'disconnect':'start'
+    for(const k of ['wg','vx','lease']){
+      const ready=k==='wg'?wg:full
+      const el=part(k+'-status')
+      el.textContent=ready?({wg:'已握手',vx:'转发中',lease:'已分配'})[k]:'待连接'
+      el.className='badge '+(ready?'success':'muted')
+    }
+    label('wg-detail',current.local)
+    const vx=full?runningTunnel:savedTunnel()
+    label('vx-detail','VNI '+vx.vni+'  ·  UDP '+vx.port)
+    label('lease-detail',full?'192.168.123.86/24':'连接后获取家庭 IP 地址')
+    part('lease-values').hidden=!full
+    part('scope-status').hidden=!full||!onWifi()
+    renderNotification()
+    part('bridge-label').hidden=!runningHotspot
+    part('bridge-value').hidden=!runningHotspot
+    const notes={
+      full:onWifi()?'普通 DNS 查询由家庭 DNS 解析。系统私人 DNS 和应用内加密 DNS 可能另走其他服务。':'除隧道入口等必要流量外，全部 IPv4 经家庭网关上网。普通 DNS 使用家庭 DHCP 下发的地址。',
+      wg:'仅连接路由器。上网和 DNS 仍使用当前网络。连接 VXLAN 后将获取家庭地址。',
+      off:'可直接连接家庭网络。分步连接时，先连接 WG，再连接 VXLAN。'
+    }
+    label('connection-note',runningHotspot?'热点桥接需要完整隧道。请先停止桥接，再单独断开 VXLAN。':notes[connection])
+  }
+  function tunnel(next,apply=false){
+    const full=next==='full'
+    // Keep the active WG parameters when releasing just the VXLAN lease.
+    if(!hasWg()||apply||full)runningTunnel=savedTunnel()
+    installed=next==='wg'?ranges.slice():[]
+    connection=next
+    if(!full)settings.armed=false
+    if(localRun&&!bindingLost&&(!full||!dedicated)){localAp=false;localName.value='';localKey.value=''}
+    if(!full&&dedicated)dedicated=hotspot=false
+    runningHotspot=full&&apply&&hotspot
+    localRun=runningHotspot&&dedicated
+    bindingLost=localRun&&!localAp
+    label('time-value',full?'00:00:01':'—')
+    label('rx-value',full?'8.6 KB':'—')
+    label('tx-value',full?'2.3 KB':'—')
+    updateSettings()
+  }
+  function changeConnection(action){
+    if(!canConnect())return
+    if(action==='toggle-vxlan'&&(!hasWg()||runningHotspot))return
+    if(action==='toggle-wg'&&hasWg()){open('disconnect');return}
+    if(action==='stop')drawer.close()
+    let next='full'
+    if(action==='stop')next='off'
+    else if(action==='toggle-wg')next='wg'
+    else if(action==='toggle-vxlan'&&connection==='full')next='wg'
+    if(next==='full'&&hasWg()&&tunnelChanged()){open('apply');return}
+    const previous=connection
+    tunnel(next)
+    if(next==='full'){
+      if(previous==='off')eventLine('WireGuard 握手成功')
+      if(onWifi())eventLine('已接管链路本地 DNS · 使用家庭 DHCP 上游')
+      eventLine('VXLAN 已就绪，DHCP 分配了 192.168.123.86/24')
+    }
+    if(previous==='full'&&next!=='full'&&onWifi())eventLine('已清除链路本地 DNS')
+    if(next==='wg')eventLine(previous==='full'?'已断开 VXLAN，保留 WG，恢复当前网络':'WG 已连接，继续使用当前网络')
+    if(next==='off')eventLine('已断开连接')
+  }
+  function newNetwork(key){
+    drawer.close()
+    settings.uplink=key==='cell'?'5G 移动网络':'Studio Wi-Fi'
+    if(key==='cell')one('.signals .i').style.display='none'
+    document.body.dataset.scene='away'
+    const alt=one('#available').content.cloneNode(true)
+    const art=alt.firstElementChild
+    part('status-illustration').replaceWith(art.firstElementChild)
+    art.remove()
+    for(const id of ['overlap-reason','comparison','solutions'])part(id).hidden=true
+    part('dashboard').append(alt)
+    part('primary').querySelector('svg').replaceWith(one('#power-icon').content.firstElementChild.cloneNode(true))
+    eventLine('已切换至 '+settings.uplink+'，网段冲突解除')
+    tunnel('off')
+    navigate('dashboard')
+  }
+  function remember(){
+    if(home){open('remember');return}
+    part('switch-recognition').checked=settings.remembered
+    updateSettings()
+    notify('请先连接家中的 Wi-Fi 再记录')
+  }
+  function updateIdentity(save){
+    drawer.close()
+    settings.remembered=save
+    part('switch-recognition').checked=save
+    if(!save){part('switch-auto').checked=false;settings.armed=false}
+    updateSettings()
+    const text=save?'已记住 Home Wi-Fi 并启用识别':'已忘记家庭 Wi-Fi'
+    eventLine(text)
+    notify(text)
+  }
+  document.addEventListener('click',e=>{
+    const b=e.target.closest('[data-act]')
+    if(!b||b.disabled)return
+    const act=b.dataset.act
+    if(act==='new-route'){editNetwork(-1);return}
+    if(act==='edit-wg'||act==='edit-vx'){open('editor');selectEditor(act.slice(5));return}
+    if(act==='select-wg'||act==='select-vx'){selectEditor(act.slice(7));return}
+    if(act==='toggle-vxlan'&&b===part('vx-power')&&!hasWg()){changeConnection('start');return}
+    if(['dashboard','wireguard','vxlan','config','bridge','logs'].includes(act)){navigate(act);return}
+    if(['start','stop','toggle-wg','toggle-vxlan'].includes(act)){changeConnection(act);return}
+    if(act==='createap'||act==='forgetap'){
+      if(act==='forgetap')rememberedAp=null
+      localName.value=rememberedAp?.name??localName.defaultValue
+      localKey.value=rememberedAp?.key??localKey.defaultValue
+      part('local-ap-band').selectedIndex=rememberedAp?.band??0
+      autoBridge.checked=rememberedAp?.bridge??true
+      bridgeHint()
+      part('local-ap-forget').hidden=!rememberedAp
+      part('local-ap-show').checked=false;localKey.type='password'
+      if(act==='forgetap')return
+    }
+    if(act==='startap'||act==='saveap'||act==='endap'){
+      if(act!=='endap'&&(!localName.value.trim()||new TextEncoder().encode(localName.value).length>32||!/^[ -~]{8,63}$/.test(localKey.value))){
+        notify('名称最多 32 字节，密码需要 8–63 个可打印 ASCII 字符。',drawer);return
+      }
+      if(act!=='endap')rememberedAp={name:localName.value,key:localKey.value,band:part('local-ap-band').selectedIndex,
+        bridge:autoBridge.checked}
+      if(act==='saveap'){drawer.close();notify('专用热点配置已保存');return}
+      localAp=act==='startap'
+      drawer.close()
+      bridgeIssue=''
+      if(!localAp){
+        localName.value=''
+        localKey.value=''
+        if(dedicated||localRun)dedicated=hotspot=runningHotspot=localRun=bindingLost=false
+      }else if(autoBridge.checked){bridgeDedicated();return}
+      else if(dedicated){dedicated=hotspot=false}
+      updateSettings();return
+    }
+    if(act==='retryap'){bridgeDedicated();return}
+    if(act==='precheck'||(act==='allow-hotspot'&&bridgeBlock())){
+      label('precheck-status',bridgeBlock()||(localAp?'已匹配本次 Root 专用热点。连接时仍需核实蜂窝出口与双向隔离。':'未发现预检阻塞项，接入时还需检查隔离能力。'))
+      open('precheck')
+      return
+    }
+    if(act==='allow-hotspot'){drawer.close();saveHotspot(true);return}
+    if(act==='defer'){drawer.close();notify('已保存，当前连接保持不变');return}
+    if(act==='reconnect'&&hotspot&&bridgeBlock()){
+      label('precheck-status',bridgeBlock());open('precheck');return
+    }
+    if(act==='reconnect'){
+      drawer.close()
+      const next=hotspot?'full':connection
+      tunnel(next,true)
+      if(next==='full'&&onWifi())eventLine('已接管链路本地 DNS · 使用家庭 DHCP 上游')
+      eventLine(next==='full'?'已应用隧道配置，重新获取 DHCP 地址':'已应用隧道配置，重新连接 WG')
+      notify('已应用并重新连接')
+      return
+    }
+    if(act==='remember'){remember();return}
+    if(titles[act]){open(act);return}
+    if(act==='close'){drawer.close();return}
+    if(act==='arm'){
+      settings.armed=!settings.armed
+      updateSettings()
+      const text=settings.armed?'已安排离家恢复':'已取消本次恢复'
+      eventLine(text)
+      if(part('dashboard').hidden)notify(text)
+    }
+    if(act==='forget-wifi'||act==='save-wifi')updateIdentity(act==='save-wifi')
+    if(act==='check'){
+      b.disabled=true
+      label('primary-text','正在检测')
+      setTimeout(()=>{
+        b.disabled=false
+        if(settings.uplink)return
+        label('primary-text','重新检测')
+        eventLine('重新检测完成，Wi-Fi 名称仍不匹配')
+        notify('仍有网段冲突，请切换网络')
+      },650)
+    }
+    if(act==='cell'||act==='other')newNetwork(act)
+    if(act==='clear-now'){
+      drawer.close()
+      part('event-list').replaceChildren()
+      part('empty-log').hidden=false
+    }
+  })
+  part('hotspot-toggle').addEventListener('change',e=>{
+    e.target.checked=hotspot
+    if(hotspot)saveHotspot(false)
+    else if(localAp)bridgeDedicated()
+    else open('hotspot')
+  })
+  part('configuration').addEventListener('change',e=>{
+    const el=e.target
+    if(el===part('switch-recognition')){
+      if(!settings.remembered){
+        el.checked=false
+        remember()
+        return
+      }
+      if(!el.checked){part('switch-auto').checked=false;settings.armed=false}
+    }
+    if(el===part('switch-auto')&&!el.checked)settings.armed=false
+    updateSettings()
+  })
+  form.addEventListener('submit',e=>{
+    e.preventDefault()
+    for(const input of form.querySelectorAll('input'))input.defaultValue=input.value
+    label('profile-address',form.elements.local.value)
+    label('profile-wg',form.elements.peer.value)
+    label('profile-vni',form.elements.vni.value)
+    updateSettings()
+    if(pending()){open('apply');return}
+    drawer.close()
+    notify('已保存示例配置')
+  })
+  drawer.addEventListener('click',e=>{
+    if(e.target===drawer&&e.clientY<drawer.getBoundingClientRect().top)drawer.close()
+  })
+  updateSettings()
+  navigate('wireguard')
+})()
+</script>
+</body>
+</html>

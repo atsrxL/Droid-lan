@@ -133,7 +133,7 @@ final class Dashboard {
             mode="隧道未连接";status="网段重叠";detail=watch.network;label="重新检测";icon="refresh";
         }else if(wgOnly()){
             start=0xff267477;end=0xff174c69;image=R.drawable.scene_away;
-            mode="WireGuard";status="WG 已连接";detail="当前网络直连";
+            mode="WireGuard";status="WG 已连接";detail=effective(p).wgRoutes.isEmpty()?"当前网络直连":effective(p).wgRoutes.split(",").length+" 个网段走 WG";
             label="连接家庭网络";icon=null;
         }else if(up){
             start=0xff3b40b3;end=0xff15275e;fg=0xff203881;image=R.drawable.scene_away;
@@ -248,7 +248,7 @@ final class Dashboard {
         row.addView(button);
     }
     private void waitingCard(){
-        strip("history","离家恢复已安排","网络可用后会自动恢复隧道连接。",false);
+        strip("history",recoveringWG?"后台保持在线":"离家恢复已安排",recoveringWG?"网络可用后自动重试 WireGuard。":"网络可用后会自动恢复隧道连接。",false);
     }
     private void metrics(){
         LinearLayout stats=a.row();stats.setBackground(a.bg(ui.surface,22,ui.stroke));a.pad(stats,2,shortScreen?4:10);
@@ -296,7 +296,7 @@ final class Dashboard {
             }
         };
         boolean ready=up||changingLayer&&phase.contains("DHCP");
-        Profile running=wgOnly()?p:effective(p);
+        Profile running=effective(p),vx=wgOnly()?p:running;
         String lease=watch.address;
         int slash=watch.network.indexOf('/');
         if(slash>=0)lease+=watch.network.substring(slash);
@@ -312,7 +312,7 @@ final class Dashboard {
             TextView name=a.text(names[i],tablet?17:16,ui.ink,true);
             a.fit(name,12,tablet?17:16);a.add(desc,name,FULL,tablet?24:21);a.gap(desc,2);
             String info=i==0?(home?"使用本地 Wi-Fi":running.validWG()?running.v[3]:"填写隧道配置"):
-                    i==1?(home?"无需建立二层隧道":"VNI "+running.v[5]+"  ·  UDP "+running.v[6]):
+                    i==1?(home?"无需建立二层隧道":"VNI "+vx.v[5]+"  ·  UDP "+vx.v[6]):
                     home?lease:up?address:"连接后获取家庭 IP 地址";
             int font=tablet?14:narrow?11:a.sw<=410?12:13;
             TextView value=a.text(info,font,ui.sub,false);
@@ -327,6 +327,8 @@ final class Dashboard {
             TextView badge=a.text(state,tablet?14:narrow?11:12,done?ui.positive:ui.sub,true);
             a.pad(badge,tablet?11:narrow?6:a.sw<=410?8:10,6);
             badge.setBackground(a.bg(done?ui.mint:ui.tint,9,0));stage.addView(badge);
+            int target=i==0?WG_PAGE:VX_PAGE;
+            a.click(stage,()->a.navigate(target));
             steps.addView(stage,a.lp(FULL,AUTO,1));
         }
         box.addView(steps,a.lp(FULL,AUTO,1));

@@ -39,7 +39,7 @@ public final class CanvasUiTest {
         byte[] key=new byte[32];key[0]=55;p.v[1]=Profile.b64(key);
         p.v[3]="10.20.20.210";p.v[4]="10.20.20.1";p.v[5]="210";
         p.home=new HomeNetwork("Home Wi-Fi","192.168.123.0/24");
-        p.homeEnabled=true;p.resumeAway=true;p.save();
+        p.homeEnabled=true;p.resumeAway=true;p.keepWG=true;p.wgRoutes="10.60.0.0/16,172.18.8.0/24";p.save();
         return p;
     }
     @After public void end(){
@@ -84,6 +84,9 @@ public final class CanvasUiTest {
             picture(a.getWindow(),size+"-wg");
             labelFits(a,"断开 WG");labelFits(a,"连接 VXLAN");
             assertTrue(view(a,"连接 VXLAN").isEnabled());
+            a.show(MainActivity.WG_PAGE);picture(a.getWindow(),size+"-wg-page");
+            labelFits(a,"后台保持在线");view(a,"＋ 添加 IP 网段");
+            a.show(0);
             address="192.168.123.210/24";subnet="192.168.123.0/24";since=SystemClock.elapsedRealtime()-2538000;
             lease=new LeaseInfo(new String[]{"LEASE",address,subnet,"192.168.123.254","198.18.0.2,192.168.123.2","255.255.255.0"});
             phase="已连接 · "+address;ipv6="limited";
@@ -97,6 +100,8 @@ public final class CanvasUiTest {
             assertEquals(2,servers.getLineCount());
             ((ScrollView)view(a,ScrollView.class)).fullScroll(View.FOCUS_DOWN);
             picture(a.getWindow(),size+"-lease");
+            a.show(MainActivity.VX_PAGE);picture(a.getWindow(),size+"-vx-page");
+            labelFits(a,"DHCP 租约");view(a,"192.168.123.254");
             a.show(3);picture(a.getWindow(),size+"-live");
             assertFalse(view(a,"环境检测").isEnabled());
             view(a,"家庭网络识别");view(a,"检查更新");

@@ -146,6 +146,50 @@ public final class LiveSettingsTest {
         assertTrue(view(a,"连接 WG").isEnabled());assertFalse(view(a,"连接 VXLAN").isEnabled());
         assertNull(tunnelNotification());
     }
+    @Test public void separatePagesSaveAndRestoreNetworks()throws Exception{
+        prepare(22);
+        tap(a,"WireGuard");tap(a,"后台保持 WireGuard 在线");
+        tap(a,"＋ 添加 IP 网段");
+        View dialog=ShadowAlertDialog.getLatestAlertDialog().getWindow().getDecorView();
+        EditText ip=(EditText)find(dialog,EditText.class);
+        ip.setText("0.0.0.0/0");sheet("保存网段");assertTrue(hasSheet("保存网段"));
+        ip.setText("10.60.0.0/16");sheet("保存网段");
+        assertTrue(new Profile(a).keepWG);assertEquals("10.60.0.0/16",new Profile(a).wgRoutes);
+        press("连接",WG_START);waitFor(TunnelService::wgOnly);
+        assertTrue(logs().contains("wg ranges 10.60.0.0/16"));
+        tap(a,"VXLAN + DHCP");press("连接",VX_START);waitFor(this::connected);
+        a.refresh();view(a,"192.168.123.254");view(a,"DHCP 租约");
+        tap(a,"WireGuard");tap(a,"＋ 添加 IP 网段");
+        dialog=ShadowAlertDialog.getLatestAlertDialog().getWindow().getDecorView();
+        ((EditText)find(dialog,EditText.class)).setText("172.16.1.3");sheet("保存网段");
+        assertFalse(transportChanged(a,new Profile(a)));
+        tap(a,"VXLAN + DHCP");press("断开",VX_STOP);waitFor(TunnelService::wgOnly);
+        assertTrue(logs().contains("restored WG 10.60.0.0/16,172.16.1.3/32"));
+        assertFalse(transportChanged(a,new Profile(a)));
+        tap(a,"WireGuard");tap(a,"移除 172.16.1.3/32");sheet("移除");
+        assertTrue(transportChanged(a,new Profile(a)));
+        tap(a,"VXLAN + DHCP");press("连接",VX_START);waitFor(this::connected);
+        tap(a,"WireGuard");tap(a,"移除 10.60.0.0/16");sheet("移除");
+        call(VX_STOP);waitFor(TunnelService::wgOnly);
+        assertTrue(logs().contains("restored WG -"));assertEquals("",effective(p).wgRoutes);
+        call(STOP);waitFor(()->!busy);
+    }
+    @Test public void keepOnlineRetriesOnlyStandaloneAndHonoursStop()throws Exception{
+        prepare(22);p.saveWGOptions(true,"");hold("timeout");
+        call(WG_START);waitFor(TunnelService::wgOnly);
+        HomeWatch.get(a).internet=true;release("timeout");waitFor(()->recoveringWG&&waiting);
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(4));
+        waitFor(TunnelService::wgOnly);
+        assertEquals(2,logs().split("fixture ",-1).length-1);
+        call(STOP);waitFor(()->!busy);
+        hold("timeout");call(WG_START);waitFor(TunnelService::wgOnly);
+        release("timeout");waitFor(()->recoveringWG&&waiting);
+        call(STOP);shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMinutes(2));
+        assertFalse(busy||recoveringWG||wgReady);
+        hold("timeout");call(START);waitFor(()->wgReady);
+        release("timeout");waitFor(()->!busy);
+        assertFalse(recoveringWG);
+    }
     @Test public void manualLayersWaitForAcknowledgementsAndReuseWireGuard()throws Exception{
         prepare(22);expectStart(true);
         press("连接 WG",WG_START);awaitWG();

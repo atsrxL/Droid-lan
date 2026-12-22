@@ -2,12 +2,14 @@
   "version": 1,
   "title": "Droid LAN · 家庭网络识别",
   "kind": "prototype",
-  "description": "可查看家庭 Wi-Fi 识别与离家恢复，处理网段重叠，演示一键连接或分步连接 WG、VXLAN。离家画板展示 DHCP 租约，具备蜂窝能力的设备提供热点桥接入口。",
+  "description": "0.11.0 实验版 · 分开操作 WireGuard 与 VXLAN + DHCP。体验后台保持、添加指定网段、家庭租约接管和断开 VXLAN 后恢复网段。保留到家、离家与冲突场景。所有数据均为离线示例。",
   "artboards": [
     {
       "id": "home",
       "title": "01　到家 · Wi-Fi 直连",
       "file": "home.html",
+      "x": 0,
+      "y": 0,
       "width": 430,
       "height": 932,
       "group": "家庭网络识别"
@@ -16,6 +18,8 @@
       "id": "away",
       "title": "02　离家 · 隧道已连接",
       "file": "away.html",
+      "x": 840,
+      "y": 0,
       "width": 430,
       "height": 932,
       "group": "家庭网络识别"
@@ -24,9 +28,31 @@
       "id": "overlap",
       "title": "03　异地 · 网段重叠",
       "file": "overlap.html",
+      "x": 1680,
+      "y": 0,
       "width": 430,
       "height": 932,
       "group": "家庭网络识别"
+    },
+    {
+      "id": "tablet-wg",
+      "title": "04　Y700 · WireGuard",
+      "file": "tablet-wg.html",
+      "x": 0,
+      "y": 1130,
+      "width": 834,
+      "height": 1194,
+      "group": "Wi-Fi 平板 · 分步连接"
+    },
+    {
+      "id": "tablet",
+      "title": "05　Y700 · VXLAN + DHCP",
+      "file": "tablet.html",
+      "x": 1276,
+      "y": 1130,
+      "width": 834,
+      "height": 1194,
+      "group": "Wi-Fi 平板 · 分步连接"
     }
   ],
   "tweaks": [

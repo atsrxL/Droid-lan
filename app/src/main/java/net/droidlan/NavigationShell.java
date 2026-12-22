@@ -62,9 +62,9 @@ final class NavigationShell extends FrameLayout {
         toggle=item("收起侧栏","open",-1,()->setOpen(!open,true));
         arrow=(Artwork)((FrameLayout)toggle.getChildAt(0)).getChildAt(0);
         a.gap(rail,top+9);
-        String[] names={"连接","配置","热点桥接","日志"};
-        String[] images={"home","settings","hotspot","logs"};
-        int[] tabs={0,3,HOTSPOT,2};
+        String[] names={"连接","WireGuard","VXLAN + DHCP","配置","热点桥接","日志"};
+        String[] images={"home","wg-layer","vx","settings","hotspot","logs"};
+        int[] tabs={0,WG_PAGE,VX_PAGE,3,HOTSPOT,2};
         for(int i=0;i<tabs.length;i++){
             final int dest=tabs[i];
             if(dest==HOTSPOT&&!Profile.hasCellular(a))continue;
@@ -127,7 +127,7 @@ final class NavigationShell extends FrameLayout {
         FrameLayout tile=new FrameLayout(a);
         tile.addView(a.icon(icon,color),new LayoutParams(a.dp(23),a.dp(23),Gravity.CENTER));
         a.add(control,tile,touch,touch);
-        TextView label=a.text(name,dest<0?14:15,color,selected);
+        TextView label=a.text(name,dest<0||dest==VX_PAGE?14:15,color,selected);
         label.setSingleLine();a.pad(label,9,0);labels.add(label);
         control.addView(label,a.lp(0,touch,1));
         a.click(control,listener);a.add(rail,control,FULL,touch);
