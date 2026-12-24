@@ -124,12 +124,13 @@ public final class LiveSettingsTest {
         dataHardware(false);
         prepare(22);expectStart(false);
         assertNull(find(a.getWindow().getDecorView(),"热点桥接"));
-        assertFalse(view(a,"连接 VXLAN").isEnabled());
+        assertFalse(view(a,"连接 WG").isEnabled()==false);
+        assertTrue(view(a,"完整隧道").isEnabled());
         hold("handshake");hold("lease");
         press("连接家庭网络",START);
         waitFor(()->phase.contains("正在建立 WireGuard"));
         assertFalse(wgReady);assertSame(LeaseInfo.EMPTY,lease);
-        a.refresh();assertFalse(view(a,"连接 VXLAN").isEnabled());
+        a.refresh();assertFalse(view(a,"完整隧道").isEnabled());
         call(VX_START);
         release("handshake");
         waitFor(()->wgReady&&phase.contains("正在获取 DHCP 地址"));
@@ -143,7 +144,7 @@ public final class LiveSettingsTest {
         view(a,"断开连接").performClick();sheet("断开连接");deliver(STOP);
         waitFor(()->!busy);a.refresh();
         assertFalse(wgReady||changingLayer);assertSame(LeaseInfo.EMPTY,lease);
-        assertTrue(view(a,"连接 WG").isEnabled());assertFalse(view(a,"连接 VXLAN").isEnabled());
+        assertTrue(view(a,"连接 WG").isEnabled());assertTrue(view(a,"完整隧道").isEnabled());
         assertNull(tunnelNotification());
     }
     @Test public void separatePagesSaveAndRestoreNetworks()throws Exception{

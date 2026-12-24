@@ -148,14 +148,14 @@ func evidence(dump, setting, override string) diagnosis {
 			d.Radio = "共享热点"
 		}
 		m := current.FindAllStringSubmatch(dump, -1)
-		if len(m) == 1 {
+		if len(m) == 1 && single(upstreamLine, dump) != "" {
 			d.Uplink = "蜂窝接口"
 			for _, v := range strings.Split(m[0][1], ",") {
 				if !cell.MatchString(strings.TrimSpace(v)) {
 					d.Uplink = "含非蜂窝或未知接口"
 				}
 			}
-		} else if strings.Contains(dump, "Current upstream interface(s): null") {
+		} else if noSharedUpstream(dump) {
 			d.Uplink = "当前无共享上行"
 		}
 	}

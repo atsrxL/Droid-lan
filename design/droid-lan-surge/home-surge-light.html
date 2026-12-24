@@ -1,0 +1,570 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>01A 经典 Surge 浅色 · Droid LAN</title>
+<link rel="stylesheet" href="surge.css">
+<link rel="stylesheet" href="tweaks.css">
+<style>
+  .bridge-demo-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+  .lock-ic {
+    width: 11px;
+    height: 11px;
+    opacity: 0.78;
+  }
+  .lease-alert {
+    margin: 0 14px 12px;
+    padding: 8px 10px;
+    border-radius: 9px;
+    background: var(--warn-bg);
+    color: var(--warn-ink);
+    font-size: 11.5px;
+    line-height: 1.4;
+    display: flex;
+    align-items: flex-start;
+    gap: 7px;
+  }
+  .confirm-msg {
+    font-size: 13px;
+    color: var(--sub);
+    line-height: 1.5;
+    margin: 2px 0 0;
+  }
+</style>
+</head>
+<body>
+<div class="app" data-dc-id="app-shell">
+  <!-- Status bar -->
+  <div class="statusbar" data-dc-id="status-bar">
+    <span class="num">14:10</span>
+    <div class="statusbar-right">
+      <span class="vpn-pill" id="sb-vpn">LAN</span>
+      <svg width="15" height="11" viewBox="0 0 15 11" fill="currentColor"><rect x="0" y="7" width="2.5" height="4" rx="0.8"/><rect x="4" y="5" width="2.5" height="6" rx="0.8"/><rect x="8" y="2.5" width="2.5" height="8.5" rx="0.8"/><rect x="12" y="0" width="2.5" height="11" rx="0.8"/></svg>
+      <svg width="22" height="11" viewBox="0 0 22 11" fill="none"><rect x="0.7" y="0.7" width="18.2" height="9.6" rx="2.5" stroke="currentColor" stroke-width="1.2"/><rect x="2.5" y="2.5" width="13.5" height="6" rx="1.2" fill="currentColor"/><path d="M20.2 3.8v3.4" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
+    </div>
+  </div>
+
+  <!-- Surge Top Navigation Bar -->
+  <header class="topbar" data-dc-id="top-bar">
+    <div class="topbar-title-wrap">
+      <h1 class="topbar-title" data-dc-id="app-title">Droid LAN</h1>
+    </div>
+    <div class="topbar-actions">
+      <button class="profile-chip" id="btn-profile" data-dc-id="profile-switcher" title="切换配置">
+        <i class="dot" id="profile-dot"></i>
+        <span id="profile-name">家庭网络</span>
+        <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6l4 4 4-4"/></svg>
+      </button>
+      <button class="icon-btn" id="btn-theme" data-dc-id="theme-toggle" title="切换外观（自动 / 浅色 / 深色）" aria-label="切换外观">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>
+      </button>
+    </div>
+  </header>
+
+  <!-- Main Scroll Body -->
+  <main class="scroll" data-dc-id="dashboard-scroll">
+    <!-- Master Status & Surge Segmented Mode Card -->
+    <section class="master-card" data-dc-id="master-card">
+      <div class="master-top">
+        <div class="master-info">
+          <div class="status-eyebrow" data-dc-id="status-eyebrow">
+            <span class="pulse-dot" id="status-dot"></span>
+            <span id="mode-label">WireGuard + VXLAN · dltap0</span>
+          </div>
+          <h2 class="master-title" id="status-title" data-dc-id="status-title">隧道已连接</h2>
+          <div class="master-sub">
+            <span class="mono" id="status-ip" data-dc-id="status-ip">192.168.10.42</span>
+            <span>·</span>
+            <span class="mono" id="status-endpoint">home.example.com:51820</span>
+          </div>
+        </div>
+        <button class="btn-pill danger-soft" id="btn-master" data-dc-id="master-action-btn">断开</button>
+      </div>
+
+      <!-- Signature Surge 3-way Mode Segmented Selector -->
+      <div class="seg-wrap" role="tablist" aria-label="隧道模式" data-dc-id="mode-segmented">
+        <button class="seg-btn" id="seg-off" data-mode="off" data-dc-id="mode-off">断开直连</button>
+        <button class="seg-btn" id="seg-wg" data-mode="wg" data-dc-id="mode-wg">
+          <svg class="lock-ic" id="wg-lock" hidden viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><rect x="3" y="7" width="10" height="7" rx="1.8"/><path d="M5.5 7V5a2.5 2.5 0 015 0v2"/></svg>
+          <span>仅 WireGuard</span>
+        </button>
+        <button class="seg-btn is-active" id="seg-full" data-mode="full" data-dc-id="mode-full">完整隧道</button>
+      </div>
+
+      <!-- Conditional Constraint Banner (e.g. pending apply / hotspot bridge lock) -->
+      <div class="banner info" id="pending-banner" hidden data-dc-id="pending-apply-banner">
+        <span class="banner-text" id="pending-text">配置已修改，重连后生效</span>
+        <button class="banner-cta" id="btn-apply-now" data-dc-id="apply-reconnect-btn">应用并重连</button>
+      </div>
+    </section>
+
+    <!-- Live Throughput Sparkline Card (obeys --sparkline-display tweak) -->
+    <section class="card card-pad spark-module" data-dc-id="sparkline-card">
+      <div class="spark-head">
+        <span class="sec-label" style="padding:0">实时隧道速率</span>
+        <div class="speed-pair mono" data-dc-id="live-speed">
+          <span class="speed-item"><span class="arrow-dn">↓</span><span id="spd-dn">2.8 MB/s</span></span>
+          <span class="speed-item"><span class="arrow-up">↑</span><span id="spd-up">418 KB/s</span></span>
+        </div>
+      </div>
+      <svg class="spark-svg" id="spark-svg" viewBox="0 0 330 52" preserveAspectRatio="none" data-dc-id="sparkline-chart">
+        <defs>
+          <linearGradient id="g-dn" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stop-color="var(--active)" stop-opacity="0.28"/>
+            <stop offset="100%" stop-color="var(--active)" stop-opacity="0.01"/>
+          </linearGradient>
+          <linearGradient id="g-up" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stop-color="var(--accent)" stop-opacity="0.22"/>
+            <stop offset="100%" stop-color="var(--accent)" stop-opacity="0"/>
+          </linearGradient>
+        </defs>
+        <line x1="0" y1="13" x2="330" y2="13" stroke="var(--sep)" stroke-dasharray="2 3"/>
+        <line x1="0" y1="32" x2="330" y2="32" stroke="var(--sep)" stroke-dasharray="2 3"/>
+        <path id="area-dn" d="M0,42 L22,36 L44,38 L66,24 L88,28 L110,16 L132,20 L154,12 L176,18 L198,25 L220,14 L242,10 L264,19 L286,15 L308,11 L330,17 L330,52 L0,52 Z" fill="url(#g-dn)"/>
+        <path id="line-dn" d="M0,42 L22,36 L44,38 L66,24 L88,28 L110,16 L132,20 L154,12 L176,18 L198,25 L220,14 L242,10 L264,19 L286,15 L308,11 L330,17" fill="none" stroke="var(--active)" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+        <path id="area-up" d="M0,48 L22,45 L44,46 L66,40 L88,42 L110,36 L132,39 L154,34 L176,38 L198,41 L220,35 L242,33 L264,37 L286,36 L308,32 L330,35 L330,52 L0,52 Z" fill="url(#g-up)"/>
+        <path id="line-up" d="M0,48 L22,45 L44,46 L66,40 L88,42 L110,36 L132,39 L154,34 L176,38 L198,41 L220,35 L242,33 L264,37 L286,36 L308,32 L330,35" fill="none" stroke="var(--accent)" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+      </svg>
+      <div class="metric-strip" data-dc-id="session-metrics">
+        <div class="metric-cell">
+          <span class="k">连接时长</span>
+          <span class="v mono" id="m-time">01:24:18</span>
+        </div>
+        <div class="metric-cell">
+          <span class="k">累计接收</span>
+          <span class="v mono" id="m-rx">412.6 MB</span>
+        </div>
+        <div class="metric-cell">
+          <span class="k">累计发送</span>
+          <span class="v mono" id="m-tx">58.4 MB</span>
+        </div>
+      </div>
+    </section>
+
+    <!-- Tunnel Path Grouped List -->
+    <div class="sec-head" data-dc-id="sec-tunnel-path">
+      <span class="sec-label">连接路径</span>
+      <button class="sec-link" id="btn-edit-cfg" data-dc-id="edit-config-link">
+        <span>编辑配置</span>
+        <svg width="11" height="11" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3l5 5-5 5"/></svg>
+      </button>
+    </div>
+    <section class="card" data-dc-id="tunnel-stack-card">
+      <button class="list-row clickable" id="row-wg" data-dc-id="path-row-wg">
+        <span class="icon-badge teal">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
+        </span>
+        <div class="row-main">
+          <div class="row-title">WireGuard</div>
+          <div class="row-sub mono" id="sub-wg">10.10.0.2 → 10.10.0.1 · dlwg0</div>
+        </div>
+        <div class="row-right">
+          <span class="badge ok" id="badge-wg">已握手</span>
+          <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3l5 5-5 5"/></svg>
+        </div>
+      </button>
+
+      <button class="list-row clickable" id="row-vx" data-dc-id="path-row-vxlan">
+        <span class="icon-badge indigo">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><polygon points="12 2 2 7 12 12 22 7 12 2"/><polyline points="2 17 12 22 22 17"/><polyline points="2 12 12 17 22 12"/></svg>
+        </span>
+        <div class="row-main">
+          <div class="row-title">VXLAN 二层隧道</div>
+          <div class="row-sub mono" id="sub-vx">VNI 100 · UDP 4789 · MTU 1360</div>
+        </div>
+        <div class="row-right">
+          <span class="badge ok" id="badge-vx">转发中</span>
+          <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3l5 5-5 5"/></svg>
+        </div>
+      </button>
+
+      <button class="list-row clickable" id="row-dhcp" data-dc-id="path-row-dhcp">
+        <span class="icon-badge blue">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="6" width="20" height="12" rx="2"/><circle cx="7" cy="12" r="1.2" fill="currentColor"/><path d="M12 12h6"/></svg>
+        </span>
+        <div class="row-main">
+          <div class="row-title">家庭 DHCP 租约</div>
+          <div class="row-sub mono" id="sub-dhcp">192.168.10.42/24 · 网关 192.168.10.1</div>
+        </div>
+        <div class="row-right">
+          <span class="badge ok" id="badge-dhcp">已分配</span>
+          <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3l5 5-5 5"/></svg>
+        </div>
+      </button>
+    </section>
+
+    <!-- Network Egress & Policy Status -->
+    <div class="sec-head" data-dc-id="sec-egress">
+      <span class="sec-label">出口与策略</span>
+      <span class="sec-label" id="egress-hint">全部 IPv4 经家庭网关</span>
+    </div>
+    <section class="card" data-dc-id="egress-card">
+      <div class="list-row plain" data-dc-id="row-dns">
+        <div class="row-main">
+          <div class="row-title">DHCP DNS 接管</div>
+        </div>
+        <div class="kv-val ink mono" id="val-dns">192.168.10.1, .53</div>
+      </div>
+      <div class="list-row plain" data-dc-id="row-ipv6">
+        <div class="row-main">
+          <div class="row-title">公网 IPv6 防绕行</div>
+        </div>
+        <div class="row-right">
+          <span class="badge ok" id="val-ipv6">已限制直连</span>
+        </div>
+      </div>
+      <div class="list-row plain" data-dc-id="row-home-watch">
+        <div class="row-main">
+          <div class="row-title">家庭网络识别</div>
+          <div class="row-sub">Home-5G · 192.168.10.0/24</div>
+        </div>
+        <div class="row-right">
+          <span class="badge blue">当前在外</span>
+        </div>
+      </div>
+      <div class="list-row plain hotspot-only" data-dc-id="row-hotspot-summary">
+        <div class="row-main">
+          <div class="row-title">热点桥接</div>
+          <div class="row-sub" id="bridge-sub">点击右侧模拟开启以体验 VXLAN 锁定</div>
+        </div>
+        <button class="ios-switch" role="switch" aria-checked="false" id="sw-bridge-demo" data-dc-id="bridge-demo-toggle" aria-label="模拟热点桥接"></button>
+      </div>
+    </section>
+  </main>
+
+  <!-- Surge Bottom Frosted Tab Bar -->
+  <nav class="tabbar" data-dc-id="bottom-tabbar" aria-label="主导航">
+    <button class="tab-item is-active" data-dc-id="tab-overview">
+      <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 10.5L12 3l9 7.5"/><path d="M5 9.5V19a1.5 1.5 0 001.5 1.5h11A1.5 1.5 0 0019 19V9.5"/></svg>
+      <span>概览</span>
+    </button>
+    <button class="tab-item" data-dc-id="tab-tunnel" onclick="showToast('见下方画板 02 · 隧道分层')">
+      <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="12 2 2 7 12 12 22 7 12 2"/><polyline points="2 17 12 22 22 17"/><polyline points="2 12 12 17 22 12"/></svg>
+      <span>隧道</span>
+    </button>
+    <button class="tab-item hotspot-only" data-dc-id="tab-hotspot" onclick="showToast('见下方画板 03 · 热点桥接（仅蜂窝设备显示）')">
+      <span class="tab-dot" id="tab-hotspot-dot" hidden></span>
+      <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.55a11 11 0 0114.08 0"/><path d="M8.53 16.11a6 6 0 016.95 0"/><circle cx="12" cy="19.5" r="1" fill="currentColor"/></svg>
+      <span>热点</span>
+    </button>
+    <button class="tab-item" data-dc-id="tab-logs" onclick="showToast('见下方画板 04 · 日志标签')">
+      <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6h16M4 12h16M4 18h10"/></svg>
+      <span>日志</span>
+    </button>
+    <button class="tab-item" data-dc-id="tab-config" onclick="showToast('见下方画板 04 · 配置总览')">
+      <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 00.33 1.82l.06.06a2 2 0 01-2.83 2.83l-.06-.06a1.65 1.65 0 00-1.82-.33 1.65 1.65 0 00-1 1.51V21a2 2 0 01-4 0v-.09a1.65 1.65 0 00-1-1.51 1.65 1.65 0 00-1.82.33l-.06.06a2 2 0 01-2.83-2.83l.06-.06a1.65 1.65 0 00.33-1.82 1.65 1.65 0 00-1.51-1H3a2 2 0 010-4h.09a1.65 1.65 0 001.51-1 1.65 1.65 0 00-.33-1.82l-.06-.06a2 2 0 012.83-2.83l.06.06a1.65 1.65 0 001.82.33H9a1.65 1.65 0 001-1.51V3a2 2 0 014 0v.09a1.65 1.65 0 001 1.51 1.65 1.65 0 001.82-.33l.06-.06a2 2 0 012.83 2.83l-.06.06a1.65 1.65 0 00-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 010 4h-.09a1.65 1.65 0 00-1.51 1z"/></svg>
+      <span>配置</span>
+    </button>
+  </nav>
+
+  <!-- Profile Switcher Bottom Sheet -->
+  <div class="sheet-backdrop" id="sheet-profiles" hidden data-dc-id="profile-sheet">
+    <div class="sheet">
+      <div class="sheet-grab"></div>
+      <div class="sheet-head">
+        <h3 class="sheet-title">切换配置</h3>
+        <button class="text-action" onclick="closeSheets()">完成</button>
+      </div>
+      <div class="sheet-body">
+        <div class="banner info" id="prof-online-hint" style="margin-top:0;margin-bottom:10px">
+          <span class="banner-text">当前已连接，切换配置需确认「应用并重连」；新建/删除/导入导出需先断开。</span>
+        </div>
+        <div class="card">
+          <button class="list-row plain clickable" onclick="selectProfile('家庭网络','home.example.com:51820','100')">
+            <div class="row-main">
+              <div class="row-title">家庭网络</div>
+              <div class="row-sub mono">home.example.com · VNI 100</div>
+            </div>
+            <span class="badge blue" id="p-tag-home">当前</span>
+          </button>
+          <button class="list-row plain clickable" onclick="selectProfile('隔离测试网','lab.example.com:51821','204')">
+            <div class="row-main">
+              <div class="row-title">隔离测试网</div>
+              <div class="row-sub mono">lab.example.com · VNI 204</div>
+            </div>
+            <span class="badge muted" id="p-tag-lab">切换</span>
+          </button>
+        </div>
+        <div id="prof-offline-mgmt" hidden style="margin-top:12px">
+          <div class="sheet-actions" style="margin-top:0">
+            <button class="btn-block soft" onclick="showToast('新建配置（生成新密钥和 MAC）')">新建配置</button>
+            <button class="btn-block soft" onclick="showToast('复制当前（沿用密钥和 MAC）')">复制当前</button>
+          </div>
+          <div class="sheet-actions" style="margin-top:8px">
+            <button class="btn-block neutral" onclick="showToast('导入 .dlan / .json')">导入配置</button>
+            <button class="btn-block neutral" onclick="showToast('导出全部（加密或 JSON）')">导出全部</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Confirmation Bottom Sheet -->
+  <div class="sheet-backdrop" id="sheet-confirm" hidden data-dc-id="confirm-sheet">
+    <div class="sheet">
+      <div class="sheet-grab"></div>
+      <div class="sheet-head">
+        <h3 class="sheet-title" id="confirm-title">断开连接？</h3>
+        <button class="text-action" onclick="closeSheets()">关闭</button>
+      </div>
+      <div class="sheet-body">
+        <p class="confirm-msg" id="confirm-msg"></p>
+        <div class="sheet-actions">
+          <button class="btn-block neutral" onclick="closeSheets()">保持连接</button>
+          <button class="btn-block danger-soft" id="confirm-ok">断开连接</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="toast" id="toast" hidden></div>
+</div>
+
+<script>
+let mode = 'full'; // 'off' | 'wg' | 'full'
+let bridging = false;
+let dark = false;
+let profile = { name: '家庭网络', ep: 'home.example.com:51820', vni: '100' };
+let confirmCb = null;
+let toastTimer = null;
+
+function showToast(msg) {
+  const el = document.getElementById('toast');
+  el.textContent = msg;
+  el.hidden = false;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => { el.hidden = true; }, 2400);
+}
+
+function closeSheets() {
+  document.getElementById('sheet-profiles').hidden = true;
+  document.getElementById('sheet-confirm').hidden = true;
+}
+
+function askConfirm(title, msg, okLabel, cb) {
+  document.getElementById('confirm-title').textContent = title;
+  document.getElementById('confirm-msg').textContent = msg;
+  document.getElementById('confirm-ok').textContent = okLabel;
+  confirmCb = cb;
+  document.getElementById('sheet-confirm').hidden = false;
+}
+
+document.getElementById('confirm-ok').addEventListener('click', () => {
+  closeSheets();
+  if (confirmCb) confirmCb();
+});
+
+function render() {
+  const dot = document.getElementById('status-dot');
+  const pDot = document.getElementById('profile-dot');
+  const mLabel = document.getElementById('mode-label');
+  const title = document.getElementById('status-title');
+  const ip = document.getElementById('status-ip');
+  const ep = document.getElementById('status-endpoint');
+  const masterBtn = document.getElementById('btn-master');
+  const vpnPill = document.getElementById('sb-vpn');
+  const wgLock = document.getElementById('wg-lock');
+  const segWg = document.getElementById('seg-wg');
+  const swBridge = document.getElementById('sw-bridge-demo');
+
+  ep.textContent = profile.ep;
+  document.getElementById('profile-name').textContent = profile.name;
+  document.getElementById('p-tag-home').textContent = profile.name === '家庭网络' ? '当前' : '切换';
+  document.getElementById('p-tag-home').className = profile.name === '家庭网络' ? 'badge blue' : 'badge muted';
+  document.getElementById('p-tag-lab').textContent = profile.name === '隔离测试网' ? '当前' : '切换';
+  document.getElementById('p-tag-lab').className = profile.name === '隔离测试网' ? 'badge blue' : 'badge muted';
+
+  if (mode !== 'full') bridging = false;
+  swBridge.setAttribute('aria-checked', String(bridging));
+  swBridge.disabled = (mode !== 'full');
+  document.getElementById('tab-hotspot-dot').hidden = !bridging;
+  document.getElementById('bridge-sub').textContent = bridging
+    ? '专用热点已桥接 · 2 台终端（已锁定禁止单断 VXLAN）'
+    : mode === 'full'
+      ? '已关闭 · 打开可测试热点桥接对 VXLAN 的锁定制约'
+      : '热点桥接需要完整隧道';
+
+  wgLock.hidden = !bridging;
+  segWg.classList.toggle('is-locked', bridging);
+
+  document.querySelectorAll('.seg-btn').forEach(b => {
+    b.classList.toggle('is-active', b.dataset.mode === mode);
+  });
+
+  if (mode === 'full') {
+    dot.className = 'pulse-dot';
+    pDot.style.background = 'var(--active)';
+    vpnPill.hidden = false;
+    mLabel.textContent = bridging ? 'WireGuard + VXLAN · 热点桥接中' : 'WireGuard + VXLAN · dltap0';
+    title.textContent = '隧道已连接';
+    ip.textContent = '192.168.10.42';
+    masterBtn.textContent = '断开';
+    masterBtn.className = 'btn-pill danger-soft';
+    document.getElementById('spd-dn').textContent = '2.8 MB/s';
+    document.getElementById('spd-up').textContent = '418 KB/s';
+    document.getElementById('m-time').textContent = '01:24:18';
+    document.getElementById('m-rx').textContent = '412.6 MB';
+    document.getElementById('m-tx').textContent = '58.4 MB';
+    document.getElementById('spark-svg').style.opacity = '1';
+    document.getElementById('badge-wg').textContent = '已握手';
+    document.getElementById('badge-wg').className = 'badge ok';
+    document.getElementById('badge-vx').textContent = '转发中';
+    document.getElementById('badge-vx').className = 'badge ok';
+    document.getElementById('badge-dhcp').textContent = '已分配';
+    document.getElementById('badge-dhcp').className = 'badge ok';
+    document.getElementById('sub-vx').textContent = `VNI ${profile.vni} · UDP 4789 · MTU 1360`;
+    document.getElementById('sub-dhcp').textContent = '192.168.10.42/24 · 网关 192.168.10.1';
+    document.getElementById('egress-hint').textContent = '全部 IPv4 经家庭网关';
+    document.getElementById('val-dns').textContent = '192.168.10.1, .53';
+    document.getElementById('val-ipv6').textContent = '已限制直连';
+    document.getElementById('val-ipv6').className = 'badge ok';
+  } else if (mode === 'wg') {
+    dot.className = 'pulse-dot wg';
+    pDot.style.background = 'var(--teal)';
+    vpnPill.hidden = false;
+    mLabel.textContent = '仅 WireGuard · 后台保持已开启';
+    title.textContent = 'WG 已连接';
+    ip.textContent = '10.10.0.2 (2 个指定网段)';
+    masterBtn.textContent = '补全家庭网';
+    masterBtn.className = 'btn-pill primary';
+    document.getElementById('spd-dn').textContent = '0 B/s';
+    document.getElementById('spd-up').textContent = '0 B/s';
+    document.getElementById('m-time').textContent = '—';
+    document.getElementById('m-rx').textContent = '—';
+    document.getElementById('m-tx').textContent = '—';
+    document.getElementById('spark-svg').style.opacity = '0.28';
+    document.getElementById('badge-wg').textContent = '已握手';
+    document.getElementById('badge-wg').className = 'badge teal';
+    document.getElementById('badge-vx').textContent = '待连接';
+    document.getElementById('badge-vx').className = 'badge muted';
+    document.getElementById('badge-dhcp').textContent = '无租约';
+    document.getElementById('badge-dhcp').className = 'badge muted';
+    document.getElementById('sub-dhcp').textContent = '仅 WG 模式不获取家庭 DHCP';
+    document.getElementById('egress-hint').textContent = '指定网段走 WG · 其余直连';
+    document.getElementById('val-dns').textContent = '沿用当前网络';
+    document.getElementById('val-ipv6').textContent = '沿用当前网络';
+    document.getElementById('val-ipv6').className = 'badge muted';
+  } else {
+    dot.className = 'pulse-dot off';
+    pDot.style.background = 'var(--muted)';
+    vpnPill.hidden = true;
+    mLabel.textContent = '隧道未连接 · 当前网络直连';
+    title.textContent = '未连接';
+    ip.textContent = '待获取租约';
+    masterBtn.textContent = '连接家庭网';
+    masterBtn.className = 'btn-pill primary';
+    document.getElementById('spd-dn').textContent = '—';
+    document.getElementById('spd-up').textContent = '—';
+    document.getElementById('m-time').textContent = '—';
+    document.getElementById('m-rx').textContent = '—';
+    document.getElementById('m-tx').textContent = '—';
+    document.getElementById('spark-svg').style.opacity = '0.2';
+    document.getElementById('badge-wg').textContent = '待连接';
+    document.getElementById('badge-wg').className = 'badge muted';
+    document.getElementById('badge-vx').textContent = '待连接';
+    document.getElementById('badge-vx').className = 'badge muted';
+    document.getElementById('badge-dhcp').textContent = '待连接';
+    document.getElementById('badge-dhcp').className = 'badge muted';
+    document.getElementById('sub-dhcp').textContent = '连接后获取家庭 IPv4 地址';
+    document.getElementById('egress-hint').textContent = '系统默认网络出口';
+    document.getElementById('val-dns').textContent = '系统默认';
+    document.getElementById('val-ipv6').textContent = '未接管';
+    document.getElementById('val-ipv6').className = 'badge muted';
+  }
+
+  document.getElementById('prof-online-hint').hidden = (mode === 'off');
+  document.getElementById('prof-offline-mgmt').hidden = (mode !== 'off');
+}
+
+document.querySelectorAll('.seg-btn').forEach(btn => {
+  btn.addEventListener('click', () => {
+    const next = btn.dataset.mode;
+    if (next === mode) return;
+    if (next === 'wg' && bridging) {
+      showToast('热点正在使用完整隧道，请先停止桥接再单独断开 VXLAN');
+      return;
+    }
+    if (next === 'off' && mode !== 'off') {
+      const extra = bridging ? ' 将一并停止本次桥接使用的专用热点。' : '';
+      askConfirm('断开连接？',
+        (mode === 'wg' ? '将断开 WireGuard。' : '将释放家庭 DHCP 租约，断开 VXLAN 和 WireGuard 并恢复原网络。')
+        + '手动断开后，本次离家不再自动恢复。' + extra,
+        '断开连接', () => { mode = 'off'; bridging = false; render(); showToast('已断开并释放隧道接口'); });
+      return;
+    }
+    mode = next;
+    render();
+    showToast(next === 'wg' ? '已切换至仅 WireGuard（保留指定网段）' : '已建立完整隧道并获取家庭租约');
+  });
+});
+
+document.getElementById('btn-master').addEventListener('click', () => {
+  if (mode === 'full') {
+    document.getElementById('seg-off').click();
+  } else {
+    mode = 'full';
+    render();
+    showToast('已连接家庭网络 · 192.168.10.42');
+  }
+});
+
+document.getElementById('sw-bridge-demo').addEventListener('click', () => {
+  if (mode !== 'full') { showToast('请先建立完整隧道'); return; }
+  bridging = !bridging;
+  render();
+  showToast(bridging ? '已模拟热点桥接：仅 WG 模式已锁定' : '已停止热点桥接，手机隧道保持连接');
+});
+
+document.getElementById('btn-profile').addEventListener('click', () => {
+  document.getElementById('sheet-profiles').hidden = false;
+});
+
+function selectProfile(name, ep, vni) {
+  if (name === profile.name) { closeSheets(); return; }
+  closeSheets();
+  if (mode !== 'off') {
+    askConfirm(`切换到「${name}」？`,
+      '将释放当前会话并使用新配置重新连接。' + (bridging ? ' 切换后新连接仅限本机隧道，将停止本次桥接使用的专用热点。' : ''),
+      '应用并重连', () => {
+        profile = { name, ep, vni };
+        bridging = false;
+        render();
+        showToast(`已切换至「${name}」并重连`);
+      });
+  } else {
+    profile = { name, ep, vni };
+    render();
+    showToast(`已切换配置：${name}`);
+  }
+}
+
+document.getElementById('btn-theme').addEventListener('click', () => {
+  dark = !dark;
+  document.body.classList.toggle('theme-dark', dark);
+  showToast(dark ? '深色模式' : '浅色模式');
+});
+
+document.getElementById('btn-edit-cfg').addEventListener('click', () => {
+  document.getElementById('pending-banner').hidden = false;
+  showToast('已模拟在线保存隧道参数 · 选择了「稍后应用」');
+});
+
+document.getElementById('btn-apply-now').addEventListener('click', () => {
+  document.getElementById('pending-banner').hidden = true;
+  showToast('已应用新配置并重新连接');
+});
+
+document.getElementById('row-wg').addEventListener('click', () => showToast('钻取至 WireGuard 独立页（画板 02）'));
+document.getElementById('row-vx').addEventListener('click', () => showToast('钻取至 VXLAN + DHCP 页（画板 02）'));
+document.getElementById('row-dhcp').addEventListener('click', () => showToast('钻取至 VXLAN + DHCP 租约详情（画板 02）'));
+
+render();
+</script>
+</body>
+</html>

@@ -1,0 +1,357 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>01C 异常与家庭态 · 冲突 / 在家 / 隔离</title>
+<link rel="stylesheet" href="surge.css">
+<link rel="stylesheet" href="tweaks.css">
+<style>
+  .compare-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 12.5px;
+  }
+  .compare-table th {
+    text-align: left;
+    font-size: 11px;
+    font-weight: 600;
+    color: var(--muted);
+    padding: 9px 12px 6px;
+    border-bottom: 0.5px solid var(--sep);
+  }
+  .compare-table td {
+    padding: 9px 12px;
+    border-bottom: 0.5px solid var(--sep);
+    color: var(--ink);
+  }
+  .compare-table tr:last-child td { border-bottom: 0; }
+  .compare-table tr.diff td {
+    background: var(--warn-bg);
+    color: var(--warn-ink);
+    font-weight: 650;
+  }
+  .compare-table td:first-child {
+    color: var(--sub);
+    width: 72px;
+    font-weight: 500;
+  }
+  .master-card.is-warn {
+    border-color: color-mix(in srgb, var(--warn) 48%, var(--sep));
+  }
+  .master-card.is-danger {
+    border-color: color-mix(in srgb, var(--danger) 55%, var(--sep));
+  }
+  .master-card.is-home {
+    border-color: color-mix(in srgb, var(--accent) 40%, var(--sep));
+  }
+</style>
+</head>
+<body>
+<div class="app" data-dc-id="app-shell-states">
+  <div class="statusbar" data-dc-id="status-bar">
+    <span class="num">14:10</span>
+    <div class="statusbar-right">
+      <svg width="15" height="11" viewBox="0 0 15 11" fill="currentColor"><rect x="0" y="7" width="2.5" height="4" rx="0.8"/><rect x="4" y="5" width="2.5" height="6" rx="0.8"/><rect x="8" y="2.5" width="2.5" height="8.5" rx="0.8"/><rect x="12" y="0" width="2.5" height="11" rx="0.8"/></svg>
+      <svg width="22" height="11" viewBox="0 0 22 11" fill="none"><rect x="0.7" y="0.7" width="18.2" height="9.6" rx="2.5" stroke="currentColor" stroke-width="1.2"/><rect x="2.5" y="2.5" width="13.5" height="6" rx="1.2" fill="currentColor"/><path d="M20.2 3.8v3.4" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
+    </div>
+  </div>
+
+  <header class="topbar" data-dc-id="top-bar">
+    <div class="topbar-title-wrap">
+      <h1 class="topbar-title">Droid LAN</h1>
+    </div>
+    <div class="topbar-actions">
+      <button class="profile-chip" data-dc-id="profile-switcher">
+        <i class="dot" id="s-pdot" style="background:var(--warn)"></i>
+        <span>家庭网络</span>
+        <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 6l4 4 4-4"/></svg>
+      </button>
+      <button class="icon-btn" id="s-theme" data-dc-id="theme-toggle" title="切换外观">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>
+      </button>
+    </div>
+  </header>
+
+  <main class="scroll" data-dc-id="states-scroll">
+    <!-- Prototype Scenario Switcher -->
+    <div class="proto-bar" data-dc-id="scenario-switcher">
+      <button class="proto-chip is-active" data-sc="conflict">网段重叠冲突</button>
+      <button class="proto-chip" data-sc="home">已在家庭网络</button>
+      <button class="proto-chip" data-sc="isolated">热点已隔离</button>
+      <button class="proto-chip" data-sc="waiting">等待恢复</button>
+    </div>
+
+    <!-- STATE 1: SUBNET OVERLAP CONFLICT -->
+    <div id="sc-conflict" data-dc-id="scene-conflict">
+      <section class="master-card is-warn" data-dc-id="conflict-master">
+        <div class="master-top">
+          <div class="master-info">
+            <div class="status-eyebrow">
+              <span class="pulse-dot warn"></span>
+              <span>隧道未连接 · 已阻止冲突连接</span>
+            </div>
+            <h2 class="master-title">网段重叠</h2>
+            <div class="master-sub mono">当前 Wi-Fi 网段 192.168.10.0/24</div>
+          </div>
+          <button class="btn-pill warn-soft" data-dc-id="btn-recheck" onclick="showToast('正在通过 Root 重新核实当前 Wi-Fi…')">重新检测</button>
+        </div>
+        <div class="banner warn" data-dc-id="conflict-reason-banner">
+          <span class="banner-text">当前 Wi-Fi 与家中网段相同，但 SSID 名称不同，已暂停隧道并隐藏分层启动按钮。</span>
+        </div>
+      </section>
+
+      <div class="sec-head" data-dc-id="sec-network-compare">
+        <span class="sec-label">网络对比</span>
+        <button class="sec-link" data-dc-id="btn-identify-detail" onclick="openIdentify()">识别详情 ›</button>
+      </div>
+      <section class="card" data-dc-id="network-compare-card">
+        <table class="compare-table">
+          <thead>
+            <tr><th>字段</th><th>当前 Wi-Fi</th><th>家庭 Wi-Fi</th></tr>
+          </thead>
+          <tbody>
+            <tr class="diff">
+              <td>网络名称</td>
+              <td class="mono">Hotel-Guest-5G</td>
+              <td class="mono">Home-5G</td>
+            </tr>
+            <tr>
+              <td>IPv4 网段</td>
+              <td class="mono">192.168.10.0/24</td>
+              <td class="mono">192.168.10.0/24</td>
+            </tr>
+          </tbody>
+        </table>
+      </section>
+
+      <div class="sec-head" data-dc-id="sec-conflict-actions">
+        <span class="sec-label">恢复连接</span>
+      </div>
+      <section class="card" data-dc-id="conflict-recovery-card">
+        <button class="list-row clickable" data-dc-id="btn-switch-network" onclick="showToast('已拉起 Android 系统网络切换面板')">
+          <span class="icon-badge blue">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round"><path d="M5 12.55a11 11 0 0114.08 0"/><path d="M8.53 16.11a6 6 0 016.95 0"/><circle cx="12" cy="19.5" r="1.2" fill="currentColor"/></svg>
+          </span>
+          <div class="row-main">
+            <div class="row-title">切换网络</div>
+            <div class="row-sub">改用移动数据或其他不重叠的 Wi-Fi</div>
+          </div>
+          <div class="row-right">
+            <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 3l5 5-5 5"/></svg>
+          </div>
+        </button>
+        <button class="list-row clickable" data-dc-id="btn-manage-home-conflict" onclick="showToast('跳转配置页 · 家庭网络识别')">
+          <span class="icon-badge gray">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M12 8v4l2.5 1.5"/></svg>
+          </span>
+          <div class="row-main">
+            <div class="row-title">取消待恢复安排</div>
+            <div class="row-sub">停止等待网络切换后的自动重连</div>
+          </div>
+          <div class="row-right"><span class="badge muted">可选</span></div>
+        </button>
+      </section>
+    </div>
+
+    <!-- STATE 2: AT HOME (WIFI DIRECT) -->
+    <div id="sc-home" hidden data-dc-id="scene-home">
+      <section class="master-card is-home" data-dc-id="home-master">
+        <div class="master-top">
+          <div class="master-info">
+            <div class="status-eyebrow">
+              <span class="pulse-dot home"></span>
+              <span>Wi-Fi 直连 · 自动跳过隧道</span>
+            </div>
+            <h2 class="master-title">已在家庭网络</h2>
+            <div class="master-sub mono">本机地址 192.168.10.88 · Home-5G</div>
+          </div>
+          <button class="btn-pill soft" data-dc-id="btn-home-identify" onclick="openIdentify()">识别详情</button>
+        </div>
+
+        <!-- Away Auto-Resume Banner -->
+        <div class="banner ok" id="home-resume-box" data-dc-id="away-resume-card">
+          <span class="banner-text" id="home-resume-text">离家自动恢复已开启 · 本次离家尚未安排连接</span>
+          <button class="banner-cta" id="btn-schedule-away" data-dc-id="btn-schedule-away">离家时连接</button>
+        </div>
+      </section>
+
+      <div class="sec-head"><span class="sec-label">连接路径（在家跳过）</span></div>
+      <section class="card" data-dc-id="home-path-card">
+        <div class="list-row">
+          <span class="icon-badge gray"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg></span>
+          <div class="row-main"><div class="row-title">WireGuard</div><div class="row-sub">使用本地 Wi-Fi</div></div>
+          <span class="badge muted">已跳过</span>
+        </div>
+        <div class="list-row">
+          <span class="icon-badge gray"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="12 2 2 7 12 12 22 7 12 2"/><polyline points="2 17 12 22 22 17"/></svg></span>
+          <div class="row-main"><div class="row-title">VXLAN</div><div class="row-sub">无需建立二层隧道</div></div>
+          <span class="badge muted">已跳过</span>
+        </div>
+        <div class="list-row">
+          <span class="icon-badge green"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="6" width="20" height="12" rx="2"/></svg></span>
+          <div class="row-main"><div class="row-title">DHCP</div><div class="row-sub mono">192.168.10.88/24</div></div>
+          <span class="badge ok">本地分配</span>
+        </div>
+      </section>
+
+      <div class="sec-head">
+        <span class="sec-label">家庭网络识别</span>
+        <button class="sec-link" onclick="showToast('跳转配置页管理家庭 Wi-Fi')">管理 ›</button>
+      </div>
+      <section class="card">
+        <button class="list-row clickable" onclick="openIdentify()">
+          <span class="icon-badge blue"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M5 12.55a11 11 0 0114.08 0"/><path d="M8.53 16.11a6 6 0 016.95 0"/><circle cx="12" cy="19.5" r="1.2" fill="currentColor"/></svg></span>
+          <div class="row-main"><div class="row-title">Home-5G</div><div class="row-sub mono">192.168.10.0/24 · 多 AP 自动漫游</div></div>
+          <span class="badge ok">已匹配</span>
+        </button>
+      </section>
+    </div>
+
+    <!-- STATE 3: HOTSPOT ISOLATED (FAIL-SAFE QUARANTINE) -->
+    <div id="sc-isolated" hidden data-dc-id="scene-isolated">
+      <section class="master-card is-danger" data-dc-id="isolated-master">
+        <div class="master-top">
+          <div class="master-info">
+            <div class="status-eyebrow">
+              <span class="pulse-dot danger"></span>
+              <span>系统共享桥接 · 安全隔离中</span>
+            </div>
+            <h2 class="master-title">热点已隔离</h2>
+            <div class="master-sub">隧道意外中断，已阻断热点转发</div>
+          </div>
+          <button class="btn-pill danger" data-dc-id="btn-end-isolation" onclick="document.getElementById('sheet-iso').hidden=false">结束隔离</button>
+        </div>
+        <div class="banner danger" data-dc-id="isolated-warning-banner">
+          <span class="banner-text">为防止终端静默改走移动数据，热点流量已被内核隔离。请先关闭系统热点，再点击「结束隔离」。</span>
+        </div>
+      </section>
+
+      <div class="sec-head"><span class="sec-label">当前隔离状态</span></div>
+      <section class="card">
+        <div class="list-row plain"><div class="row-main"><div class="row-title">隧道状态</div></div><span class="badge danger">已中断</span></div>
+        <div class="list-row plain"><div class="row-main"><div class="row-title">DHCP 租约</div></div><div class="kv-val">已释放</div></div>
+        <div class="list-row plain"><div class="row-main"><div class="row-title">防火墙拦截规则</div></div><span class="badge warn">保持阻断</span></div>
+      </section>
+    </div>
+
+    <!-- STATE 4: WAITING FOR RECOVERY -->
+    <div id="sc-waiting" hidden data-dc-id="scene-waiting">
+      <section class="master-card" data-dc-id="waiting-master">
+        <div class="master-top">
+          <div class="master-info">
+            <div class="status-eyebrow">
+              <span class="pulse-dot wg"></span>
+              <span>后台保持在线 · 自动恢复排队</span>
+            </div>
+            <h2 class="master-title">等待恢复</h2>
+            <div class="master-sub">等待可用外部网络（退避重试 12s）</div>
+          </div>
+          <button class="btn-pill danger-soft" data-dc-id="btn-cancel-wait" onclick="showToast('已取消恢复安排，服务停止')">取消恢复</button>
+        </div>
+        <div class="banner info" data-dc-id="waiting-banner">
+          <span class="banner-text">手动取消恢复、主动断开或关闭「后台保持在线」开关会立即停止重试。分层控制按钮在等待期间隐藏。</span>
+        </div>
+      </section>
+    </div>
+  </main>
+
+  <nav class="tabbar" data-dc-id="bottom-tabbar">
+    <button class="tab-item is-active"><svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M3 10.5L12 3l9 7.5"/><path d="M5 9.5V19a1.5 1.5 0 001.5 1.5h11A1.5 1.5 0 0019 19V9.5"/></svg><span>概览</span></button>
+    <button class="tab-item"><svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><polygon points="12 2 2 7 12 12 22 7 12 2"/><polyline points="2 17 12 22 22 17"/><polyline points="2 12 12 17 22 12"/></svg><span>隧道</span></button>
+    <button class="tab-item hotspot-only"><svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M5 12.55a11 11 0 0114.08 0"/><path d="M8.53 16.11a6 6 0 016.95 0"/><circle cx="12" cy="19.5" r="1" fill="currentColor"/></svg><span>热点</span></button>
+    <button class="tab-item"><svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 6h16M4 12h16M4 18h10"/></svg><span>日志</span></button>
+    <button class="tab-item"><svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 00.33 1.82l.06.06a2 2 0 01-2.83 2.83l-.06-.06a1.65 1.65 0 00-1.82-.33 1.65 1.65 0 00-1 1.51V21a2 2 0 01-4 0v-.09a1.65 1.65 0 00-1-1.51 1.65 1.65 0 00-1.82.33l-.06.06a2 2 0 01-2.83-2.83l.06-.06a1.65 1.65 0 00.33-1.82 1.65 1.65 0 00-1.51-1H3a2 2 0 010-4h.09a1.65 1.65 0 001.51-1 1.65 1.65 0 00-.33-1.82l-.06-.06a2 2 0 012.83-2.83l.06.06a1.65 1.65 0 001.82.33H9a1.65 1.65 0 001-1.51V3a2 2 0 014 0v.09a1.65 1.65 0 001 1.51 1.65 1.65 0 001.82-.33l.06-.06a2 2 0 012.83 2.83l-.06.06a1.65 1.65 0 00-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 010 4h-.09a1.65 1.65 0 00-1.51 1z"/></svg><span>配置</span></button>
+  </nav>
+
+  <!-- Identify Detail Sheet -->
+  <div class="sheet-backdrop" id="sheet-id" hidden data-dc-id="identify-sheet">
+    <div class="sheet">
+      <div class="sheet-grab"></div>
+      <div class="sheet-head">
+        <h3 class="sheet-title">识别详情</h3>
+        <button class="text-action" onclick="document.getElementById('sheet-id').hidden=true">完成</button>
+      </div>
+      <div class="sheet-body">
+        <div class="card">
+          <div class="list-row plain"><div class="row-main"><div class="row-title">当前 Wi-Fi</div></div><div class="kv-val ink mono" id="id-cur">Hotel-Guest-5G</div></div>
+          <div class="list-row plain"><div class="row-main"><div class="row-title">当前网段</div></div><div class="kv-val ink mono">192.168.10.0/24</div></div>
+          <div class="list-row plain"><div class="row-main"><div class="row-title">家庭 Wi-Fi</div></div><div class="kv-val ink mono">Home-5G</div></div>
+          <div class="list-row plain"><div class="row-main"><div class="row-title">家庭网段</div></div><div class="kv-val ink mono">192.168.10.0/24</div></div>
+        </div>
+        <p style="font-size:12px;color:var(--sub);margin:10px 2px 0">Wi-Fi 名称（SSID）与网段（含前缀长度）完全一致才视为在家，多 AP 漫游无需重新记住。</p>
+        <div class="sheet-actions">
+          <button class="btn-block soft" onclick="document.getElementById('sheet-id').hidden=true;showToast('跳转配置页 · 管理家庭网络')">管理家庭网络</button>
+          <button class="btn-block primary" onclick="document.getElementById('sheet-id').hidden=true">完成</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- End Isolation Confirm Sheet -->
+  <div class="sheet-backdrop" id="sheet-iso" hidden data-dc-id="end-isolation-sheet">
+    <div class="sheet">
+      <div class="sheet-grab"></div>
+      <div class="sheet-head">
+        <h3 class="sheet-title">结束热点隔离？</h3>
+        <button class="text-action" onclick="document.getElementById('sheet-iso').hidden=true">取消</button>
+      </div>
+      <div class="sheet-body">
+        <p style="font-size:13px;color:var(--sub);margin:0">请先关闭系统热点。解除隔离后，仍连接的终端可能通过手机使用移动数据。</p>
+        <div class="sheet-actions">
+          <button class="btn-block neutral" onclick="document.getElementById('sheet-iso').hidden=true">继续隔离</button>
+          <button class="btn-block danger-soft" onclick="document.getElementById('sheet-iso').hidden=true;showToast('已解除隔离并清理防火墙规则')">结束隔离</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="toast" id="toast" hidden></div>
+</div>
+
+<script>
+let curScene = 'conflict';
+let scheduledAway = false;
+let toastTimer;
+
+function showToast(m) {
+  const t = document.getElementById('toast');
+  t.textContent = m; t.hidden = false;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => t.hidden = true, 2400);
+}
+
+function openIdentify() {
+  document.getElementById('id-cur').textContent = curScene === 'home' ? 'Home-5G' : 'Hotel-Guest-5G';
+  document.getElementById('sheet-id').hidden = false;
+}
+
+document.querySelectorAll('.proto-chip').forEach(btn => {
+  btn.addEventListener('click', () => {
+    curScene = btn.dataset.sc;
+    document.querySelectorAll('.proto-chip').forEach(b => b.classList.toggle('is-active', b === btn));
+    ['conflict', 'home', 'isolated', 'waiting'].forEach(k => {
+      document.getElementById('sc-' + k).hidden = (k !== curScene);
+    });
+    const dot = document.getElementById('s-pdot');
+    dot.style.background = curScene === 'conflict' ? 'var(--warn)'
+      : curScene === 'home' ? 'var(--accent)'
+      : curScene === 'isolated' ? 'var(--danger)' : 'var(--teal)';
+  });
+});
+
+document.getElementById('btn-schedule-away').addEventListener('click', () => {
+  scheduledAway = !scheduledAway;
+  document.getElementById('home-resume-text').textContent = scheduledAway
+    ? '已安排本次离家自动恢复 · 离开后自动连隧道'
+    : '离家自动恢复已开启 · 本次离家尚未安排连接';
+  document.getElementById('btn-schedule-away').textContent = scheduledAway ? '取消恢复' : '离家时连接';
+  showToast(scheduledAway ? '已安排本次离家时自动连接' : '已取消离家连接安排');
+});
+
+document.getElementById('s-theme').addEventListener('click', () => {
+  document.body.classList.toggle('theme-dark');
+});
+</script>
+</body>
+</html>

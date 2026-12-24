@@ -1,0 +1,124 @@
+{
+  "version": 1,
+  "title": "Droid LAN · Surge 风格重构",
+  "kind": "prototype",
+  "description": "参考 Surge iOS 5 手机版视觉语言与信息架构重构的 Droid LAN 移动端交互原型。顶部包含 3 个首页方案/场景对比画板，底部覆盖隧道分层（WG / VXLAN+DHCP）、热点桥接（专用热点与隔离门控）以及配置总览与事件日志，内置全部按钮状态机与相互制约交互。",
+  "artboards": [
+    {
+      "id": "home-surge-light",
+      "title": "01A　经典 Surge 浅色 · 模式与波形",
+      "file": "home-surge-light.html",
+      "width": 390,
+      "height": 844,
+      "group": "首页风格对比",
+      "x": 0,
+      "y": 0
+    },
+    {
+      "id": "home-surge-dark",
+      "title": "01B　Surge 暗黑高密 · 2×2 快控磁贴",
+      "file": "home-surge-dark.html",
+      "width": 390,
+      "height": 844,
+      "group": "首页风格对比",
+      "x": 470,
+      "y": 0
+    },
+    {
+      "id": "home-surge-states",
+      "title": "01C　异常与家庭态 · 冲突 / 在家 / 隔离",
+      "file": "home-surge-states.html",
+      "width": 390,
+      "height": 844,
+      "group": "首页风格对比",
+      "x": 940,
+      "y": 0
+    },
+    {
+      "id": "tunnel-layers",
+      "title": "02　隧道分层 · WG & VXLAN + DHCP",
+      "file": "tunnel-layers.html",
+      "width": 390,
+      "height": 844,
+      "group": "核心功能页",
+      "x": 0,
+      "y": 960
+    },
+    {
+      "id": "hotspot-bridge",
+      "title": "03　热点桥接 · 专用热点与隔离门控",
+      "file": "hotspot-bridge.html",
+      "width": 390,
+      "height": 844,
+      "group": "核心功能页",
+      "x": 470,
+      "y": 960
+    },
+    {
+      "id": "config-and-logs",
+      "title": "04　配置总览 · 家庭识别 / 更新 / 日志",
+      "file": "config-and-logs.html",
+      "width": 390,
+      "height": 844,
+      "group": "核心功能页",
+      "x": 940,
+      "y": 960
+    }
+  ],
+  "tweaks": [
+    {
+      "id": "accent",
+      "label": "主强调色",
+      "var": "--accent",
+      "type": "color",
+      "default": "#007aff"
+    },
+    {
+      "id": "active",
+      "label": "运行/在线状态色",
+      "var": "--active",
+      "type": "color",
+      "default": "#34c759"
+    },
+    {
+      "id": "radius",
+      "label": "模块圆角",
+      "var": "--radius",
+      "type": "range",
+      "min": 8,
+      "max": 20,
+      "step": 2,
+      "unit": "px",
+      "default": 14
+    },
+    {
+      "id": "row_py",
+      "label": "列表行距密度",
+      "var": "--row-py",
+      "type": "range",
+      "min": 8,
+      "max": 15,
+      "step": 1,
+      "unit": "px",
+      "default": 11
+    },
+    {
+      "id": "sparkline",
+      "label": "显示实时速率波形",
+      "var": "--sparkline-display",
+      "type": "toggle",
+      "on": "block",
+      "off": "none",
+      "default": true
+    },
+    {
+      "id": "cellular",
+      "label": "蜂窝设备（含热点入口）",
+      "var": "--hotspot-display",
+      "type": "toggle",
+      "on": "flex",
+      "off": "none",
+      "default": true
+    }
+  ]
+}

@@ -1,12 +1,13 @@
 package net.droidlan;
 
+import android.graphics.Typeface;
 import android.view.View;
 import android.widget.*;
 import android.text.format.Formatter;
 import org.json.*;
 import static net.droidlan.TunnelService.*;
 
-/** Session-only radio status. Client identities never enter preferences, logs or backups. */
+/** Surge 03 hotspot bridge panel: session-only radio status & strict isolation gates. */
 final class HotspotPanel {
     private final MainActivity a;
     private final Profile p;
@@ -18,16 +19,18 @@ final class HotspotPanel {
 
     HotspotPanel(MainActivity activity,Profile profile,LinearLayout parent){
         a=activity;p=profile;
-        LinearLayout title=a.row();
-        a.grow(title,a.text("热点桥接",a.sw<370?21:24,a.ui.ink,true));
-        TextView tag=a.text("实验预览",11,a.ui.caution,true);
-        a.pad(tag,8,5);tag.setBackground(a.bg(a.ui.amber,8,0));title.addView(tag);
-        title.setMinimumHeight(a.dp(44));a.block(parent,title);a.gap(parent,a.gapSize());
         local=new LocalApPanel(a,parent);
 
-        LinearLayout box=a.panel(),head=a.row();
-        a.add(head,a.icon("hotspot",a.ui.action),22,22);a.gap(head,9);
-        a.grow(head,a.text("启用桥接",a.sectionTitle(),a.ui.ink,true));
+        a.sectionHeader(parent,"二层桥接控制",null,null);
+        LinearLayout box=a.groupCard();
+
+        LinearLayout head=a.row();a.pad(head,14,10);
+        a.add(head,a.iconBadge("hotspot",a.ui.orange),28,28);a.gap(head,11);
+        LinearLayout headText=a.column();
+        a.block(headText,a.text("启用桥接",14,a.ui.ink,true));a.gap(headText,2);
+        state=a.text("",12,a.ui.sub,true);a.block(headText,state);
+        a.grow(head,headText);a.gap(head,8);
+
         toggle=a.switchControl();toggle.setContentDescription("启用热点桥接");
         toggle.setOnClickListener(v->{
             boolean enabled=p.sharedBridge()||localSelected(p);
@@ -43,32 +46,51 @@ final class HotspotPanel {
                         HotspotCheck.inspect(a,()->save(true));
                     });
         });
-        head.addView(toggle);a.block(box,head);a.gap(box,10);
-        state=a.text("",14,a.ui.sub,true);a.block(box,state);a.gap(box,5);
-        info=a.text("",13,a.ui.sub,false);info.setLineSpacing(a.dp(2),1.1f);a.block(box,info);
+        head.addView(toggle);a.block(box,head);
+
+        info=a.text("",12,a.ui.sub,false);info.setLineSpacing(a.dp(2),1.08f);
+        info.setPadding(a.dp(14),0,a.dp(14),a.dp(12));
+        a.block(box,info);
+
         apply=a.button("应用并重连",a.ui.surface,a.ui.action,()->{
             LocalApService.Session session=LocalApService.session();
             if(session!=null&&(localSelected(p)||canRetry(session)))session.bridge(a,p.id);
             else a.confirmApply(p.sharedBridge());
         });
-        release=a.button("结束隔离",a.ui.negative,a.ui.surface,a::confirmDisconnect);
+        release=a.button("结束隔离",a.ui.negative,a.ui.negativeBg,a::confirmDisconnect);
         for(TextView button:new TextView[]{apply,release}){
             LinearLayout.LayoutParams lp=a.lp(MainActivity.FULL,MainActivity.AUTO,0);
-            lp.topMargin=a.dp(12);box.addView(button,lp);
+            lp.setMargins(a.dp(14),0,a.dp(14),a.dp(10));box.addView(button,lp);
         }
-        a.gap(box,14);a.line(box);a.gap(box,14);
-        TextView diagnostic=a.button("热点桥接预检",a.ui.action,a.ui.soft,()->HotspotCheck.inspect(a,null));
-        a.glyph(diagnostic,"check",a.ui.action,17,false);a.block(box,diagnostic);
-        a.gap(box,8);
-        a.block(box,a.text("首页连接只供本机使用。启动专用热点时默认自动检查并桥接。",12,a.ui.sub,false));
-        a.block(parent,box);a.gap(parent,a.gapSize());
-        LinearLayout clients=a.panel();
-        devices=a.text("",a.sectionTitle(),a.ui.ink,true);a.block(clients,devices);
-        empty=a.text("",13,a.ui.sub,false);empty.setPadding(0,a.dp(10),0,0);a.block(clients,empty);
-        rows=a.column();a.block(clients,rows);a.block(parent,clients);
+
+        a.insetLine(box,53);
+        LinearLayout diagRow=a.row();a.pad(diagRow,14,11);
+        a.add(diagRow,a.iconBadge("check",a.ui.primary),28,28);a.gap(diagRow,11);
+        LinearLayout diagTxt=a.column();
+        TextView diagTitle=a.text("热点桥接预检",14,a.ui.ink,true);
+        diagTitle.setOnClickListener(x->HotspotCheck.inspect(a,null));
+        a.block(diagTxt,diagTitle);a.gap(diagTxt,2);
+        a.block(diagTxt,a.text("只读核验卸载、BPF 规则与接口过滤",12,a.ui.sub,false));
+        a.grow(diagRow,diagTxt);a.gap(diagRow,6);
+        a.add(diagRow,a.icon("right",a.ui.muted),12,12);
+        a.click(diagRow,()->HotspotCheck.inspect(a,null));
+        a.block(box,diagRow);
+        a.block(parent,box);
+
+        TextView foot=a.text("首页连接只供本机使用。启动专用热点时默认自动检查并桥接。",12,a.ui.muted,false);
+        a.pad(foot,4,6);a.block(parent,foot);
+
+        LinearLayout clientsHead=a.row();clientsHead.setPadding(a.dp(4),a.dp(10),a.dp(4),a.dp(6));
+        devices=a.text("关联终端",12,a.ui.muted,true);a.grow(clientsHead,devices);
+        a.block(parent,clientsHead);
+
+        LinearLayout clients=a.groupCard();
+        empty=a.text("",13,a.ui.sub,false);a.pad(empty,14,13);a.block(clients,empty);
+        rows=a.column();a.block(clients,rows);
         inspect=a.button("读取终端 · Root",a.ui.action,a.ui.soft,local::inspectClients);
         LinearLayout.LayoutParams lp=a.lp(MainActivity.FULL,MainActivity.AUTO,0);
-        lp.topMargin=a.dp(10);clients.addView(inspect,lp);
+        lp.setMargins(a.dp(14),0,a.dp(14),a.dp(12));clients.addView(inspect,lp);
+        a.block(parent,clients);
     }
 
     private boolean systemBridge(){
@@ -184,10 +206,15 @@ final class HotspotPanel {
         for(int i=0;i<count;i++){
             JSONObject c=list.optJSONObject(i);if(c==null)continue;
             String ip=c.optString("IP","");
-            a.gap(rows,10);a.line(rows);a.gap(rows,10);
-            a.block(rows,a.text(ip.isEmpty()?"IP 未确认":ip,14,a.ui.ink,true));
-            a.block(rows,a.text("MAC  "+c.optString("MAC","未知"),13,a.ui.sub,false));
-            a.block(rows,a.text((standalone?"无线流量":"已转发")+"   ↑ "+size(c.optLong("Up",-1))+"    ↓ "+size(c.optLong("Down",-1)),12,a.ui.sub,false));
+            if(i>0)a.insetLine(rows,14);
+            LinearLayout item=a.column();a.pad(item,14,10);
+            TextView ipView=a.text(ip.isEmpty()?"IP 未确认":ip,14,a.ui.ink,true);
+            ipView.setTypeface(Typeface.MONOSPACE);a.block(item,ipView);a.gap(item,2);
+            TextView macView=a.text("MAC  "+c.optString("MAC","未知"),12,a.ui.sub,false);
+            macView.setTypeface(Typeface.MONOSPACE);a.block(item,macView);a.gap(item,2);
+            TextView traffic=a.text((standalone?"无线流量":"已转发")+"   ↑ "+size(c.optLong("Up",-1))+"    ↓ "+size(c.optLong("Down",-1)),12,a.ui.sub,false);
+            traffic.setTypeface(Typeface.MONOSPACE);a.block(item,traffic);
+            a.block(rows,item);
         }
     }
 }

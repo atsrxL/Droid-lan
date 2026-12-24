@@ -1,0 +1,422 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>02 隧道分层 · WireGuard & VXLAN + DHCP</title>
+<link rel="stylesheet" href="surge.css">
+<link rel="stylesheet" href="tweaks.css">
+<style>
+  .route-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: var(--row-py) 14px;
+    position: relative;
+  }
+  .route-row + .route-row::before {
+    content: "";
+    position: absolute;
+    top: 0; left: 14px; right: 0;
+    height: 0.5px;
+    background: var(--sep);
+  }
+  .route-cidr {
+    font-size: 14px;
+    font-weight: 600;
+    color: var(--ink);
+    flex: 1;
+    text-align: left;
+  }
+  .btn-remove {
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--danger);
+    padding: 4px 9px;
+    border-radius: 7px;
+    background: var(--danger-bg);
+  }
+  .add-route-btn {
+    width: 100%;
+    padding: 11px 14px;
+    font-size: 13.5px;
+    font-weight: 600;
+    color: var(--accent);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 5px;
+    border-top: 0.5px solid var(--sep);
+  }
+  .help-foot {
+    font-size: 11.5px;
+    color: var(--muted);
+    padding: 6px 4px 2px;
+    line-height: 1.45;
+  }
+  .err-text {
+    font-size: 12px;
+    color: var(--danger);
+    margin-top: 6px;
+    min-height: 16px;
+  }
+</style>
+</head>
+<body>
+<div class="app" data-dc-id="app-shell-layers">
+  <div class="statusbar" data-dc-id="status-bar">
+    <span class="num">14:10</span>
+    <div class="statusbar-right">
+      <span class="vpn-pill" id="l-vpn">LAN</span>
+      <svg width="15" height="11" viewBox="0 0 15 11" fill="currentColor"><rect x="0" y="7" width="2.5" height="4" rx="0.8"/><rect x="4" y="5" width="2.5" height="6" rx="0.8"/><rect x="8" y="2.5" width="2.5" height="8.5" rx="0.8"/><rect x="12" y="0" width="2.5" height="11" rx="0.8"/></svg>
+      <svg width="22" height="11" viewBox="0 0 22 11" fill="none"><rect x="0.7" y="0.7" width="18.2" height="9.6" rx="2.5" stroke="currentColor" stroke-width="1.2"/><rect x="2.5" y="2.5" width="13.5" height="6" rx="1.2" fill="currentColor"/><path d="M20.2 3.8v3.4" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
+    </div>
+  </div>
+
+  <header class="topbar" data-dc-id="top-bar">
+    <div class="topbar-title-wrap">
+      <h1 class="topbar-title">隧道分层</h1>
+    </div>
+    <div class="topbar-actions">
+      <button class="text-action" data-dc-id="btn-edit-tunnel" onclick="showToast('打开隧道配置编辑页（对应当前分栏）')">编辑配置</button>
+      <button class="icon-btn" id="l-theme" data-dc-id="theme-toggle" title="切换外观">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>
+      </button>
+    </div>
+  </header>
+
+  <main class="scroll" data-dc-id="layers-scroll">
+    <!-- Surge Top Layer Switcher -->
+    <div class="seg-wrap two" style="margin-top:0;margin-bottom:10px" data-dc-id="layer-segmented">
+      <button class="seg-btn is-active" id="tab-wg" data-layer="wg" data-dc-id="seg-wireguard">WireGuard</button>
+      <button class="seg-btn" id="tab-vx" data-layer="vx" data-dc-id="seg-vxlan">VXLAN + DHCP</button>
+    </div>
+
+    <!-- Pending Reconnect Banner -->
+    <div class="banner warn" id="layer-dirty" hidden style="margin-top:0;margin-bottom:10px" data-dc-id="layer-pending-banner">
+      <span class="banner-text">WG 指定网段已修改，应用并重连后生效。</span>
+      <button class="banner-cta" id="btn-apply-layer" data-dc-id="btn-apply-layer">应用并重连</button>
+    </div>
+
+    <!-- VIEW A: WIREGUARD -->
+    <div id="view-wg" data-dc-id="panel-wireguard">
+      <section class="master-card" data-dc-id="wg-status-card">
+        <div class="master-top">
+          <div class="master-info">
+            <div class="status-eyebrow">
+              <span class="pulse-dot wg" id="wg-dot"></span>
+              <span id="wg-eyebrow">仅 WireGuard · 后台保持已开启</span>
+            </div>
+            <h2 class="master-title" id="wg-title">已连接</h2>
+            <div class="master-sub mono" id="wg-sub">10.10.0.2 → 10.10.0.1</div>
+          </div>
+          <button class="btn-pill danger-soft" id="btn-wg-power" data-dc-id="wg-power-btn">断开</button>
+        </div>
+      </section>
+
+      <div class="sec-head" data-dc-id="sec-wg-keep">
+        <span class="sec-label">连接保持</span>
+      </div>
+      <section class="card" data-dc-id="wg-keep-card">
+        <div class="list-row plain">
+          <div class="row-main">
+            <div class="row-title">后台保持在线</div>
+            <div class="row-sub">仅 WG 超时后自动退避重试（3s–60s）</div>
+          </div>
+          <button class="ios-switch" role="switch" aria-checked="true" id="sw-keep" data-dc-id="toggle-keep-wg" aria-label="后台保持在线"></button>
+        </div>
+      </section>
+      <div class="help-foot">手动断开、取消恢复或关闭此开关会立即停止重试；不适用于完整隧道或 Root 失败。</div>
+
+      <div class="sec-head" data-dc-id="sec-wg-params">
+        <span class="sec-label">隧道参数</span>
+        <span class="badge teal" id="wg-hs-badge">已握手</span>
+      </div>
+      <section class="card" data-dc-id="wg-params-card">
+        <div class="list-row plain"><div class="row-main"><div class="row-title">本机地址</div></div><div class="kv-val ink mono">10.10.0.2</div></div>
+        <div class="list-row plain"><div class="row-main"><div class="row-title">对端地址</div></div><div class="kv-val ink mono">10.10.0.1</div></div>
+        <div class="list-row plain"><div class="row-main"><div class="row-title">公网入口</div></div><div class="kv-val ink mono">home.example.com:51820</div></div>
+      </section>
+
+      <div class="sec-head" data-dc-id="sec-wg-routes">
+        <span class="sec-label">通过 WG 访问的网段</span>
+        <span class="badge blue" id="route-count">2 / 64</span>
+      </div>
+      <section class="card" data-dc-id="wg-routes-card">
+        <div id="route-list"></div>
+        <button class="add-route-btn" id="btn-add-route" data-dc-id="btn-add-cidr">
+          <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M8 3v10M3 8h10"/></svg>
+          <span>添加 IP 网段</span>
+        </button>
+      </section>
+      <div class="help-foot" id="routes-note">仅单独连接 WG 时生效，其他流量和 DNS 沿用当前网络。完整连接期间暂停，断开 VXLAN 后自动恢复。</div>
+    </div>
+
+    <!-- VIEW B: VXLAN + DHCP -->
+    <div id="view-vx" hidden data-dc-id="panel-vxlan">
+      <section class="master-card" data-dc-id="vx-status-card">
+        <div class="master-top">
+          <div class="master-info">
+            <div class="status-eyebrow">
+              <span class="pulse-dot off" id="vx-dot"></span>
+              <span id="vx-eyebrow">WireGuard 已就绪 · 可复用接口</span>
+            </div>
+            <h2 class="master-title" id="vx-title">未连接</h2>
+            <div class="master-sub mono" id="vx-sub">连接后通过家庭 DHCP 接管 IPv4</div>
+          </div>
+          <button class="btn-pill primary" id="btn-vx-power" data-dc-id="vx-power-btn">连接</button>
+        </div>
+        <div class="banner warn" id="vx-bridge-lock" hidden data-dc-id="vx-bridge-lock-banner">
+          <span class="banner-text">热点正在使用完整隧道，请先停止桥接后再单独断开 VXLAN。</span>
+        </div>
+      </section>
+
+      <div class="sec-head">
+        <span class="sec-label">下层依赖</span>
+      </div>
+      <section class="card">
+        <button class="list-row clickable" onclick="switchLayer('wg')" data-dc-id="link-to-wg">
+          <span class="icon-badge teal"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg></span>
+          <div class="row-main">
+            <div class="row-title">WireGuard 外层链路</div>
+            <div class="row-sub mono" id="vx-wg-dep">10.10.0.2 → 10.10.0.1（复用现有接口）</div>
+          </div>
+          <div class="row-right">
+            <span class="badge teal" id="vx-wg-badge">已握手</span>
+            <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 3l5 5-5 5"/></svg>
+          </div>
+        </button>
+      </section>
+
+      <div class="sec-head" data-dc-id="sec-vx-params">
+        <span class="sec-label">VXLAN 参数</span>
+        <span class="badge muted" id="vx-param-badge">待连接</span>
+      </div>
+      <section class="card" data-dc-id="vx-params-card">
+        <div class="list-row plain"><div class="row-main"><div class="row-title">VNI</div></div><div class="kv-val ink mono">100</div></div>
+        <div class="list-row plain"><div class="row-main"><div class="row-title">UDP 端口</div></div><div class="kv-val ink mono">4789</div></div>
+        <div class="list-row plain"><div class="row-main"><div class="row-title">TAP MTU</div></div><div class="kv-val ink mono">1360</div></div>
+      </section>
+
+      <div class="sec-head" data-dc-id="sec-dhcp-lease">
+        <span class="sec-label">DHCP 租约</span>
+        <span class="badge muted" id="dhcp-badge">未获取</span>
+      </div>
+      <section class="card" data-dc-id="dhcp-lease-card">
+        <div id="dhcp-empty" class="card-pad" style="font-size:12.5px;color:var(--sub)">获取租约后显示家庭 IP、子网掩码、网关、DHCP DNS 与公网 IPv6 限制状态。</div>
+        <div id="dhcp-rows" hidden>
+          <div class="list-row plain"><div class="row-main"><div class="row-title">家庭 IP</div></div><div class="kv-val ink mono">192.168.10.42</div></div>
+          <div class="list-row plain"><div class="row-main"><div class="row-title">子网掩码</div></div><div class="kv-val ink mono">255.255.255.0</div></div>
+          <div class="list-row plain"><div class="row-main"><div class="row-title">默认网关</div></div><div class="kv-val ink mono">192.168.10.1</div></div>
+          <div class="list-row plain"><div class="row-main"><div class="row-title">DHCP DNS</div></div><div class="kv-val ink mono">192.168.10.1, .53</div></div>
+          <div class="list-row plain"><div class="row-main"><div class="row-title">公网 IPv6</div></div><span class="badge ok">已限制直连</span></div>
+          <button class="list-row plain clickable" data-dc-id="btn-linklocal-dns" onclick="showToast('跳转日志页查看：已接管链路本地 DNS fe80::1%wlan0')">
+            <div class="row-main">
+              <div class="row-title" style="color:var(--accent)">链路本地 DNS · 查看日志</div>
+              <div class="row-sub mono">fe80::1%wlan0 已透明转发至家庭 DNS</div>
+            </div>
+            <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="var(--accent)" stroke-width="2" stroke-linecap="round"><path d="M6 3l5 5-5 5"/></svg>
+          </button>
+        </div>
+      </section>
+      <div class="help-foot">单独断开 VXLAN 会释放家庭租约并保留 WireGuard，自动恢复指定网段列表。</div>
+    </div>
+  </main>
+
+  <nav class="tabbar" data-dc-id="bottom-tabbar">
+    <button class="tab-item"><svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M3 10.5L12 3l9 7.5"/><path d="M5 9.5V19a1.5 1.5 0 001.5 1.5h11A1.5 1.5 0 0019 19V9.5"/></svg><span>概览</span></button>
+    <button class="tab-item is-active"><svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><polygon points="12 2 2 7 12 12 22 7 12 2"/><polyline points="2 17 12 22 22 17"/><polyline points="2 12 12 17 22 12"/></svg><span>隧道</span></button>
+    <button class="tab-item hotspot-only"><svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M5 12.55a11 11 0 0114.08 0"/><path d="M8.53 16.11a6 6 0 016.95 0"/><circle cx="12" cy="19.5" r="1" fill="currentColor"/></svg><span>热点</span></button>
+    <button class="tab-item"><svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 6h16M4 12h16M4 18h10"/></svg><span>日志</span></button>
+    <button class="tab-item"><svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 00.33 1.82l.06.06a2 2 0 01-2.83 2.83l-.06-.06a1.65 1.65 0 00-1.82-.33 1.65 1.65 0 00-1 1.51V21a2 2 0 01-4 0v-.09a1.65 1.65 0 00-1-1.51 1.65 1.65 0 00-1.82.33l-.06.06a2 2 0 01-2.83-2.83l.06-.06a1.65 1.65 0 00.33-1.82 1.65 1.65 0 00-1.51-1H3a2 2 0 010-4h.09a1.65 1.65 0 001.51-1 1.65 1.65 0 00-.33-1.82l-.06-.06a2 2 0 012.83-2.83l.06.06a1.65 1.65 0 001.82.33H9a1.65 1.65 0 001-1.51V3a2 2 0 014 0v.09a1.65 1.65 0 001 1.51 1.65 1.65 0 001.82-.33l.06-.06a2 2 0 012.83 2.83l-.06.06a1.65 1.65 0 00-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 010 4h-.09a1.65 1.65 0 00-1.51 1z"/></svg><span>配置</span></button>
+  </nav>
+
+  <!-- Add/Edit CIDR Route Bottom Sheet -->
+  <div class="sheet-backdrop" id="sheet-cidr" hidden data-dc-id="cidr-sheet">
+    <div class="sheet">
+      <div class="sheet-grab"></div>
+      <div class="sheet-head">
+        <h3 class="sheet-title" id="cidr-sheet-title">添加 IP 网段</h3>
+        <button class="text-action" onclick="document.getElementById('sheet-cidr').hidden=true">取消</button>
+      </div>
+      <div class="sheet-body">
+        <p style="font-size:12.5px;color:var(--sub);margin:0">例如 <span class="mono">10.60.0.0/16</span> 或 <span class="mono">172.16.4.9</span>。单个 IP 自动补全 <span class="mono">/32</span>，禁止默认路由、保留地址及重叠网段。</p>
+        <label class="field-label" for="cidr-input">IPv4 地址或 CIDR</label>
+        <input class="field-input mono" id="cidr-input" placeholder="10.80.0.0/16" autocomplete="off">
+        <div class="err-text" id="cidr-err"></div>
+        <button class="btn-block primary" id="cidr-save" style="margin-top:8px">保存网段</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="toast" id="toast" hidden></div>
+</div>
+
+<script>
+let layer = 'wg';
+let wgUp = true, vxUp = false, keepWG = true, dirtyRoutes = false;
+let routes = ['10.60.0.0/16', '172.16.4.9/32'];
+let editIndex = -1;
+let toastTimer;
+
+function showToast(m) {
+  const t = document.getElementById('toast');
+  t.textContent = m; t.hidden = false;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => t.hidden = true, 2400);
+}
+
+function switchLayer(next) {
+  layer = next;
+  document.getElementById('tab-wg').classList.toggle('is-active', layer === 'wg');
+  document.getElementById('tab-vx').classList.toggle('is-active', layer === 'vx');
+  document.getElementById('view-wg').hidden = layer !== 'wg';
+  document.getElementById('view-vx').hidden = layer !== 'vx';
+}
+
+document.getElementById('tab-wg').addEventListener('click', () => switchLayer('wg'));
+document.getElementById('tab-vx').addEventListener('click', () => switchLayer('vx'));
+
+function renderRoutes() {
+  const list = document.getElementById('route-list');
+  list.innerHTML = '';
+  document.getElementById('route-count').textContent = `${routes.length} / 64`;
+  if (routes.length === 0) {
+    list.innerHTML = '<div class="card-pad" style="font-size:12.5px;color:var(--sub)">尚未添加指定网段，仅 WG 连接时仅访问对端隧道 IP。</div>';
+    return;
+  }
+  routes.forEach((cidr, idx) => {
+    const row = document.createElement('div');
+    row.className = 'route-row';
+    row.setAttribute('data-dc-id', `wg-route-item-${idx}`);
+    row.innerHTML = `
+      <button class="route-cidr mono" title="点击编辑">${cidr}</button>
+      <button class="btn-remove">移除</button>
+    `;
+    row.querySelector('.route-cidr').addEventListener('click', () => openCidr(idx));
+    row.querySelector('.btn-remove').addEventListener('click', () => {
+      routes.splice(idx, 1);
+      if (wgUp && !vxUp) dirtyRoutes = true;
+      renderAll();
+      showToast(`已移除网段 ${cidr}`);
+    });
+    list.appendChild(row);
+  });
+}
+
+function renderAll() {
+  document.getElementById('l-vpn').hidden = !wgUp;
+  document.getElementById('layer-dirty').hidden = !(dirtyRoutes && wgUp && !vxUp);
+
+  // WG state
+  document.getElementById('wg-dot').className = 'pulse-dot ' + (vxUp ? '' : wgUp ? 'wg' : 'off');
+  document.getElementById('wg-eyebrow').textContent = vxUp
+    ? 'WireGuard · 已承载 VXLAN'
+    : wgUp
+      ? (keepWG ? '仅 WireGuard · 后台保持已开启' : '仅 WireGuard · 手动连接')
+      : '外层加密隧道 · 未连接';
+  document.getElementById('wg-title').textContent = wgUp ? '已连接' : '未连接';
+  document.getElementById('btn-wg-power').textContent = wgUp ? '断开' : '连接';
+  document.getElementById('btn-wg-power').className = wgUp ? 'btn-pill danger-soft' : 'btn-pill primary';
+  document.getElementById('wg-hs-badge').textContent = wgUp ? '已握手' : '未握手';
+  document.getElementById('wg-hs-badge').className = wgUp ? 'badge teal' : 'badge muted';
+  document.getElementById('sw-keep').setAttribute('aria-checked', String(keepWG));
+  document.getElementById('routes-note').textContent = vxUp
+    ? '完整连接期间暂停（全部 IPv4 走家庭网关）。可继续编辑，断开 VXLAN 后自动恢复最新列表。'
+    : dirtyRoutes
+      ? '已保存网段修改，点击上方「应用并重连」立即生效。'
+      : '仅单独连接 WG 时生效，其他流量和 DNS 沿用当前网络。';
+
+  // VXLAN state
+  document.getElementById('vx-dot').className = 'pulse-dot ' + (vxUp ? '' : 'off');
+  document.getElementById('vx-eyebrow').textContent = vxUp
+    ? 'VXLAN + DHCP · dltap0 已接管 IPv4'
+    : wgUp ? 'WireGuard 已就绪 · 点击连接复用现有接口' : '未连接 · 点击连接将同时建立 WireGuard';
+  document.getElementById('vx-title').textContent = vxUp ? '已连接' : '未连接';
+  document.getElementById('vx-sub').textContent = vxUp ? '192.168.10.42/24 · 网关 192.168.10.1' : '连接后通过家庭 DHCP 接管 IPv4';
+  document.getElementById('btn-vx-power').textContent = vxUp ? '断开' : '连接';
+  document.getElementById('btn-vx-power').className = vxUp ? 'btn-pill danger-soft' : 'btn-pill primary';
+  document.getElementById('vx-param-badge').textContent = vxUp ? '转发中' : '待连接';
+  document.getElementById('vx-param-badge').className = vxUp ? 'badge ok' : 'badge muted';
+  document.getElementById('dhcp-badge').textContent = vxUp ? '已获取' : '未获取';
+  document.getElementById('dhcp-badge').className = vxUp ? 'badge ok' : 'badge muted';
+  document.getElementById('dhcp-empty').hidden = vxUp;
+  document.getElementById('dhcp-rows').hidden = !vxUp;
+  document.getElementById('vx-wg-badge').textContent = wgUp ? '已握手' : '未连接';
+  document.getElementById('vx-wg-badge').className = wgUp ? 'badge teal' : 'badge muted';
+  document.getElementById('vx-wg-dep').textContent = wgUp ? '10.10.0.2 → 10.10.0.1（复用现有接口）' : '未连接 · 启动 VXLAN 时会自动拉起 WG';
+
+  renderRoutes();
+}
+
+document.getElementById('btn-wg-power').addEventListener('click', () => {
+  if (wgUp) {
+    wgUp = false; vxUp = false; dirtyRoutes = false;
+    showToast('已断开 WireGuard（若含 VXLAN 一并释放）');
+  } else {
+    wgUp = true;
+    showToast('已单独建立 WireGuard 连接');
+  }
+  renderAll();
+});
+
+document.getElementById('btn-vx-power').addEventListener('click', () => {
+  if (vxUp) {
+    vxUp = false; dirtyRoutes = false;
+    showToast('已断开 VXLAN 与 DHCP，保留 WG 并恢复最新指定网段');
+  } else {
+    const autoWg = !wgUp;
+    wgUp = true; vxUp = true; dirtyRoutes = false;
+    showToast(autoWg ? '已自动拉起 WireGuard 并完成 VXLAN + DHCP' : '已复用 WG 补全 VXLAN + DHCP（WG 指定网段暂停）');
+  }
+  renderAll();
+});
+
+document.getElementById('sw-keep').addEventListener('click', () => {
+  keepWG = !keepWG;
+  renderAll();
+  showToast(keepWG ? '已开启 WG 后台保持在线' : '已关闭后台保持（停止任何自动重试）');
+});
+
+document.getElementById('btn-apply-layer').addEventListener('click', () => {
+  dirtyRoutes = false;
+  renderAll();
+  showToast('已重新应用 WireGuard 与最新网段列表');
+});
+
+function openCidr(idx) {
+  editIndex = idx;
+  document.getElementById('cidr-sheet-title').textContent = idx < 0 ? '添加 IP 网段' : '编辑 IP 网段';
+  document.getElementById('cidr-input').value = idx < 0 ? '' : routes[idx];
+  document.getElementById('cidr-err').textContent = '';
+  document.getElementById('sheet-cidr').hidden = false;
+  setTimeout(() => document.getElementById('cidr-input').focus(), 40);
+}
+
+document.getElementById('btn-add-route').addEventListener('click', () => openCidr(-1));
+
+document.getElementById('cidr-save').addEventListener('click', () => {
+  const raw = document.getElementById('cidr-input').value.trim();
+  const err = document.getElementById('cidr-err');
+  const m = raw.match(/^(\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3})(?:\/(\d{1,2}))?$/);
+  if (!m) { err.textContent = '填写 IPv4 地址或网段，例如 10.60.0.0/16'; return; }
+  const parts = m[1].split('.').map(Number);
+  if (parts.some(n => n > 255)) { err.textContent = '请输入有效的 IPv4 地址'; return; }
+  const bits = m[2] === undefined ? 32 : Number(m[2]);
+  if (bits < 1 || bits > 32) { err.textContent = '前缀范围 1–32（拒绝默认路由 /0）'; return; }
+  if (parts[0] === 0 || parts[0] === 127 || parts[0] >= 224) { err.textContent = '网段不能覆盖保留地址或默认路由'; return; }
+  const norm = `${m[1]}/${bits}`;
+  if (routes.some((r, i) => i !== editIndex && r === norm)) { err.textContent = `与 ${norm} 重复`; return; }
+  if (editIndex < 0) routes.push(norm); else routes[editIndex] = norm;
+  if (wgUp && !vxUp) dirtyRoutes = true;
+  document.getElementById('sheet-cidr').hidden = true;
+  renderAll();
+  showToast(vxUp ? '已保存网段（断开 VXLAN 后生效）' : '已保存网段');
+});
+
+document.getElementById('l-theme').addEventListener('click', () => document.body.classList.toggle('theme-dark'));
+renderAll();
+</script>
+</body>
+</html>

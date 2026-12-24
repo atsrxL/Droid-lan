@@ -16,11 +16,12 @@ import java.util.concurrent.Executors;
 import java.util.function.Consumer;
 import static net.droidlan.LocalApService.Config;
 
-/** The creation form always uses the verified Root reservation. */
+/** Surge-styled dedicated Root hotspot card, creation sheet, and FLAG_SECURE QR dialog. */
 final class LocalApPanel {
     private static final Executor settingsIO=Executors.newSingleThreadExecutor();
     private final MainActivity a;
     private final TextView state,detail,primary,share;
+    private final View shareGap;
     private final boolean wifi;
     private LocalApService.Session displayed;
     private Sheet credentials;
@@ -31,19 +32,27 @@ final class LocalApPanel {
     LocalApPanel(MainActivity activity,LinearLayout parent){
         a=activity;
         wifi=a.getPackageManager().hasSystemFeature(android.content.pm.PackageManager.FEATURE_WIFI);
-        LinearLayout box=a.panel(),header=a.row();
-        a.add(header,a.icon("wifi",a.ui.action),22,22);a.gap(header,9);
-        a.grow(header,a.text("专用热点",a.sectionTitle(),a.ui.ink,true));
-        state=a.text("",13,a.ui.sub,true);header.addView(state);
-        a.block(box,header);a.gap(box,9);
-        detail=a.text("",13,a.ui.sub,false);
+        LinearLayout sec=a.row();sec.setPadding(a.dp(4),a.dp(2),a.dp(4),a.dp(6));
+        a.grow(sec,a.text("专用热点 · Root",12,a.ui.muted,true));
+        state=a.text("",11,a.ui.sub,true);a.pad(state,7,3);
+        sec.addView(state);
+        a.block(parent,sec);
+
+        LinearLayout box=a.panel();
+        LinearLayout head=a.row();
+        a.add(head,a.iconBadge("wifi",a.ui.primary),28,28);a.gap(head,10);
+        a.grow(head,a.text("专用热点",15,a.ui.ink,true));
+        a.block(box,head);a.gap(box,8);
+        detail=a.text("",12,a.ui.sub,false);
         detail.setLineSpacing(a.dp(2),1.08f);a.block(box,detail);a.gap(box,12);
+
+        LinearLayout actions=a.row();
         primary=a.button("创建专用热点",a.ui.surface,a.ui.action,this::action);
-        a.block(box,primary);
         share=a.button("连接二维码",a.ui.action,a.ui.soft,this::share);
-        LinearLayout.LayoutParams lp=a.lp(MainActivity.FULL,MainActivity.AUTO,0);
-        lp.topMargin=a.dp(8);box.addView(share,lp);
-        a.block(parent,box);a.gap(parent,a.gapSize());
+        shareGap=new Space(a);
+        a.grow(actions,primary);a.add(actions,shareGap,8,8);a.grow(actions,share);
+        a.block(box,actions);
+        a.block(parent,box);
     }
     void refresh(boolean systemBridge,boolean localBridge,boolean bridgeReady,boolean ownerChanged){
         this.localBridge=localBridge;
@@ -51,6 +60,7 @@ final class LocalApPanel {
         boolean pending=session!=null&&session.pending;
         boolean blocked=session!=null&&!session.errorFor(Profile.selected(a)).isEmpty();
         share.setEnabled(!pending&&!blocked&&(!localBridge||bridgeReady));
+        share.setAlpha(share.isEnabled()?1f:.45f);
         if(!share.isEnabled()&&credentials!=null)credentials.dialog.dismiss();
         if(displayed!=session){
             if(credentials!=null)credentials.dialog.dismiss();
@@ -58,14 +68,16 @@ final class LocalApPanel {
         }
         boolean active=session!=null&&session.active();
         share.setVisibility(active?View.VISIBLE:View.GONE);
+        shareGap.setVisibility(active?View.VISIBLE:View.GONE);
         boolean available=Build.VERSION.SDK_INT>=37&&wifi&&!systemBridge;
         primary.setEnabled(session!=null||available);
-        primary.setAlpha(primary.isEnabled()?1f:.5f);
+        primary.setAlpha(primary.isEnabled()?1f:.48f);
         primary.setText(active?"停止专用热点":session!=null?"取消启动":"创建专用热点");
-        primary.setBackground(a.bg(session==null?a.ui.primary:a.ui.negativeBg,13,0));
+        primary.setBackground(a.bg(session==null?a.ui.primary:a.ui.negativeBg,10,0));
         primary.setTextColor(session==null?Color.WHITE:a.ui.negative);
         state.setText(active?(pending?"检查中":"运行中"):session!=null?"启动中":"已关闭");
-        state.setTextColor(active?a.ui.positive:a.ui.sub);
+        state.setTextColor(active?(pending?a.ui.caution:a.ui.positive):a.ui.sub);
+        state.setBackground(a.bg(active?(pending?a.ui.amber:a.ui.mint):a.ui.tint,6,0));
         String note;
         if(session!=null){
             note=session.config.name+"  ·  "+session.config.bandLabel()+(active?"  ·  "+session.securityLabel():"")
@@ -97,15 +109,14 @@ final class LocalApPanel {
         });
     }
     private EditText input(Sheet sheet,String label,String text,boolean password){
-        a.gap(sheet.body,12);a.block(sheet.body,a.text(label,13,a.ui.sub,true));a.gap(sheet.body,6);
+        a.gap(sheet.body,10);a.block(sheet.body,a.text(label,12,a.ui.sub,true));a.gap(sheet.body,5);
         EditText field=new EditText(a);
         field.setInputType(InputType.TYPE_CLASS_TEXT|(password?InputType.TYPE_TEXT_VARIATION_PASSWORD:InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS));
-        field.setSingleLine();field.setTextSize(15);field.setTextColor(a.ui.ink);field.setContentDescription("输入"+label);
-        // setSingleLine installs a single-line transformation, including on password inputs.
+        field.setSingleLine();field.setTextSize(14);field.setTextColor(a.ui.ink);field.setContentDescription("输入"+label);
         if(password)field.setTransformationMethod(android.text.method.PasswordTransformationMethod.getInstance());
         field.setSaveEnabled(false);field.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS);
         field.setImeOptions(android.view.inputmethod.EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING);
-        field.setBackground(a.bg(a.ui.tint,13,0));a.pad(field,12,11);field.setText(text);
+        field.setBackground(a.bg(a.ui.surface,9,a.ui.stroke));a.pad(field,11,9);field.setText(text);
         a.block(sheet.body,field);return field;
     }
     void configure(){
@@ -129,7 +140,7 @@ final class LocalApPanel {
         if(unreadable)s.note("info","无法解密上次配置，已临时生成新值。保存或启动后才会替换原记录。",a.ui.caution,a.ui.amber);
         CheckBox bridge=new CheckBox(a);bridge.setText("启动后自动桥接");
         bridge.setChecked(stored==null||stored.autoBridge);bridge.setTextColor(a.ui.ink);a.block(s.body,bridge);
-        TextView note=a.text("",13,a.ui.sub,false);a.block(s.body,note);
+        TextView note=a.text("",12,a.ui.sub,false);a.block(s.body,note);
         Runnable hint=()->note.setText(bridge.isChecked()
                 ?"仅使用 Root。检查通过后自动连接，已连接的隧道会重连一次。仅限隔离测试网，就绪后再接入终端。"
                 :"仅使用 Root。只开本地热点，手机隧道保持原状。");
@@ -143,16 +154,16 @@ final class LocalApPanel {
             key.setSelection(key.length());
         });
         a.block(s.body,visible);a.gap(s.body,6);
-        a.block(s.body,a.text("频段",13,a.ui.sub,true));a.gap(s.body,6);
+        a.block(s.body,a.text("频段",12,a.ui.sub,true));a.gap(s.body,4);
         RadioGroup bands=new RadioGroup(a);bands.setOrientation(RadioGroup.HORIZONTAL);
         for(int band:new int[]{SoftApConfiguration.BAND_2GHZ,SoftApConfiguration.BAND_5GHZ}){
             RadioButton radio=new RadioButton(a);radio.setId(View.generateViewId());radio.setTag(band);
             radio.setText(band==SoftApConfiguration.BAND_2GHZ?"2.4 GHz":"5 GHz");radio.setTextColor(a.ui.ink);
-            bands.addView(radio,new RadioGroup.LayoutParams(0,a.dp(44),1));
+            bands.addView(radio,new RadioGroup.LayoutParams(0,a.dp(40),1));
             if(band==initial.band)bands.check(radio.getId());
         }
         a.block(s.body,bands);
-        TextView error=a.text("",13,a.ui.negative,false);
+        TextView error=a.text("",12,a.ui.negative,false);
         LinearLayout actions=a.row(),notice=a.row();
         a.grow(notice,a.text("启动时自动记住配置，仅在本机加密保存。",12,a.ui.sub,false));
         if(stored!=null||unreadable){
@@ -210,9 +221,9 @@ final class LocalApPanel {
             });
         };
         a.grow(actions,a.button("仅保存",a.ui.action,a.ui.soft,()->submit.accept(false)));
-        a.gap(actions,10);
+        a.gap(actions,8);
         a.grow(actions,a.button("启动专用热点",a.ui.surface,a.ui.action,()->submit.accept(true)));
-        a.block(s.body,actions);
+        a.gap(s.body,8);a.block(s.body,actions);
         s.dialog.setOnDismissListener(d->{key.setText("");s.body.removeAllViews();});
     }
     private static String escape(String s){
@@ -246,7 +257,7 @@ final class LocalApPanel {
             }
             ImageView tile=new ImageView(a);tile.setImageBitmap(qr);tile.setContentDescription("Wi-Fi 连接二维码");
             tile.setScaleType(ImageView.ScaleType.FIT_CENTER);
-            a.add(s.body,tile,MainActivity.FULL,Math.min(256,a.sw-56));
+            a.add(s.body,tile,MainActivity.FULL,Math.min(240,a.sw-56));
         }catch(WriterException e){s.paragraph("二维码生成失败，请手动输入以下信息。");}
         s.field("热点名称",c.name);s.field("密码",c.password);s.field("频段",c.bandLabel());
         s.field("加密方式",session.securityLabel());

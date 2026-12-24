@@ -14,7 +14,7 @@ import static net.droidlan.TunnelService.*;
 
 public final class MainActivity extends Activity {
     Palette ui;
-    int sw,sh,edge,railWidth,toolbarHeight,cardPad;
+    int sw,sh,edge,toolbarHeight,cardPad;
     boolean small,tablet,wide;
     private NavigationShell shell;
     private Dashboard dashboard;
@@ -34,18 +34,20 @@ public final class MainActivity extends Activity {
     private TextView wgTab,vxTabButton;
     private LinearLayout root,body;
     private ScrollView scroll;
-    private TextView diagnose,keyText,save,editorHint;
+    private TextView diagnose,diagnoseSub,keyText,save,editorHint;
+    private LinearLayout diagnoseRow,applyRow;
+    private View applyLine;
     private final EditText[] inputs=new EditText[8];
-    private TextView applyTunnel;
     private HotspotPanel hotspot;
     HomePanel homePanel;
     private HomeWatch homeWatch;
     private int returnPage;
     private int page;
+    private int lastLayer=WG_PAGE;
     private boolean creating;
-    private boolean expanded;
     private final Runnable repaint=this::refresh;
     private final Runnable apChanged=()->{profile.readBridge();refresh();};
+
     @Override protected void onCreate(Bundle state){
         ui=new Palette(this);
         setTheme(ui.dark?R.style.AppThemeDark:R.style.AppTheme);
@@ -55,15 +57,15 @@ public final class MainActivity extends Activity {
         homeWatch=HomeWatch.get(this);
         Configuration config=getResources().getConfiguration();
         sw=config.screenWidthDp;sh=config.screenHeightDp;
-        small=sw<530;tablet=sw>=600&&sh>=960;wide=sw>=962;
-        railWidth=tablet?76:sw<370?50:sw<=410?54:60;
-        edge=tablet?32:sw<=340?8:sw<370?9:sw<=410?12:small?14:20;
-        cardPad=tablet?26:sw<=340?10:sw<370?11:sw<=410?13:small?16:19;
-        toolbarHeight=tablet?82:sh<790?52:sh<914?58:64;
+        small=sw<390;tablet=sw>=600;wide=sw>=840;
+        edge=tablet?24:sw<=340?12:16;
+        cardPad=tablet?18:sw<=340?12:14;
+        toolbarHeight=tablet?56:50;
         root=column();root.setBackgroundColor(ui.bg);
         root.setOnApplyWindowInsetsListener((v,in)->{
             Insets i=in.getInsets(WindowInsets.Type.systemBars()|WindowInsets.Type.displayCutout()|WindowInsets.Type.ime());
-            int side=Math.max(0,(v.getWidth()-dp(wide?1220:834))/2);
+            int maxW=wide?900:tablet?720:620;
+            int side=Math.max(0,(v.getWidth()-dp(maxW))/2);
             v.setPadding(side+i.left,i.top,side+i.right,i.bottom);return WindowInsets.CONSUMED;
         });
         setContentView(root);
@@ -71,9 +73,11 @@ public final class MainActivity extends Activity {
         getWindow().getInsetsController().setSystemBarsAppearance(ui.dark?0:bars,bars);
         profiles=(ProfileControls)getLastNonConfigurationInstance();
         if(profiles==null)profiles=new ProfileControls();
-        expanded=sw>=760&&getSharedPreferences("display",0).getBoolean("railOpen",false);
         if(state!=null && !profile.id.equals(state.getString("profileId")))state=null;
-        if(state!=null){page=state.getInt("page");returnPage=state.getInt("returnPage");vxTab=state.getBoolean("vxTab");}
+        if(state!=null){
+            page=state.getInt("page");returnPage=state.getInt("returnPage");
+            vxTab=state.getBoolean("vxTab");lastLayer=state.getInt("lastLayer",WG_PAGE);
+        }
         if(state==null&&LocalApService.OPEN.equals(getIntent().getAction()))page=HOTSPOT;
         show(page);
         if(state!=null&&page==3&&state.containsKey("pendingCheck"))checkSheet(state.getInt("pendingCheck"));
@@ -120,7 +124,7 @@ public final class MainActivity extends Activity {
     @Override protected void onSaveInstanceState(Bundle state){
         super.onSaveInstanceState(state);state.putInt("page",page);
         state.putString("profileId",profile.id);state.putBoolean("vxTab",vxTab);
-        state.putInt("returnPage",returnPage);
+        state.putInt("returnPage",returnPage);state.putInt("lastLayer",lastLayer);
         state.putString("wizardMode",wizardMode);
         if(diagnostics!=null&&diagnostics.dialog.isShowing())state.putInt("pendingCheck",checkNumber);
         if(scroll!=null&&wizard==null)state.putInt("scrollY",scroll.getScrollY());
@@ -142,7 +146,6 @@ public final class MainActivity extends Activity {
     }
     @Override public void onBackPressed(){
         if(wizard!=null){wizard.back();return;}
-        if(shell.collapseOverlay())return;
         if(page!=0)navigate(page==1?returnPage:0);else super.onBackPressed();
     }
     void cycleTheme(){
@@ -157,9 +160,11 @@ public final class MainActivity extends Activity {
         profiles.manage();
     }
     String profileName(){return profile.name();}
-    int widthAvailable(){return sw-railWidth-edge*2;}
-    int sectionTitle(){return tablet?20:17;}
-    int gapSize(){return tablet?19:sh<790?10:sh<914?12:14;}
+    int lastLayerPage(){return lastLayer;}
+    HomeNetwork.State watchState(){return homeWatch.state;}
+    int widthAvailable(){return Math.min(sw,wide?900:tablet?720:620)-edge*2;}
+    int sectionTitle(){return tablet?16:15;}
+    int gapSize(){return tablet?14:10;}
     void fit(TextView t,int min,int max){
         t.setSingleLine();t.setHorizontallyScrolling(false);t.setEllipsize(android.text.TextUtils.TruncateAt.END);
         t.setAutoSizeTextTypeUniformWithConfiguration(min,max,1,android.util.TypedValue.COMPLEX_UNIT_SP);
@@ -172,12 +177,12 @@ public final class MainActivity extends Activity {
     Switch switchControl(){
         Switch toggle=new Switch(this);
         int[][] states={{android.R.attr.state_checked},{}};
-        GradientDrawable track=bg(ui.tint,16,0);
+        GradientDrawable track=bg(ui.tint,15,0);
         track.setSize(dp(46),dp(27));track.setPadding(dp(3),dp(3),dp(3),dp(3));
-        GradientDrawable thumb=bg(0xffffffff,13,0);thumb.setSize(dp(21),dp(21));
+        GradientDrawable thumb=bg(0xffffffff,12,0);thumb.setSize(dp(21),dp(21));
         toggle.setTrackDrawable(track);toggle.setThumbDrawable(new InsetDrawable(thumb,0,dp(3),0,dp(3)));
         toggle.setTrackTintList(new ColorStateList(states,new int[]{
-                ui.pick(0xff285af2,0xff577efa),ui.pick(0xffd2dae6,0xff44536b)}));
+                ui.active,ui.pick(0xffd6d6dc,0xff3a3a3c)}));
         toggle.setThumbTintList(ColorStateList.valueOf(0xffffffff));
         toggle.setSwitchMinWidth(dp(46));toggle.setMinimumHeight(dp(40));toggle.setSplitTrack(false);
         return toggle;
@@ -198,23 +203,64 @@ public final class MainActivity extends Activity {
     }
     void click(View v,Runnable run){
         v.setOnClickListener(x->run.run());v.setFocusable(true);
-        v.setForeground(new RippleDrawable(ColorStateList.valueOf(ui.pick(0x202664db,0x33c7dcff)),null,bg(ui.surface,14,0)));
+        v.setForeground(new RippleDrawable(ColorStateList.valueOf(ui.pick(0x18007aff,0x280a84ff)),null,bg(ui.surface,12,0)));
     }
     TextView text(String s,int size,int color,boolean bold){
         TextView t=new TextView(this);t.setText(s);t.setTextColor(color);t.setTextSize(size);
         t.setIncludeFontPadding(false);t.setGravity(Gravity.CENTER_VERTICAL);
-        if(bold)t.setTypeface(Typeface.create(Typeface.SANS_SERIF,size>=16?700:630,false));
+        if(bold)t.setTypeface(Typeface.create(Typeface.SANS_SERIF,size>=16?700:600,false));
         return t;
     }
     TextView button(String s,int fg,int color,Runnable run){
         boolean solid=color==ui.action&&fg==ui.surface;
-        TextView t=text(s,14,solid?0xffffffff:fg,true);t.setGravity(Gravity.CENTER);t.setMinHeight(dp(44));
-        t.setBackground(bg(solid?ui.primary:color,13,0));pad(t,sw<370?10:14,8);click(t,run);return t;
+        TextView t=text(s,14,solid?0xffffffff:fg,true);t.setGravity(Gravity.CENTER);t.setMinHeight(dp(40));
+        t.setBackground(bg(solid?ui.primary:color,10,0));pad(t,sw<370?10:14,7);click(t,run);return t;
+    }
+    TextView pillButton(String s,int fg,int color,Runnable run){
+        boolean solid=color==ui.action&&fg==ui.surface;
+        TextView t=text(s,13,solid?0xffffffff:fg,true);t.setGravity(Gravity.CENTER);t.setMinHeight(dp(34));
+        t.setBackground(bg(solid?ui.primary:color,17,0));pad(t,14,6);click(t,run);return t;
+    }
+    TextView badge(String s,int fg,int bgColor){
+        TextView t=text(s,11,fg,true);
+        t.setBackground(bg(bgColor,6,0));
+        pad(t,7,3);
+        return t;
+    }
+    FrameLayout iconBadge(String iconName,int bgColor){
+        FrameLayout tile=new FrameLayout(this);
+        tile.setBackground(bg(bgColor,7,0));
+        tile.addView(icon(iconName,0xffffffff),new FrameLayout.LayoutParams(dp(15),dp(15),Gravity.CENTER));
+        return tile;
+    }
+    LinearLayout sectionHeader(LinearLayout parent,String title,String link,Runnable action){
+        LinearLayout head=row();
+        head.setPadding(dp(4),dp(12),dp(4),dp(6));
+        grow(head,text(title,12,ui.muted,true));
+        if(link!=null&&!link.isEmpty()){
+            if(action!=null){
+                TextView right=text(link,12,ui.action,true);
+                glyph(right,"right",ui.action,12,true);pad(right,2,3);
+                click(right,action);head.addView(right);
+            }else{
+                head.addView(text(link,12,ui.muted,false));
+            }
+        }
+        block(parent,head);
+        return head;
     }
     LinearLayout panel(){
-        LinearLayout l=column();l.setBackground(bg(ui.surface,22,ui.stroke));pad(l,cardPad,15);return l;
+        LinearLayout l=column();l.setBackground(bg(ui.surface,14,ui.stroke));pad(l,cardPad,13);return l;
+    }
+    LinearLayout groupCard(){
+        LinearLayout l=column();l.setBackground(bg(ui.surface,14,ui.stroke));return l;
     }
     void line(LinearLayout p){View v=new View(this);v.setBackgroundColor(ui.line);add(p,v,FULL,1);}
+    void insetLine(LinearLayout p,int startDp){
+        View v=new View(this);v.setBackgroundColor(ui.line);
+        LinearLayout.LayoutParams params=lp(FULL,1,0);params.setMarginStart(dp(startDp));
+        p.addView(v,params);
+    }
     void block(LinearLayout p,View v){add(p,v,FULL,AUTO);}
     Artwork icon(String n,int c){return new Artwork(this,n,c);}
     void openSettings(){if(page!=1)openConnection();}
@@ -223,31 +269,65 @@ public final class MainActivity extends Activity {
         if(page==WG_PAGE||page==VX_PAGE)vxTab=page==VX_PAGE;
         returnPage=page;show(1);
     }
+    private LinearLayout groupedRow(LinearLayout card,boolean divider,String iconName,int badgeColor,
+            String titleText,String subText,View trailing,Runnable onClick){
+        if(divider)insetLine(card,iconName==null?14:53);
+        LinearLayout r=row();pad(r,14,11);
+        if(iconName!=null){add(r,iconBadge(iconName,badgeColor),28,28);gap(r,11);}
+        LinearLayout textCol=column();
+        TextView titleView=text(titleText,14,ui.ink,true);
+        if(onClick!=null)titleView.setOnClickListener(x->onClick.run());
+        block(textCol,titleView);
+        if(subText!=null&&!subText.isEmpty()){
+            gap(textCol,2);
+            TextView sub=text(subText,12,ui.sub,false);
+            sub.setLineSpacing(dp(1),1.05f);
+            block(textCol,sub);
+        }
+        grow(r,textCol);
+        if(trailing!=null){gap(r,8);r.addView(trailing);}
+        else if(onClick!=null){gap(r,6);add(r,icon("right",ui.muted),13,13);}
+        if(onClick!=null)click(r,onClick);
+        block(card,r);
+        return r;
+    }
+
     private void configurationPage(){
-        LinearLayout title=row();grow(title,text("配置",sw<370?21:24,ui.ink,true));
-        diagnose=button("环境检测",ui.action,ui.soft,()->{
+        sectionHeader(body,"当前配置 · "+profile.name(),null,null);
+        LinearLayout cfgCard=groupCard();
+        groupedRow(cfgCard,false,"settings",ui.primary,"编辑配置","WireGuard · VXLAN · 本机密钥与 CLI",null,this::openConnection);
+        groupedRow(cfgCard,true,"vx",ui.indigo,"MikroTik 配置向导","生成 RouterOS 7 只读查询与写入 CLI 脚本",null,()->{
+            openConnection();openRouter("both");
+        });
+        applyLine=new View(this);applyLine.setBackgroundColor(ui.line);
+        LinearLayout.LayoutParams alp=lp(FULL,1,0);alp.setMarginStart(dp(53));cfgCard.addView(applyLine,alp);
+        applyRow=groupedRow(cfgCard,false,"refresh",ui.orange,"应用并重连","已保存的新隧道参数待重连后生效",
+                badge("待应用",ui.caution,ui.amber),this::confirmApply);
+        block(body,cfgCard);
+
+        sectionHeader(body,"家庭网络",null,null);
+        homePanel=new HomePanel(this,profile,body);
+
+        sectionHeader(body,"诊断与版本",null,null);
+        LinearLayout maint=groupCard();
+        Runnable runDiag=()->{
             if(busy){toast("请先断开当前连接");return;}
             checkSheet(finishedChecks);service(CHECK);
-        });
-        glyph(diagnose,"check",ui.action,17,false);title.addView(diagnose);block(body,title);gap(body,gapSize());
-        LinearLayout settings=panel(),head=row();
-        grow(head,text(profile.name(),sectionTitle(),ui.ink,true));
-        head.addView(button("编辑配置",ui.action,ui.soft,this::openConnection));
-        block(settings,head);gap(settings,9);
-        TextView details=text("WireGuard 连接路由器。VXLAN 获取家庭 DHCP 地址后，设备通过家庭网关上网，并使用下发的 DNS。",14,ui.sub,false);
-        details.setLineSpacing(dp(2),1.1f);
-        block(settings,details);
-        applyTunnel=button("应用并重连",ui.surface,ui.action,this::confirmApply);
-        LinearLayout.LayoutParams margin=lp(FULL,AUTO,0);margin.topMargin=dp(12);settings.addView(applyTunnel,margin);
-        block(body,settings);gap(body,gapSize());
-        homePanel=new HomePanel(this,profile,body);
-        gap(body,gapSize());
-        LinearLayout about=panel();
-        LinearLayout release=row();
-        grow(release,text("Droid LAN  "+AppUpdate.version(this),14,ui.ink,true));
-        release.addView(button("检查更新",ui.action,ui.soft,()->UpdatePanel.open(this)));
-        block(about,release);block(body,about);
+        };
+        diagnose=text("环境检测",14,ui.ink,true);
+        diagnose.setOnClickListener(x->runDiag.run());
+        diagnoseSub=text("检查 Root、WireGuard、TAP 与清理隧道残留",12,ui.sub,false);
+        diagnoseRow=row();pad(diagnoseRow,14,11);
+        add(diagnoseRow,iconBadge("pulse",ui.teal),28,28);gap(diagnoseRow,11);
+        LinearLayout diagText=column();block(diagText,diagnose);gap(diagText,2);block(diagText,diagnoseSub);
+        grow(diagnoseRow,diagText);gap(diagnoseRow,6);add(diagnoseRow,icon("right",ui.muted),13,13);
+        click(diagnoseRow,runDiag);
+        block(maint,diagnoseRow);
+
+        groupedRow(maint,true,"refresh",ui.muted,"检查更新","Droid LAN "+AppUpdate.version(this),null,()->UpdatePanel.open(this));
+        block(body,maint);
     }
+
     private void checkSheet(int completed){
         checkNumber=completed;
         diagnostics=sheet("环境检测");
@@ -273,7 +353,7 @@ public final class MainActivity extends Activity {
         }else{
             result.note("info",fault.isEmpty()?"检测已取消":fault,ui.caution,ui.amber);
         }
-        gap(result.body,14);
+        gap(result.body,12);
         block(result.body,button("清理隧道残留",ui.action,ui.soft,()->{
             if(busy){toast("请先断开当前连接");return;}
             checkSheet(finishedChecks);service(REPAIR);
@@ -283,17 +363,18 @@ public final class MainActivity extends Activity {
     }
     void show(int tab){
         if(tab==4||tab==HOTSPOT&&!profile.cellular)tab=0;
+        if(tab==WG_PAGE||tab==VX_PAGE)lastLayer=tab;
         if(homePanel!=null)homePanel.detach();
         if(sheet!=null){sheet.dismiss();sheet=null;}
-        if(shell!=null)expanded=sw>=760&&shell.open;
         page=tab;layers=null;root.removeAllViews();
-        diagnostics=null;keyText=null;diagnose=null;applyTunnel=null;hotspot=null;homePanel=null;dashboard=null;logsPanel=null;
-        shell=new NavigationShell(this,tab,expanded);
+        diagnostics=null;keyText=null;diagnose=null;diagnoseSub=null;diagnoseRow=null;applyRow=null;applyLine=null;
+        hotspot=null;homePanel=null;dashboard=null;logsPanel=null;
+        shell=new NavigationShell(this,tab);
         add(root,shell,FULL,FULL);
         scroll=new ScrollView(this);scroll.setVerticalScrollBarEnabled(false);
         scroll.setFillViewport(true);
         body=column();
-        body.setPadding(dp(edge),dp(sh<914?6:9),dp(edge),dp(sh<790?8:sh<914?10:16));
+        body.setPadding(dp(edge),dp(10),dp(edge),dp(18));
         scroll.addView(body,new ScrollView.LayoutParams(FULL,AUTO));shell.content(scroll);
         if(tab==0)dashboard=new Dashboard(this,body,profile,homeWatch);
         else if(tab==WG_PAGE||tab==VX_PAGE)layers=new LayerPanel(this,body,profile,homeWatch,tab==WG_PAGE);
@@ -325,16 +406,15 @@ public final class MainActivity extends Activity {
     }
     void identity(LinearLayout p,boolean editable){
         LinearLayout box=panel(),head=row();
-        add(head,icon("key",ui.action),21,21);gap(head,8);grow(head,text("本机公钥",16,ui.ink,true));
-        LinearLayout copy=row();pad(copy,6,6);
-        add(copy,icon("copy",ui.action),17,17);gap(copy,6);copy.addView(text("复制",14,ui.action,true));
-        click(copy,()->copy("本机公钥",profile.publicKey()));head.addView(copy);block(box,head);
-        gap(box,8);keyText=text("",13,ui.ink,false);keyText.setTypeface(Typeface.MONOSPACE);
+        add(head,iconBadge("key",ui.primary),24,24);gap(head,8);grow(head,text("本机公钥",15,ui.ink,true));
+        TextView copyBtn=text("复制",13,ui.action,true);pad(copyBtn,6,4);
+        click(copyBtn,()->copy("本机公钥",profile.publicKey()));head.addView(copyBtn);block(box,head);
+        gap(box,8);keyText=text("",12,ui.ink,false);keyText.setTypeface(Typeface.MONOSPACE);
         keyText.setTextIsSelectable(true);block(box,keyText);
-        gap(box,10);block(box,text("将此公钥添加到家里路由器的 WireGuard 对等端。",13,ui.sub,false));
+        gap(box,8);block(box,text("将此公钥添加到家里路由器的 WireGuard 对等端。",12,ui.sub,false));
         if(editable){
-            gap(box,10);block(box,text("TAP MAC   "+profile.mac(),13,ui.sub,false));
-            gap(box,12);block(box,button("重新生成密钥",ui.negative,ui.negativeBg,this::confirmGenerate));
+            gap(box,8);block(box,text("TAP MAC   "+profile.mac(),12,ui.sub,false));
+            gap(box,10);block(box,button("重新生成密钥",ui.negative,ui.negativeBg,this::confirmGenerate));
         }
         block(p,box);
     }
@@ -353,25 +433,25 @@ public final class MainActivity extends Activity {
         }).start();
     }
     void field(LinearLayout p,int i){
-        gap(p,14);block(p,text(Profile.labels[i],14,ui.sub,true));gap(p,7);
-        EditText e=new EditText(this);inputs[i]=e;e.setTextSize(15);e.setTextColor(ui.ink);e.setHintTextColor(ui.sub);
+        gap(p,11);block(p,text(Profile.labels[i],12,ui.sub,true));gap(p,5);
+        EditText e=new EditText(this);inputs[i]=e;e.setTextSize(14);e.setTextColor(ui.ink);e.setHintTextColor(ui.muted);
         e.setSingleLine();e.setInputType(i==0||i==1||i==3||i==4?
             InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS|InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD:InputType.TYPE_CLASS_NUMBER);
         e.setHint(i==0?"例如 home.example.com":i==1?"粘贴路由器的 WireGuard 公钥":Profile.defaults[i]);
-        e.setText(profile.v[i]);e.setBackground(bg(ui.bg,12,ui.stroke));pad(e,13,10);
-        e.setOnFocusChangeListener((v,active)->e.setBackground(bg(active?ui.surface:ui.bg,12,active?ui.action:ui.stroke)));
-        add(p,e,FULL,51);
+        e.setText(profile.v[i]);e.setBackground(bg(ui.bg,9,ui.stroke));pad(e,11,8);
+        e.setOnFocusChangeListener((v,active)->e.setBackground(bg(active?ui.surface:ui.bg,9,active?ui.action:ui.stroke)));
+        add(p,e,FULL,44);
     }
     void pair(LinearLayout p,int a,int b){
-        if(widthAvailable()<358){field(p,a);field(p,b);return;}
-        LinearLayout r=row(),l=column(),t=column();grow(r,l);gap(r,14);grow(r,t);field(l,a);field(t,b);block(p,r);
+        if(widthAvailable()<330){field(p,a);field(p,b);return;}
+        LinearLayout r=row(),l=column(),t=column();grow(r,l);gap(r,10);grow(r,t);field(l,a);field(t,b);block(p,r);
     }
     private void routerButtons(LinearLayout panel,RouterConfig.Mode mode){
         boolean vx=mode==RouterConfig.Mode.VX_ONLY;
         String name=vx?"VXLAN":"WireGuard";
-        gap(panel,14);
+        gap(panel,12);
         block(panel,button("复制 "+name+" CLI",ui.surface,ui.action,()->copyRouterCli(mode,name)));
-        gap(panel,9);
+        gap(panel,8);
         block(panel,button(name+" 配置向导与 CLI",ui.action,ui.soft,()->openRouter(vx?"vx":"wg")));
     }
     private void copyRouterCli(RouterConfig.Mode mode,String name){
@@ -407,8 +487,8 @@ public final class MainActivity extends Activity {
     }
     private void selectSection(boolean vx){
         vxTab=vx;wgBody.setVisibility(vx?View.GONE:View.VISIBLE);vxBody.setVisibility(vx?View.VISIBLE:View.GONE);
-        wgTab.setBackground(bg(vx?ui.soft:ui.primary,12,0));wgTab.setTextColor(vx?ui.action:0xffffffff);
-        vxTabButton.setBackground(bg(vx?ui.primary:ui.soft,12,0));vxTabButton.setTextColor(vx?0xffffffff:ui.action);
+        wgTab.setBackground(vx?null:bg(ui.surface,8,0));wgTab.setTextColor(vx?ui.sub:ui.ink);
+        vxTabButton.setBackground(vx?bg(ui.surface,8,0):null);vxTabButton.setTextColor(vx?ui.ink:ui.sub);
         wgTab.setSelected(!vx);vxTabButton.setSelected(vx);
         editorState();
     }
@@ -422,52 +502,55 @@ public final class MainActivity extends Activity {
             editorHint.setText(restarting?"正在重新连接…":pending?"已保存。点「应用」重新连接。":
                     "两页一起应用，可选择稍后重连。");
             editorHint.setTextColor(pending?ui.caution:ui.sub);
-            editorHint.setBackground(bg(pending?ui.amber:ui.tint,12,0));
+            editorHint.setBackground(bg(pending?ui.amber:ui.tint,10,0));
         }
     }
     void settings(){
-        LinearLayout title=row();TextView back=text("隧道配置",sw<370?18:21,ui.ink,true);
-        glyph(back,"back",ui.ink,18,false);pad(back,0,10);click(back,()->navigate(returnPage));grow(title,back);
-        save=button("保存配置",ui.surface,ui.action,()->save(live()?"both":vxTab?"vx":"wg"));
-        if(small){save.setTextSize(13);pad(save,10,9);}
-        title.addView(save);block(body,title);gap(body,14);
+        LinearLayout title=row();TextView back=text("返回",15,ui.action,true);
+        glyph(back,"back",ui.action,16,false);pad(back,0,6);click(back,()->navigate(returnPage));grow(title,back);
+        save=pillButton("保存配置",ui.surface,ui.action,()->save(live()?"both":vxTab?"vx":"wg"));
+        title.addView(save);block(body,title);gap(body,10);
+
+        // Surge segmented bar
         LinearLayout tabs=row();
-        wgTab=button("WireGuard",ui.action,ui.soft,()->selectSection(false));
-        vxTabButton=button("VXLAN",ui.action,ui.soft,()->selectSection(true));
-        grow(tabs,wgTab);gap(tabs,10);grow(tabs,vxTabButton);block(body,tabs);gap(body,14);
-        editorHint=text("",13,ui.sub,false);pad(editorHint,13,11);
-        LinearLayout.LayoutParams hint=lp(FULL,AUTO,0);hint.bottomMargin=dp(13);body.addView(editorHint,hint);
+        tabs.setBackground(bg(ui.surface2,10,0));pad(tabs,3,3);
+        wgTab=text("WireGuard",13,ui.ink,true);wgTab.setGravity(Gravity.CENTER);wgTab.setMinHeight(dp(32));
+        vxTabButton=text("VXLAN",13,ui.sub,true);vxTabButton.setGravity(Gravity.CENTER);vxTabButton.setMinHeight(dp(32));
+        click(wgTab,()->selectSection(false));click(vxTabButton,()->selectSection(true));
+        grow(tabs,wgTab);gap(tabs,3);grow(tabs,vxTabButton);block(body,tabs);gap(body,12);
+
+        editorHint=text("",12,ui.sub,false);pad(editorHint,12,9);
+        LinearLayout.LayoutParams hint=lp(FULL,AUTO,0);hint.bottomMargin=dp(10);body.addView(editorHint,hint);
         wgBody=column();vxBody=column();block(body,wgBody);block(body,vxBody);
-        LinearLayout wg=panel();block(wg,text("WireGuard 加密隧道",18,ui.ink,true));
+
+        LinearLayout wg=panel();block(wg,text("WireGuard 加密隧道",16,ui.ink,true));
         field(wg,0);field(wg,2);field(wg,1);pair(wg,3,4);
         routerButtons(wg,RouterConfig.Mode.WG_ONLY);
         LinearLayout wgExtra=column();identity(wgExtra,true);
         section(wgBody,wg,wgExtra);
-        LinearLayout vx=panel();block(vx,text("VXLAN 二层隧道",18,ui.ink,true));
-        pair(vx,5,6);field(vx,7);gap(vx,12);
-        block(vx,text("两端的 VNI 和 VXLAN 端口需一致。TAP MTU 建议 1360。",13,ui.sub,false));
+
+        LinearLayout vx=panel();block(vx,text("VXLAN 二层隧道",16,ui.ink,true));
+        pair(vx,5,6);field(vx,7);gap(vx,10);
+        block(vx,text("两端的 VNI 和 VXLAN 端口需一致。TAP MTU 建议 1360。",12,ui.sub,false));
         routerButtons(vx,RouterConfig.Mode.VX_ONLY);
-        LinearLayout scope=panel();block(scope,text("连接顺序与路由",16,ui.ink,true));gap(scope,10);
-        block(scope,text("WireGuard → VXLAN → DHCP。获取地址后通过家庭网关上网。",14,ui.sub,false));
-        gap(scope,13);block(scope,text("TAP MAC   "+profile.mac(),13,ui.sub,false));
+        LinearLayout scope=panel();block(scope,text("连接顺序与路由",15,ui.ink,true));gap(scope,8);
+        block(scope,text("WireGuard → VXLAN → DHCP。获取地址后通过家庭网关上网。",13,ui.sub,false));
+        gap(scope,10);block(scope,text("TAP MAC   "+profile.mac(),12,ui.sub,false));
         section(vxBody,vx,scope);selectSection(vxTab);
-        LinearLayout guide=row();guide.setBackground(bg(ui.soft,17,ui.stroke));pad(guide,16,15);
-        add(guide,icon("vx",ui.action),27,27);gap(guide,12);
-        LinearLayout guideText=column();block(guideText,text("MikroTik 完整向导",17,ui.action,true));gap(guideText,5);
-        block(guideText,text("一起配置两段隧道，可分开复制或生成完整 RouterOS CLI。",13,ui.sub,false));
-        grow(guide,guideText);gap(guide,8);add(guide,icon("right",ui.action),22,22);
-        click(guide,this::openRouter);block(body,guide);gap(body,14);
-        LinearLayout files=row();
-        block(body,button("查看路由器端参数",ui.action,ui.surface,this::pairing));gap(body,12);
-        grow(files,button("导入配置",ui.action,ui.surface,()->manage(()->profiles.pick(ProfileControls.OPEN))));
-        gap(files,12);grow(files,button("导出全部",ui.action,ui.surface,()->manage(profiles::exportMenu)));block(body,files);
+
+        LinearLayout tools=groupCard();
+        groupedRow(tools,false,"vx",ui.indigo,"MikroTik 完整向导","一起配置两段隧道，生成 RouterOS CLI",null,this::openRouter);
+        groupedRow(tools,true,"logs",ui.primary,"查看路由器端参数","复制手动配置所需的公钥、IP、VNI 与 MAC",null,this::pairing);
+        groupedRow(tools,true,"copy",ui.purple,"导入配置","支持加密 .dlan 或普通 .json",null,()->manage(()->profiles.pick(ProfileControls.OPEN)));
+        groupedRow(tools,true,"up",ui.teal,"导出全部","导出全部配置为加密备份或 JSON",null,()->manage(profiles::exportMenu));
+        block(body,tools);
     }
     private void section(LinearLayout parent,LinearLayout form,LinearLayout extra){
         if(wide){
             LinearLayout columns=row();columns.setGravity(Gravity.TOP);block(parent,columns);
-            grow(columns,form);gap(columns,16);grow(columns,extra);
-        }else{block(parent,form);gap(parent,14);block(parent,extra);}
-        gap(parent,14);
+            grow(columns,form);gap(columns,14);grow(columns,extra);
+        }else{block(parent,form);gap(parent,12);block(parent,extra);}
+        gap(parent,12);
     }
     String[] draft(){
         String[] fields=new String[8];for(int i=0;i<8;i++)fields[i]=inputs[i].getText().toString().trim();return fields;
@@ -598,13 +681,17 @@ public final class MainActivity extends Activity {
     }
     void refresh(){
         if(isDestroyed()||wizard!=null)return;
+        if(shell!=null)shell.syncStatus();
         if(layers!=null){layers.refresh();return;}
         if(page==HOTSPOT){hotspot.refresh();return;}
         if(page==3){
-            diagnose.setEnabled(!busy);diagnose.setAlpha(busy?.55f:1f);
+            diagnoseRow.setEnabled(!busy);diagnoseRow.setAlpha(busy?.48f:1f);
+            diagnose.setEnabled(!busy);
             diagnose.setText(checking?"检测中":"环境检测");
+            diagnoseSub.setText(busy?"请先断开当前连接再执行检测或清理":"检查 Root、WireGuard、TAP 与清理隧道残留");
             checkProgress();homePanel.refresh();
-            applyTunnel.setVisibility(live()&&!restarting&&!changingLayer&&transportChanged(this,profile)?View.VISIBLE:View.GONE);
+            int applyVis=live()&&!restarting&&!changingLayer&&transportChanged(this,profile)?View.VISIBLE:View.GONE;
+            applyRow.setVisibility(applyVis);applyLine.setVisibility(applyVis);
             return;
         }
         if(page==2){logsPanel.refresh();return;}

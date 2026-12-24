@@ -1,0 +1,413 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>03 热点桥接 · 专用热点与隔离门控</title>
+<link rel="stylesheet" href="surge.css">
+<link rel="stylesheet" href="tweaks.css">
+<style>
+  .dual-actions {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 8px;
+    margin-top: 10px;
+  }
+  .qr-box {
+    width: 176px;
+    height: 176px;
+    margin: 6px auto 12px;
+    padding: 10px;
+    background: #ffffff;
+    border-radius: 12px;
+    border: 0.5px solid var(--sep-strong);
+  }
+  .secure-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    font-size: 11px;
+    font-weight: 650;
+    color: var(--active);
+    background: var(--active-bg);
+    padding: 3px 8px;
+    border-radius: 7px;
+    margin-bottom: 8px;
+  }
+  .check-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--ink);
+    margin: 4px 0 6px;
+  }
+  .check-row input {
+    width: 16px;
+    height: 16px;
+    accent-color: var(--accent);
+  }
+  .client-traffic {
+    font-size: 11.5px;
+    color: var(--sub);
+    margin-top: 2px;
+  }
+</style>
+</head>
+<body>
+<div class="app" data-dc-id="app-shell-hotspot">
+  <div class="statusbar" data-dc-id="status-bar">
+    <span class="num">14:10</span>
+    <div class="statusbar-right">
+      <span class="vpn-pill">LAN</span>
+      <svg width="15" height="11" viewBox="0 0 15 11" fill="currentColor"><rect x="0" y="7" width="2.5" height="4" rx="0.8"/><rect x="4" y="5" width="2.5" height="6" rx="0.8"/><rect x="8" y="2.5" width="2.5" height="8.5" rx="0.8"/><rect x="12" y="0" width="2.5" height="11" rx="0.8"/></svg>
+      <svg width="22" height="11" viewBox="0 0 22 11" fill="none"><rect x="0.7" y="0.7" width="18.2" height="9.6" rx="2.5" stroke="currentColor" stroke-width="1.2"/><rect x="2.5" y="2.5" width="13.5" height="6" rx="1.2" fill="currentColor"/><path d="M20.2 3.8v3.4" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
+    </div>
+  </div>
+
+  <header class="topbar" data-dc-id="top-bar">
+    <div class="topbar-title-wrap">
+      <h1 class="topbar-title">热点桥接</h1>
+      <span class="badge warn" data-dc-id="preview-badge">实验预览</span>
+    </div>
+    <div class="topbar-actions">
+      <button class="text-action" data-dc-id="btn-preflight-top" onclick="openPreflight()">预检</button>
+      <button class="icon-btn" id="h-theme" data-dc-id="theme-toggle" title="切换外观">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>
+      </button>
+    </div>
+  </header>
+
+  <main class="scroll" data-dc-id="hotspot-scroll">
+    <!-- Prototype state tester -->
+    <div class="proto-bar" data-dc-id="hotspot-state-bar">
+      <button class="proto-chip is-active" data-hs="bridged">专用已桥接</button>
+      <button class="proto-chip" data-hs="probing">检查中(锁码)</button>
+      <button class="proto-chip" data-hs="local">仅本地热点</button>
+      <button class="proto-chip" data-hs="shared">系统共享互斥</button>
+    </div>
+
+    <!-- Dedicated Root Hotspot Card -->
+    <div class="sec-head" data-dc-id="sec-dedicated-ap">
+      <span class="sec-label">专用热点 · Root（Android 17+）</span>
+      <span class="badge ok" id="ap-badge">运行中</span>
+    </div>
+    <section class="card card-pad" data-dc-id="dedicated-ap-card">
+      <div class="master-top">
+        <div class="master-info">
+          <div class="row-title mono" id="ap-ssid" style="font-size:15.5px;font-weight:700">DroidLAN-4821</div>
+          <div class="row-sub" id="ap-meta">5 GHz · WPA3/WPA2 · 隔离测试网已就绪</div>
+        </div>
+      </div>
+      <div class="banner warn" id="ap-gate-banner" hidden data-dc-id="ap-gate-banner">
+        <span class="banner-text" id="ap-gate-text">正在检查隔离条件，就绪前禁用连接二维码。</span>
+      </div>
+      <div class="dual-actions" data-dc-id="ap-action-bar">
+        <button class="btn-block danger-soft" id="btn-ap-primary" data-dc-id="btn-ap-primary">停止专用热点</button>
+        <button class="btn-block soft" id="btn-ap-qr" data-dc-id="btn-ap-qr">连接二维码</button>
+      </div>
+    </section>
+
+    <!-- Bridge Control Card -->
+    <div class="sec-head" data-dc-id="sec-bridge-control">
+      <span class="sec-label">二层桥接控制</span>
+    </div>
+    <section class="card" data-dc-id="bridge-control-card">
+      <div class="list-row">
+        <span class="icon-badge orange">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round"><path d="M5 12.55a11 11 0 0114.08 0"/><path d="M8.53 16.11a6 6 0 016.95 0"/><circle cx="12" cy="19.5" r="1.2" fill="currentColor"/></svg>
+        </span>
+        <div class="row-main">
+          <div class="row-title">启用桥接</div>
+          <div class="row-sub" id="br-state-sub">专用热点 · 已桥接 · dlap0 → dlvx0</div>
+        </div>
+        <button class="ios-switch" role="switch" aria-checked="true" id="sw-bridge" data-dc-id="toggle-enable-bridge" aria-label="启用桥接"></button>
+      </div>
+
+      <div class="list-row plain" data-dc-id="bridge-constraints-note">
+        <div class="row-main">
+          <div class="row-sub" style="white-space:normal;line-height:1.45" id="br-note">
+            仅限隔离测试 VLAN 与独立 VNI。每台终端从家庭路由器独立获取 IPv4 租约与 DNS；仅转发 IPv4 与 ARP，建议终端 MTU ≤ 1360。桥接期间禁止单独断开 VXLAN。
+          </div>
+        </div>
+      </div>
+
+      <button class="list-row clickable" data-dc-id="btn-preflight-row" onclick="openPreflight()">
+        <span class="icon-badge blue">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>
+        </span>
+        <div class="row-main">
+          <div class="row-title">热点桥接预检</div>
+          <div class="row-sub">只读核验卸载、BPF 规则与接口过滤（11 项证据）</div>
+        </div>
+        <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 3l5 5-5 5"/></svg>
+      </button>
+    </section>
+
+    <!-- Associated Clients Card -->
+    <div class="sec-head" data-dc-id="sec-clients">
+      <span class="sec-label" id="clients-heading">关联终端 · 2</span>
+      <span class="sec-label" id="clients-source">会话实时统计</span>
+    </div>
+    <section class="card" data-dc-id="clients-card">
+      <div id="clients-list">
+        <div class="list-row plain" data-dc-id="client-row-0">
+          <div class="row-main">
+            <div class="row-title mono">192.168.50.104</div>
+            <div class="row-sub mono">MAC 84:a9:3e:12:4c:91</div>
+            <div class="client-traffic mono">已转发 · ↑ 18.4 MB　↓ 245.1 MB</div>
+          </div>
+          <span class="badge ok">已租约</span>
+        </div>
+        <div class="list-row plain" data-dc-id="client-row-1">
+          <div class="row-main">
+            <div class="row-title mono">192.168.50.109</div>
+            <div class="row-sub mono">MAC dc:a6:32:77:09:2f</div>
+            <div class="client-traffic mono">已转发 · ↑ 2.1 MB　↓ 14.8 MB</div>
+          </div>
+          <span class="badge ok">已租约</span>
+        </div>
+      </div>
+      <div id="clients-local-box" hidden class="card-pad">
+        <div style="font-size:12.5px;color:var(--sub);margin-bottom:10px" id="local-clients-msg">当前为纯本地热点模式，按需通过 Root 读取关联终端与无线流量。</div>
+        <button class="btn-block soft" id="btn-read-clients" data-dc-id="btn-read-clients">读取终端 · Root</button>
+      </div>
+    </section>
+  </main>
+
+  <nav class="tabbar" data-dc-id="bottom-tabbar">
+    <button class="tab-item"><svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M3 10.5L12 3l9 7.5"/><path d="M5 9.5V19a1.5 1.5 0 001.5 1.5h11A1.5 1.5 0 0019 19V9.5"/></svg><span>概览</span></button>
+    <button class="tab-item"><svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><polygon points="12 2 2 7 12 12 22 7 12 2"/><polyline points="2 17 12 22 22 17"/><polyline points="2 12 12 17 22 12"/></svg><span>隧道</span></button>
+    <button class="tab-item is-active hotspot-only"><span class="tab-dot"></span><svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M5 12.55a11 11 0 0114.08 0"/><path d="M8.53 16.11a6 6 0 016.95 0"/><circle cx="12" cy="19.5" r="1" fill="currentColor"/></svg><span>热点</span></button>
+    <button class="tab-item"><svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 6h16M4 12h16M4 18h10"/></svg><span>日志</span></button>
+    <button class="tab-item"><svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 00.33 1.82l.06.06a2 2 0 01-2.83 2.83l-.06-.06a1.65 1.65 0 00-1.82-.33 1.65 1.65 0 00-1 1.51V21a2 2 0 01-4 0v-.09a1.65 1.65 0 00-1-1.51 1.65 1.65 0 00-1.82.33l-.06.06a2 2 0 01-2.83-2.83l.06-.06a1.65 1.65 0 00.33-1.82 1.65 1.65 0 00-1.51-1H3a2 2 0 010-4h.09a1.65 1.65 0 001.51-1 1.65 1.65 0 00-.33-1.82l-.06-.06a2 2 0 012.83-2.83l.06.06a1.65 1.65 0 001.82.33H9a1.65 1.65 0 001-1.51V3a2 2 0 014 0v.09a1.65 1.65 0 001 1.51 1.65 1.65 0 001.82-.33l.06-.06a2 2 0 012.83 2.83l-.06.06a1.65 1.65 0 00-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 010 4h-.09a1.65 1.65 0 00-1.51 1z"/></svg><span>配置</span></button>
+  </nav>
+
+  <!-- QR Share Sheet (FLAG_SECURE) -->
+  <div class="sheet-backdrop" id="sheet-qr" hidden data-dc-id="qr-share-sheet">
+    <div class="sheet">
+      <div class="sheet-grab"></div>
+      <div class="sheet-head">
+        <h3 class="sheet-title">连接专用热点</h3>
+        <button class="text-action" onclick="document.getElementById('sheet-qr').hidden=true">完成</button>
+      </div>
+      <div class="sheet-body" style="text-align:center">
+        <span class="secure-pill">
+          <svg width="11" height="11" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="7" width="10" height="7" rx="1.6"/><path d="M5.5 7V5a2.5 2.5 0 015 0v2"/></svg>
+          本机离线生成 · 防截屏保护
+        </span>
+        <div class="qr-box">
+          <svg viewBox="0 0 21 21" width="100%" height="100%" shape-rendering="crispEdges">
+            <rect width="21" height="21" fill="#fff"/>
+            <path fill="#111" d="M0 0h7v7H0zm1 1v5h5V1zm1 1h3v3H2zm12-2h7v7h-7zm1 1v5h5V1zm1 1h3v3h-3zM0 14h7v7H0zm1 1v5h5v-5zm1 1h3v3H2zm6-15h2v1H8zm3 0h2v2h-2zM8 3h1v2H8zm2 1h3v1h-3zM8 6h2v2H8zm3 1h2v1h-2zM0 8h2v2H0zm3 0h1v3H3zm2 1h2v2H5zm3 0h3v2H8zm4 0h2v1h-2zm3-1h2v2h-2zm3 1h3v2h-3zM1 11h2v2H1zm4 1h2v1H5zm3 0h2v2H8zm3-1h3v2h-3zm4 1h2v2h-2zm3 0h2v1h-2zM8 15h2v2H8zm3-1h2v3h-2zm3 1h2v2h-2zm3-1h3v2h-3zM8 18h3v3H8zm4 1h2v2h-2zm3-1h2v3h-2zm3 1h3v2h-3z"/>
+          </svg>
+        </div>
+        <div class="card" style="text-align:left">
+          <div class="list-row plain"><div class="row-main"><div class="row-title">热点名称</div></div><div class="kv-val ink mono">DroidLAN-4821</div></div>
+          <div class="list-row plain"><div class="row-main"><div class="row-title">密码</div></div><div class="kv-val ink mono">K7mP9xQ4rT2vN8wB</div></div>
+          <div class="list-row plain"><div class="row-main"><div class="row-title">频段与加密</div></div><div class="kv-val ink">5 GHz · WPA3/WPA2</div></div>
+        </div>
+        <p style="font-size:11.5px;color:var(--sub);margin:8px 0 0">仅向隔离测试网的可信终端分享。已连接的终端请重连 Wi-Fi 续租。</p>
+      </div>
+    </div>
+  </div>
+
+  <!-- Create Dedicated AP Sheet -->
+  <div class="sheet-backdrop" id="sheet-create" hidden data-dc-id="create-ap-sheet">
+    <div class="sheet">
+      <div class="sheet-grab"></div>
+      <div class="sheet-head">
+        <h3 class="sheet-title">创建专用热点</h3>
+        <button class="text-action" onclick="document.getElementById('sheet-create').hidden=true">取消</button>
+      </div>
+      <div class="sheet-body">
+        <label class="check-row"><input type="checkbox" id="chk-auto" checked> 启动后自动桥接（推荐）</label>
+        <p style="font-size:11.5px;color:var(--sub);margin:0 0 8px" id="auto-hint">仅使用 Root。核对隔离条件后自动连接或重连隧道，就绪后再扫码。</p>
+
+        <label class="field-label">热点名称（1–32 UTF-8 字节）</label>
+        <input class="field-input mono" id="in-ssid" value="DroidLAN-4821">
+
+        <label class="field-label">热点密码（8–63 可打印 ASCII）</label>
+        <input class="field-input mono" id="in-pass" type="password" value="K7mP9xQ4rT2vN8wB">
+        <label class="check-row" style="font-size:12px;font-weight:500;color:var(--sub);margin-top:6px">
+          <input type="checkbox" id="chk-show-pw"> 显示密码
+        </label>
+
+        <label class="field-label">单频频段</label>
+        <div class="seg-wrap two" style="margin-top:4px">
+          <button class="seg-btn" id="band-24" onclick="setBand(24)">2.4 GHz</button>
+          <button class="seg-btn is-active" id="band-5" onclick="setBand(5)">5 GHz</button>
+        </div>
+
+        <div style="display:flex;align-items:center;justify-content:space-between;margin-top:12px">
+          <span style="font-size:11.5px;color:var(--sub)">Keystore + AES-GCM 本机加密保存，不随备份导出</span>
+          <button class="text-action" style="font-size:12px;color:var(--danger)" onclick="showToast('已忘记配置并恢复随机凭据')">忘记配置</button>
+        </div>
+
+        <div class="sheet-actions">
+          <button class="btn-block soft" onclick="document.getElementById('sheet-create').hidden=true;showToast('专用热点配置已保存（未启动）')">仅保存</button>
+          <button class="btn-block primary" onclick="document.getElementById('sheet-create').hidden=true;setScenario(document.getElementById('chk-auto').checked?'probing':'local');showToast('正在通过 Root 启动专用热点…')">启动专用热点</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Preflight Evidence Sheet -->
+  <div class="sheet-backdrop" id="sheet-pre" hidden data-dc-id="preflight-sheet">
+    <div class="sheet">
+      <div class="sheet-grab"></div>
+      <div class="sheet-head">
+        <h3 class="sheet-title">热点桥接预检</h3>
+        <button class="text-action" onclick="document.getElementById('sheet-pre').hidden=true">关闭</button>
+      </div>
+      <div class="sheet-body">
+        <div class="banner ok" style="margin-top:0;margin-bottom:10px">
+          <span class="banner-text">当前 Root 专用热点满足隔离条件，允许桥接至隔离测试网。</span>
+        </div>
+        <div class="card">
+          <div class="list-row plain"><div class="row-main"><div class="row-title">无线角色</div></div><div class="kv-val ink mono">local-only (dlap0)</div></div>
+          <div class="list-row plain"><div class="row-main"><div class="row-title">共享上行</div></div><div class="kv-val ink mono">rmnet_data0 (蜂窝)</div></div>
+          <div class="list-row plain"><div class="row-main"><div class="row-title">硬件卸载 / HAL</div></div><div class="kv-val ink">未启用 / 无旁路</div></div>
+          <div class="list-row plain"><div class="row-main"><div class="row-title">BPF 规则与流量</div></div><div class="kv-val ink mono">0 规则 · 0 B</div></div>
+          <div class="list-row plain"><div class="row-main"><div class="row-title">接口过滤钩子</div></div><div class="kv-val ink">本会话隔离就绪</div></div>
+        </div>
+        <button class="btn-block soft" style="margin-top:12px" onclick="showToast('已重新执行只读预检')">重新检查</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="toast" id="toast" hidden></div>
+</div>
+
+<script>
+let hs = 'bridged';
+let toastTimer;
+
+function showToast(m) {
+  const t = document.getElementById('toast');
+  t.textContent = m; t.hidden = false;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => t.hidden = true, 2400);
+}
+
+function openPreflight() {
+  document.getElementById('sheet-pre').hidden = false;
+}
+
+function setBand(b) {
+  document.getElementById('band-24').classList.toggle('is-active', b === 24);
+  document.getElementById('band-5').classList.toggle('is-active', b === 5);
+}
+
+function setScenario(next) {
+  hs = next;
+  document.querySelectorAll('.proto-chip').forEach(c => c.classList.toggle('is-active', c.dataset.hs === hs));
+
+  const apBadge = document.getElementById('ap-badge');
+  const apSsid = document.getElementById('ap-ssid');
+  const apMeta = document.getElementById('ap-meta');
+  const gate = document.getElementById('ap-gate-banner');
+  const gateText = document.getElementById('ap-gate-text');
+  const btnPrimary = document.getElementById('btn-ap-primary');
+  const btnQr = document.getElementById('btn-ap-qr');
+  const swBridge = document.getElementById('sw-bridge');
+  const brSub = document.getElementById('br-state-sub');
+  const cList = document.getElementById('clients-list');
+  const cLocal = document.getElementById('clients-local-box');
+  const cHead = document.getElementById('clients-heading');
+
+  if (hs === 'bridged') {
+    apBadge.textContent = '运行中'; apBadge.className = 'badge ok';
+    apSsid.textContent = 'DroidLAN-4821';
+    apMeta.textContent = '5 GHz · WPA3/WPA2 · 隔离测试网已就绪';
+    gate.hidden = true;
+    btnPrimary.textContent = '停止专用热点'; btnPrimary.className = 'btn-block danger-soft'; btnPrimary.disabled = false;
+    btnQr.hidden = false; btnQr.disabled = false;
+    swBridge.disabled = false; swBridge.setAttribute('aria-checked', 'true');
+    brSub.textContent = '专用热点 · 已桥接 · dlap0 → dlvx0';
+    cList.hidden = false; cLocal.hidden = true;
+    cHead.textContent = '关联终端 · 2';
+  } else if (hs === 'probing') {
+    apBadge.textContent = '检查中'; apBadge.className = 'badge warn';
+    apSsid.textContent = 'DroidLAN-4821';
+    apMeta.textContent = '5 GHz · Root · 正在核验隔离条件';
+    gate.hidden = false;
+    gateText.textContent = '桥接尚未就绪：已锁定「连接二维码」和「启用桥接」开关，防止终端提前扫码偷跑移动数据。';
+    btnPrimary.textContent = '停止专用热点'; btnPrimary.className = 'btn-block danger-soft'; btnPrimary.disabled = false;
+    btnQr.hidden = false; btnQr.disabled = true;
+    document.getElementById('sheet-qr').hidden = true;
+    swBridge.disabled = true; swBridge.setAttribute('aria-checked', 'true');
+    brSub.textContent = '正在自动检查桥接条件…';
+    cList.hidden = true; cLocal.hidden = true;
+    cHead.textContent = '关联终端';
+  } else if (hs === 'local') {
+    apBadge.textContent = '运行中'; apBadge.className = 'badge teal';
+    apSsid.textContent = 'DroidLAN-4821';
+    apMeta.textContent = '5 GHz · 仅本地通信 · 手机隧道保持原状';
+    gate.hidden = true;
+    btnPrimary.textContent = '停止专用热点'; btnPrimary.className = 'btn-block danger-soft'; btnPrimary.disabled = false;
+    btnQr.hidden = false; btnQr.disabled = false;
+    swBridge.disabled = false; swBridge.setAttribute('aria-checked', 'false');
+    brSub.textContent = '已关闭 · 打开开关可将当前专用热点接入隔离网';
+    cList.hidden = true; cLocal.hidden = false;
+    cHead.textContent = '关联终端（纯本地）';
+  } else if (hs === 'shared') {
+    apBadge.textContent = '已互斥禁用'; apBadge.className = 'badge muted';
+    apSsid.textContent = '专用热点已关闭';
+    apMeta.textContent = '系统共享桥接已启用，请先停用并重连后再创建专用热点';
+    gate.hidden = false;
+    gateText.textContent = '双模式强互斥：当前配置启用了「系统共享桥接」，已禁用创建专用热点按钮。';
+    btnPrimary.textContent = '创建专用热点'; btnPrimary.className = 'btn-block primary'; btnPrimary.disabled = true;
+    btnQr.hidden = true;
+    swBridge.disabled = false; swBridge.setAttribute('aria-checked', 'true');
+    brSub.textContent = '系统共享桥接 · 等待开启系统热点';
+    cList.hidden = true; cLocal.hidden = true;
+    cHead.textContent = '关联终端';
+  }
+}
+
+document.querySelectorAll('.proto-chip').forEach(c => {
+  c.addEventListener('click', () => setScenario(c.dataset.hs));
+});
+
+document.getElementById('btn-ap-primary').addEventListener('click', () => {
+  if (hs === 'shared') return;
+  if (document.getElementById('btn-ap-primary').textContent.includes('停止')) {
+    showToast('已停止专用热点，手机隧道保持连接');
+    document.getElementById('sheet-create').hidden = false;
+  } else {
+    document.getElementById('sheet-create').hidden = false;
+  }
+});
+
+document.getElementById('btn-ap-qr').addEventListener('click', () => {
+  document.getElementById('sheet-qr').hidden = false;
+});
+
+document.getElementById('sw-bridge').addEventListener('click', () => {
+  if (hs === 'bridged') { setScenario('local'); showToast('已关闭桥接（切回纯本地热点）'); }
+  else if (hs === 'local') { setScenario('bridged'); showToast('已核验并启用专用热点桥接'); }
+  else if (hs === 'shared') { setScenario('local'); showToast('已停用系统共享桥接，解锁专用热点'); }
+});
+
+document.getElementById('btn-read-clients').addEventListener('click', () => {
+  document.getElementById('local-clients-msg').textContent = '已读取 1 台本地终端：192.168.43.15 · MAC 2a:61:8f:40:1c:02（↑ 410 KB ↓ 3.2 MB）';
+  document.getElementById('btn-read-clients').textContent = '刷新终端 · Root';
+});
+
+document.getElementById('chk-show-pw').addEventListener('change', (e) => {
+  document.getElementById('in-pass').type = e.target.checked ? 'text' : 'password';
+});
+
+document.getElementById('chk-auto').addEventListener('change', (e) => {
+  document.getElementById('auto-hint').textContent = e.target.checked
+    ? '仅使用 Root。核对隔离条件后自动连接或重连隧道，就绪后再扫码。'
+    : '仅使用 Root。只开本地热点，手机隧道保持原状。';
+});
+
+document.getElementById('h-theme').addEventListener('click', () => document.body.classList.toggle('theme-dark'));
+setScenario('bridged');
+</script>
+</body>
+</html>

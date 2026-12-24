@@ -63,11 +63,17 @@ func TestHotspotDiagnostic(t *testing.T) {
 	}
 	idle := strings.Replace(cleanDump, "wlan5 - TetheredState - lastError = 0", "", 1)
 	idle = strings.Replace(idle, "[rmnet_data0]", "null", 1)
-	if d := inspect(idle, evidence(idle, "1", ""), radio{}, noAP, nil); d.Status != "waiting" {
+	if d := inspect(idle, evidence(idle, "1", ""), radio{}, noAP, nil); d.Status != "waiting" || d.Uplink != "当前无共享上行" {
+		t.Fatal(d)
+	}
+	idleEmpty := strings.Replace(idle, "Current upstream interface(s): null", "Upstream wanted: false\n Current upstream interface(s): []", 1)
+	if d := inspect(idleEmpty, evidence(idleEmpty, "1", ""), radio{}, noAP, nil); d.Status != "waiting" || d.Uplink != "当前无共享上行" {
 		t.Fatal(d)
 	}
 	for _, bad := range []string{
 		strings.Replace(cleanDump, "TetheredState", "LocalHotspotState", 1),
+		strings.Replace(cleanDump, "[rmnet_data0]", "[]", 1),
+		cleanDump + " Current upstream interface(s): null\n",
 		strings.Replace(cleanDump, "Offload disabled", "Offload HALs not started", 1),
 		strings.Replace(cleanDump, "Offload disabled", "Offload HALs started", 1),
 		strings.Replace(cleanDump, "Offload disabled", "Offload disabled\n Offload HALs started", 1),

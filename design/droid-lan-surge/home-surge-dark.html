@@ -1,0 +1,394 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>01B Surge 暗黑高密 · 2×2 快控磁贴</title>
+<link rel="stylesheet" href="surge.css">
+<link rel="stylesheet" href="tweaks.css">
+<style>
+  .compact-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 12px 14px;
+    background: var(--surface);
+    border-radius: var(--radius);
+    border: 0.5px solid var(--sep);
+  }
+  .uptime-chip {
+    font-size: 11px;
+    font-weight: 600;
+    color: var(--active);
+    background: var(--active-bg);
+    padding: 2px 7px;
+    border-radius: 6px;
+  }
+  .tile-foot {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+  }
+  .lock-tag {
+    font-size: 10px;
+    font-weight: 650;
+    color: var(--warn);
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+  }
+  .inspector-grid {
+    display: grid;
+    grid-template-columns: repeat(2, 1fr);
+    border-top: 0.5px solid var(--sep);
+  }
+  .insp-cell {
+    padding: 9px 13px;
+    border-bottom: 0.5px solid var(--sep);
+  }
+  .insp-cell:nth-child(odd) {
+    border-right: 0.5px solid var(--sep);
+  }
+  .insp-cell:nth-last-child(-n+2) {
+    border-bottom: 0;
+  }
+  .insp-k {
+    font-size: 10.5px;
+    color: var(--muted);
+    margin-bottom: 2px;
+  }
+  .insp-v {
+    font-size: 12.5px;
+    font-weight: 600;
+    color: var(--ink);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+</style>
+</head>
+<body class="theme-dark">
+<div class="app" data-dc-id="app-shell-dark">
+  <div class="statusbar" data-dc-id="status-bar">
+    <span class="num">14:10</span>
+    <div class="statusbar-right">
+      <span class="vpn-pill" id="d-vpn">LAN</span>
+      <svg width="15" height="11" viewBox="0 0 15 11" fill="currentColor"><rect x="0" y="7" width="2.5" height="4" rx="0.8"/><rect x="4" y="5" width="2.5" height="6" rx="0.8"/><rect x="8" y="2.5" width="2.5" height="8.5" rx="0.8"/><rect x="12" y="0" width="2.5" height="11" rx="0.8"/></svg>
+      <svg width="22" height="11" viewBox="0 0 22 11" fill="none"><rect x="0.7" y="0.7" width="18.2" height="9.6" rx="2.5" stroke="currentColor" stroke-width="1.2"/><rect x="2.5" y="2.5" width="13.5" height="6" rx="1.2" fill="currentColor"/><path d="M20.2 3.8v3.4" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
+    </div>
+  </div>
+
+  <header class="topbar" data-dc-id="top-bar">
+    <div class="topbar-title-wrap">
+      <h1 class="topbar-title" data-dc-id="app-title">Droid LAN</h1>
+    </div>
+    <div class="topbar-actions">
+      <button class="profile-chip" data-dc-id="profile-switcher" onclick="showToast('点击切换配置（在线切换需确认应用并重连）')">
+        <i class="dot" id="d-pdot"></i>
+        <span>隔离测试网</span>
+        <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 6l4 4 4-4"/></svg>
+      </button>
+      <button class="icon-btn" id="d-theme" data-dc-id="theme-toggle" title="切换深浅色">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M21 12.79A9 9 0 1111.21 3 7 7 0 0021 12.79z"/></svg>
+      </button>
+    </div>
+  </header>
+
+  <main class="scroll" data-dc-id="dark-scroll">
+    <!-- Compact Surge Dark Master Header -->
+    <section class="compact-header" data-dc-id="dark-master">
+      <div class="master-info">
+        <div class="status-eyebrow">
+          <span class="pulse-dot" id="d-dot"></span>
+          <span id="d-eyebrow">完整隧道 · 专用热点桥接</span>
+          <span class="uptime-chip mono" id="d-uptime">02:11:05</span>
+        </div>
+        <div class="master-title mono" id="d-ip" style="font-size:18px">192.168.50.18<span style="color:var(--sub);font-size:13px">/24</span></div>
+        <div class="master-sub mono" id="d-sub">dlwg0 10.10.0.2 · VNI 204 · 2 台终端</div>
+      </div>
+      <button class="btn-pill danger-soft" id="d-power" data-dc-id="dark-power-btn">停止</button>
+    </section>
+
+    <!-- Signature Surge 2x2 Quick-Control Module Grid -->
+    <section class="tile-grid" data-dc-id="quick-tiles">
+      <!-- Tile 1: WireGuard -->
+      <div class="tile-card is-on" id="tile-wg" data-dc-id="tile-wireguard">
+        <div class="tile-top">
+          <span class="icon-badge teal">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
+          </span>
+          <button class="ios-switch" role="switch" aria-checked="true" id="sw-wg" data-dc-id="toggle-wg" aria-label="WireGuard 开关"></button>
+        </div>
+        <div>
+          <div class="tile-title">WireGuard</div>
+          <div class="tile-meta mono" id="meta-wg">已握手 · 10.10.0.2</div>
+        </div>
+      </div>
+
+      <!-- Tile 2: VXLAN + DHCP -->
+      <div class="tile-card is-on" id="tile-vx" data-dc-id="tile-vxlan">
+        <div class="tile-top">
+          <span class="icon-badge indigo">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><polygon points="12 2 2 7 12 12 22 7 12 2"/><polyline points="2 17 12 22 22 17"/><polyline points="2 12 12 17 22 12"/></svg>
+          </span>
+          <button class="ios-switch" role="switch" aria-checked="true" id="sw-vx" data-dc-id="toggle-vxlan" aria-label="VXLAN 开关"></button>
+        </div>
+        <div>
+          <div class="tile-foot">
+            <span class="tile-title">VXLAN + DHCP</span>
+            <span class="lock-tag" id="vx-lock-tag" data-dc-id="vxlan-lock-badge">
+              <svg width="10" height="10" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="7" width="10" height="7" rx="1.6"/><path d="M5.5 7V5a2.5 2.5 0 015 0v2"/></svg>
+              桥接锁定
+            </span>
+          </div>
+          <div class="tile-meta mono" id="meta-vx">VNI 204 · dltap0</div>
+        </div>
+      </div>
+
+      <!-- Tile 3: Home Wi-Fi Detection -->
+      <div class="tile-card is-blue" id="tile-home" data-dc-id="tile-home-detect">
+        <div class="tile-top">
+          <span class="icon-badge blue">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M3 10.5L12 3l9 7.5"/><path d="M5 9.5V19a1.5 1.5 0 001.5 1.5h11A1.5 1.5 0 0019 19V9.5"/></svg>
+          </span>
+          <button class="ios-switch accent" role="switch" aria-checked="true" id="sw-home" data-dc-id="toggle-home-detect" aria-label="家庭网络识别"></button>
+        </div>
+        <div>
+          <div class="tile-title">家庭网络识别</div>
+          <div class="tile-meta" id="meta-home">Home-5G · 离家恢复开</div>
+        </div>
+      </div>
+
+      <!-- Tile 4: Hotspot Bridge (Cellular Only) -->
+      <div class="tile-card is-on hotspot-only" id="tile-ap" data-dc-id="tile-hotspot" style="flex-direction:column">
+        <div class="tile-top">
+          <span class="icon-badge orange">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round"><path d="M5 12.55a11 11 0 0114.08 0"/><path d="M8.53 16.11a6 6 0 016.95 0"/><circle cx="12" cy="19.5" r="1.2" fill="currentColor"/></svg>
+          </span>
+          <button class="ios-switch" role="switch" aria-checked="true" id="sw-ap" data-dc-id="toggle-hotspot" aria-label="热点桥接"></button>
+        </div>
+        <div>
+          <div class="tile-title">热点桥接</div>
+          <div class="tile-meta" id="meta-ap">DroidLAN-4821 · 2 台终端</div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Live Sparkline Module -->
+    <section class="card card-pad spark-module" data-dc-id="dark-sparkline">
+      <div class="spark-head">
+        <span class="sec-label" style="padding:0">隧道吞吐（含热点转发）</span>
+        <div class="speed-pair mono">
+          <span class="speed-item"><span class="arrow-dn">↓</span><span id="d-dn">6.4 MB/s</span></span>
+          <span class="speed-item"><span class="arrow-up">↑</span><span id="d-up">1.1 MB/s</span></span>
+        </div>
+      </div>
+      <svg class="spark-svg" id="d-spark" viewBox="0 0 330 48" preserveAspectRatio="none" data-dc-id="dark-sparkline-chart">
+        <defs>
+          <linearGradient id="dg-dn" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stop-color="var(--active)" stop-opacity="0.34"/>
+            <stop offset="100%" stop-color="var(--active)" stop-opacity="0"/>
+          </linearGradient>
+        </defs>
+        <line x1="0" y1="12" x2="330" y2="12" stroke="var(--sep)" stroke-dasharray="2 3"/>
+        <line x1="0" y1="28" x2="330" y2="28" stroke="var(--sep)" stroke-dasharray="2 3"/>
+        <path d="M0,38 L25,30 L50,33 L75,20 L100,24 L125,11 L150,15 L175,8 L200,14 L225,19 L250,10 L275,7 L300,13 L330,9 L330,48 L0,48 Z" fill="url(#dg-dn)"/>
+        <path d="M0,38 L25,30 L50,33 L75,20 L100,24 L125,11 L150,15 L175,8 L200,14 L225,19 L250,10 L275,7 L300,13 L330,9" fill="none" stroke="var(--active)" stroke-width="1.9" stroke-linecap="round"/>
+        <path d="M0,44 L25,40 L50,41 L75,35 L100,37 L125,29 L150,32 L175,27 L200,31 L225,34 L250,28 L275,26 L300,30 L330,27" fill="none" stroke="var(--accent)" stroke-width="1.5" stroke-linecap="round"/>
+      </svg>
+      <div class="metric-strip">
+        <div class="metric-cell"><span class="k">本机接收</span><span class="v mono" id="d-rx">1.24 GB</span></div>
+        <div class="metric-cell"><span class="k">本机发送</span><span class="v mono" id="d-tx">186.2 MB</span></div>
+        <div class="metric-cell"><span class="k">TAP MTU</span><span class="v mono">1360</span></div>
+      </div>
+    </section>
+
+    <!-- High-Density Surge Telemetry Inspector -->
+    <div class="sec-head" data-dc-id="sec-inspector">
+      <span class="sec-label">租约与路由检查器</span>
+      <button class="sec-link" onclick="showToast('查看隧道详情（画板 02）')">详情 ›</button>
+    </div>
+    <section class="card" data-dc-id="dark-inspector">
+      <div class="inspector-grid">
+        <div class="insp-cell"><div class="insp-k">家庭网关</div><div class="insp-v mono" id="i-gw">192.168.50.1</div></div>
+        <div class="insp-cell"><div class="insp-k">子网掩码</div><div class="insp-v mono" id="i-mask">255.255.255.0</div></div>
+        <div class="insp-cell"><div class="insp-k">DHCP DNS</div><div class="insp-v mono" id="i-dns">192.168.50.1</div></div>
+        <div class="insp-cell"><div class="insp-k">IPv6 策略</div><div class="insp-v" id="i-v6" style="color:var(--active)">已限制公网直连</div></div>
+      </div>
+      <div class="banner warn" style="margin:8px 10px 10px" data-dc-id="private-dns-warning">
+        <span class="banner-text">系统私人 DNS 已启用，部分应用可能跳过家庭 DHCP DNS。</span>
+      </div>
+    </section>
+  </main>
+
+  <nav class="tabbar" data-dc-id="bottom-tabbar">
+    <button class="tab-item is-active" data-dc-id="tab-overview">
+      <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M3 10.5L12 3l9 7.5"/><path d="M5 9.5V19a1.5 1.5 0 001.5 1.5h11A1.5 1.5 0 0019 19V9.5"/></svg>
+      <span>概览</span>
+    </button>
+    <button class="tab-item" data-dc-id="tab-tunnel" onclick="showToast('见画板 02 · 隧道分层')">
+      <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><polygon points="12 2 2 7 12 12 22 7 12 2"/><polyline points="2 17 12 22 22 17"/><polyline points="2 12 12 17 22 12"/></svg>
+      <span>隧道</span>
+    </button>
+    <button class="tab-item hotspot-only" data-dc-id="tab-hotspot" onclick="showToast('见画板 03 · 热点桥接')">
+      <span class="tab-dot" id="d-tab-dot"></span>
+      <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M5 12.55a11 11 0 0114.08 0"/><path d="M8.53 16.11a6 6 0 016.95 0"/><circle cx="12" cy="19.5" r="1" fill="currentColor"/></svg>
+      <span>热点</span>
+    </button>
+    <button class="tab-item" data-dc-id="tab-logs" onclick="showToast('见画板 04 · 日志')">
+      <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 6h16M4 12h16M4 18h10"/></svg>
+      <span>日志</span>
+    </button>
+    <button class="tab-item" data-dc-id="tab-config" onclick="showToast('见画板 04 · 配置总览')">
+      <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 00.33 1.82l.06.06a2 2 0 01-2.83 2.83l-.06-.06a1.65 1.65 0 00-1.82-.33 1.65 1.65 0 00-1 1.51V21a2 2 0 01-4 0v-.09a1.65 1.65 0 00-1-1.51 1.65 1.65 0 00-1.82.33l-.06.06a2 2 0 01-2.83-2.83l.06-.06a1.65 1.65 0 00.33-1.82 1.65 1.65 0 00-1.51-1H3a2 2 0 010-4h.09a1.65 1.65 0 001.51-1 1.65 1.65 0 00-.33-1.82l-.06-.06a2 2 0 012.83-2.83l.06.06a1.65 1.65 0 001.82.33H9a1.65 1.65 0 001-1.51V3a2 2 0 014 0v.09a1.65 1.65 0 001 1.51 1.65 1.65 0 001.82-.33l.06-.06a2 2 0 012.83 2.83l-.06.06a1.65 1.65 0 00-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 010 4h-.09a1.65 1.65 0 00-1.51 1z"/></svg>
+      <span>配置</span>
+    </button>
+  </nav>
+
+  <div class="toast" id="toast" hidden></div>
+</div>
+
+<script>
+let wg = true, vx = true, ap = true, homeOn = true;
+let toastTimer;
+
+function showToast(msg) {
+  const t = document.getElementById('toast');
+  t.textContent = msg;
+  t.hidden = false;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => t.hidden = true, 2400);
+}
+
+function sync() {
+  if (!wg) { vx = false; ap = false; }
+  if (!vx) { ap = false; }
+
+  const swWg = document.getElementById('sw-wg');
+  const swVx = document.getElementById('sw-vx');
+  const swAp = document.getElementById('sw-ap');
+  const swHome = document.getElementById('sw-home');
+
+  swWg.setAttribute('aria-checked', String(wg));
+  swVx.setAttribute('aria-checked', String(vx));
+  swAp.setAttribute('aria-checked', String(ap));
+  swHome.setAttribute('aria-checked', String(homeOn));
+
+  // Real Droid LAN constraint: VXLAN switch disabled if WG is off OR if Hotspot Bridge is on
+  swVx.disabled = (!wg || ap);
+  // Hotspot Bridge requires full tunnel (or launches via AP UI; here requires vx)
+  swAp.disabled = !vx;
+
+  document.getElementById('tile-wg').className = 'tile-card' + (wg ? ' is-on' : '');
+  document.getElementById('tile-vx').className = 'tile-card' + (vx ? ' is-on' : '') + ((!wg || ap) ? ' is-locked' : '');
+  document.getElementById('tile-ap').className = 'tile-card hotspot-only' + (ap ? ' is-on' : '') + (!vx ? ' is-locked' : '');
+  document.getElementById('tile-home').className = 'tile-card' + (homeOn ? ' is-blue' : '');
+  document.getElementById('vx-lock-tag').hidden = !ap;
+  document.getElementById('d-tab-dot').hidden = !ap;
+
+  document.getElementById('meta-wg').textContent = wg ? (vx ? '已握手 · 承载 VXLAN' : '仅 WG · 2 个指定网段') : '已断开';
+  document.getElementById('meta-vx').textContent = vx ? 'VNI 204 · dltap0' : wg ? '可开启并获取 DHCP' : '需先连接 WG';
+  document.getElementById('meta-ap').textContent = ap ? 'DroidLAN-4821 · 2 台终端' : vx ? '未桥接（可开启）' : '需先建立完整隧道';
+  document.getElementById('meta-home').textContent = homeOn ? 'Home-5G · 离家恢复开' : '识别已关闭（恢复同步关闭）';
+
+  const dot = document.getElementById('d-dot');
+  const power = document.getElementById('d-power');
+  if (vx) {
+    dot.className = 'pulse-dot';
+    document.getElementById('d-eyebrow').textContent = ap ? '完整隧道 · 专用热点桥接' : '完整隧道 · 仅本机';
+    document.getElementById('d-ip').innerHTML = '192.168.50.18<span style="color:var(--sub);font-size:13px">/24</span>';
+    document.getElementById('d-sub').textContent = ap ? 'dlwg0 10.10.0.2 · VNI 204 · 2 台终端' : 'dlwg0 10.10.0.2 · VNI 204 · 本机';
+    document.getElementById('d-uptime').hidden = false;
+    document.getElementById('d-vpn').hidden = false;
+    power.textContent = '停止';
+    power.className = 'btn-pill danger-soft';
+    document.getElementById('d-dn').textContent = '6.4 MB/s';
+    document.getElementById('d-up').textContent = '1.1 MB/s';
+    document.getElementById('d-spark').style.opacity = '1';
+    document.getElementById('i-gw').textContent = '192.168.50.1';
+    document.getElementById('i-dns').textContent = '192.168.50.1';
+    document.getElementById('i-v6').textContent = '已限制公网直连';
+  } else if (wg) {
+    dot.className = 'pulse-dot wg';
+    document.getElementById('d-eyebrow').textContent = '仅 WireGuard · 后台保持';
+    document.getElementById('d-ip').textContent = '10.10.0.2';
+    document.getElementById('d-sub').textContent = '指定网段走 WG · 无家庭 DHCP 租约';
+    document.getElementById('d-uptime').hidden = true;
+    document.getElementById('d-vpn').hidden = false;
+    power.textContent = '补全二层';
+    power.className = 'btn-pill primary';
+    document.getElementById('d-dn').textContent = '0 B/s';
+    document.getElementById('d-up').textContent = '0 B/s';
+    document.getElementById('d-spark').style.opacity = '0.25';
+    document.getElementById('i-gw').textContent = '—';
+    document.getElementById('i-dns').textContent = '沿用当前网络';
+    document.getElementById('i-v6').textContent = '沿用当前网络';
+  } else {
+    dot.className = 'pulse-dot off';
+    document.getElementById('d-eyebrow').textContent = '隧道未连接';
+    document.getElementById('d-ip').textContent = '当前网络直连';
+    document.getElementById('d-sub').textContent = '点击右侧一键建立 WG + VXLAN';
+    document.getElementById('d-uptime').hidden = true;
+    document.getElementById('d-vpn').hidden = true;
+    power.textContent = '启动';
+    power.className = 'btn-pill primary';
+    document.getElementById('d-dn').textContent = '—';
+    document.getElementById('d-up').textContent = '—';
+    document.getElementById('d-spark').style.opacity = '0.18';
+    document.getElementById('i-gw').textContent = '—';
+    document.getElementById('i-dns').textContent = '系统默认';
+    document.getElementById('i-v6').textContent = '未接管';
+  }
+}
+
+document.getElementById('sw-wg').addEventListener('click', () => {
+  if (wg && ap) {
+    wg = false; vx = false; ap = false;
+    showToast('已断开全部隧道，并连带停止本次桥接使用的专用热点');
+  } else {
+    wg = !wg;
+    showToast(wg ? '已连接 WireGuard（仅 WG 模式）' : '已断开 WireGuard');
+  }
+  sync();
+});
+
+document.getElementById('sw-vx').addEventListener('click', () => {
+  vx = !vx;
+  sync();
+  showToast(vx ? '已连接 VXLAN 并获取 DHCP 租约' : '已单独断开 VXLAN，保留 WireGuard 与指定网段');
+});
+
+document.getElementById('tile-vx').addEventListener('click', (e) => {
+  if (e.target.id === 'sw-vx') return;
+  if (ap) showToast('热点桥接期间禁止单独断开 VXLAN，请先关闭热点桥接');
+  else if (!wg) showToast('请先开启 WireGuard，或点右上角一键启动完整隧道');
+});
+
+document.getElementById('sw-ap').addEventListener('click', () => {
+  ap = !ap;
+  sync();
+  showToast(ap ? '已启用专用热点桥接（VXLAN 开关已锁定）' : '已停用热点桥接，手机隧道保持连接');
+});
+
+document.getElementById('sw-home').addEventListener('click', () => {
+  homeOn = !homeOn;
+  sync();
+  showToast(homeOn ? '已开启家庭网络识别' : '关闭识别已联动关闭「离家自动恢复」');
+});
+
+document.getElementById('d-power').addEventListener('click', () => {
+  if (vx) { wg = false; vx = false; ap = false; showToast('已断开全部隧道' + '（手动断开取消离家自动恢复）'); }
+  else { wg = true; vx = true; showToast('已一键连接 WG + VXLAN + DHCP'); }
+  sync();
+});
+
+document.getElementById('d-theme').addEventListener('click', () => {
+  document.body.classList.toggle('theme-dark');
+});
+
+sync();
+</script>
+</body>
+</html>

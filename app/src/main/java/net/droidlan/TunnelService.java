@@ -33,7 +33,31 @@ public final class TunnelService extends Service {
     private Profile phone;
     private String phoneWG;
     static volatile String phase="", fault="", address="", subnet="", checkResult="";
-    static volatile long rx,tx,last,since;
+    static volatile long rx,tx,last,since,rxRate,txRate;
+    static final int RATE_SLOTS=16;
+    static final long[] rxHistory=new long[RATE_SLOTS],txHistory=new long[RATE_SLOTS];
+    static volatile int rateSamples;
+    static synchronized void recordRate(long down,long up,boolean measured){
+        if(!measured){
+            rxRate=txRate=0;
+            return;
+        }
+        rxRate=down;txRate=up;
+        if(rateSamples<RATE_SLOTS){
+            rxHistory[rateSamples]=down;
+            txHistory[rateSamples]=up;
+            rateSamples++;
+        }else{
+            System.arraycopy(rxHistory,1,rxHistory,0,RATE_SLOTS-1);
+            System.arraycopy(txHistory,1,txHistory,0,RATE_SLOTS-1);
+            rxHistory[RATE_SLOTS-1]=down;
+            txHistory[RATE_SLOTS-1]=up;
+        }
+    }
+    static synchronized void clearRates(){
+        rxRate=txRate=0;rateSamples=0;
+        Arrays.fill(rxHistory,0);Arrays.fill(txHistory,0);
+    }
     static volatile String dns6="",ipv6="",dnsWarning="";
     static volatile LeaseInfo lease=LeaseInfo.EMPTY;
     static volatile String hotspotReport="";
@@ -327,7 +351,7 @@ public final class TunnelService extends Service {
         main.removeCallbacks(layerTimeout);
         boolean hadLease=!address.isEmpty();
         lease=LeaseInfo.EMPTY;address=subnet=dns6=ipv6=dnsWarning="";
-        rx=tx=last=since=0;
+        rx=tx=last=since=0;clearRates();
         onlyWG=true;wgReady=true;changingLayer=false;
         recoveringWG=false;retryDelay=0;
         fault=problem;
@@ -365,7 +389,7 @@ public final class TunnelService extends Service {
             endTakeover();
         }
         running=true;waiting=false;cancelled=false;pauseAfter=false;
-        rx=tx=last=since=0;
+        rx=tx=last=since=0;clearRates();
         if(!checking&&!phase.equals("准备连接"))step("准备连接");
         Profile cfg=selected;
         String wg=activeWG,owner=activeOwner;
@@ -458,7 +482,7 @@ public final class TunnelService extends Service {
         if(checking)finishedChecks++;
         detachWatch();clearLayers();restarting=false;active=null;activeWG=activeOwner=requestedOwner="";
         lease=LeaseInfo.EMPTY;hotspotReport="";dns6=ipv6=dnsWarning="";
-        address="";subnet="";phase="";busy=false;checking=false;waiting=false;
+        address="";subnet="";phase="";busy=false;checking=false;waiting=false;clearRates();
         stopForeground(STOP_FOREGROUND_REMOVE);stopSelf();update();
     }
     static String asset(Context context,String name)throws IOException{
@@ -639,7 +663,12 @@ public final class TunnelService extends Service {
                         rx=Long.parseLong(s[1]);tx=Long.parseLong(s[2]);last=Long.parseLong(s[3]);update();
                         long received=s.length==6?Long.parseLong(s[4]):rx;
                         long sent=s.length==6?Long.parseLong(s[5]):tx;
-                        if(meter.sample(SystemClock.elapsedRealtime(),received,sent))showSpeed(p,meter);
+                        if(meter.sample(SystemClock.elapsedRealtime(),received,sent)){
+                            recordRate(meter.rxBps(),meter.txBps(),meter.measured());
+                            showSpeed(p,meter);
+                        }else if(meter.measured()){
+                            recordRate(meter.rxBps(),meter.txBps(),true);
+                        }
                     }
                 }
             }

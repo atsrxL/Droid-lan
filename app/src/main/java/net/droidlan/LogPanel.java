@@ -6,56 +6,64 @@ import android.view.View;
 import android.widget.*;
 import static net.droidlan.MainActivity.*;
 
-/** Only redraw the timeline when the tunnel's in-memory log actually changes. */
+/** Surge request-inspector style in-memory event log timeline. */
 final class LogPanel {
     private final MainActivity a;
     private final Palette ui;
     private final LinearLayout timeline;
-    private final TextView clear,copy;
+    private final TextView clear,copy,count;
     private String last;
+
     LogPanel(MainActivity activity,LinearLayout body){
         a=activity;ui=a.ui;
-        LinearLayout header=a.row();
-        a.grow(header,a.text("运行日志",a.sw<370?20:24,ui.ink,true));
-        copy=a.button("复制",ui.action,ui.soft,()->a.copy("运行日志",TunnelService.logs()));
-        clear=a.button("清空",ui.sub,ui.surface,()->a.confirm("清空日志？","将清除本次运行的日志，已保存的配置会保留。","取消","清空日志",TunnelService::clear));
-        a.pad(copy,10,6);a.pad(clear,10,6);
-        header.addView(copy);a.gap(header,7);header.addView(clear);a.block(body,header);a.gap(body,a.gapSize());
-        LinearLayout card=a.panel(),title=a.row();
-        a.grow(title,a.text("本次会话",a.sectionTitle(),ui.ink,true));
-        TextView profile=a.text(a.profileName(),12,ui.sub,true);
-        profile.setMaxWidth(a.dp(Math.min(230,a.widthAvailable()/2)));
-        profile.setSingleLine();profile.setEllipsize(android.text.TextUtils.TruncateAt.END);
-        profile.setBackground(a.bg(ui.tint,9,0));a.pad(profile,9,6);title.addView(profile);
-        a.block(card,title);a.gap(card,5);timeline=a.column();a.block(card,timeline);
-        a.block(body,card);a.gap(body,12);
-        a.block(body,a.text("仅在内存中保留最近 100 条。环境检测需要 Root 权限。",12,ui.sub,false));
+        LinearLayout bar=a.row();bar.setPadding(a.dp(4),a.dp(2),a.dp(4),a.dp(8));
+        a.grow(bar,a.text("本次会话 · "+a.profileName(),12,ui.muted,true));
+        count=a.text("0 / 100",11,ui.muted,false);count.setTypeface(Typeface.MONOSPACE);
+        bar.addView(count);a.gap(bar,10);
+        copy=a.text("复制",13,ui.action,true);a.pad(copy,6,4);
+        a.click(copy,()->a.copy("运行日志",TunnelService.logs()));
+        clear=a.text("清空",13,ui.negative,true);a.pad(clear,6,4);
+        a.click(clear,()->a.confirm("清空日志？","将清除本次运行的日志，已保存的配置会保留。","取消","清空日志",TunnelService::clear));
+        bar.addView(copy);a.gap(bar,4);bar.addView(clear);
+        a.block(body,bar);
+
+        LinearLayout card=a.groupCard();
+        timeline=a.column();a.block(card,timeline);
+        a.block(body,card);
+        TextView note=a.text("仅在内存中保留最近 100 条，不记录私钥或热点密码。",12,ui.muted,false);
+        a.pad(note,4,8);a.block(body,note);
     }
+
     void refresh(){
         String log=TunnelService.logs();
         if(log.equals(last))return;
         last=log;timeline.removeAllViews();
         boolean empty=log.isEmpty();
         copy.setEnabled(!empty);clear.setEnabled(!empty);
-        copy.setAlpha(empty?.5f:1f);clear.setAlpha(empty?.5f:1f);
+        copy.setAlpha(empty?.4f:1f);clear.setAlpha(empty?.4f:1f);
         if(empty){
-            TextView note=a.text("暂无日志",14,ui.sub,false);
-            note.setGravity(Gravity.CENTER);a.pad(note,0,46);a.block(timeline,note);return;
+            count.setText("0 / 100");
+            TextView note=a.text("暂无日志",13,ui.sub,false);
+            note.setGravity(Gravity.CENTER);a.pad(note,0,38);a.block(timeline,note);return;
         }
+        String[] entries=log.split("\\n\\n");
+        count.setText(entries.length+" / 100");
         boolean first=true;
-        for(String entry:log.split("\\n\\n")){
-            if(!first)a.line(timeline);
-            LinearLayout row=a.row();row.setGravity(Gravity.TOP);a.pad(row,0,15);
-            View dot=new View(a);dot.setBackground(a.bg(first?ui.positive:ui.primary,9,0));
-            LinearLayout.LayoutParams mark=a.lp(7,7,0);mark.topMargin=a.dp(6);row.addView(dot,mark);a.gap(row,9);
+        for(String entry:entries){
+            if(!first)a.insetLine(timeline,14);
+            LinearLayout row=a.row();row.setGravity(Gravity.TOP);a.pad(row,13,10);
+            int dotColor=entry.contains("失败")||entry.contains("超时")||entry.contains("冲突")||entry.contains("重叠")?ui.orange:
+                    first||entry.contains("已连接")||entry.contains("握手")||entry.contains("正常")?ui.active:ui.primary;
+            View dot=new View(a);dot.setBackground(a.bg(dotColor,4,0));
+            LinearLayout.LayoutParams mark=a.lp(7,7,0);mark.topMargin=a.dp(5);row.addView(dot,mark);a.gap(row,8);
             int cut=entry.indexOf("  ");
             if(cut>0){
-                TextView time=a.text(entry.substring(0,cut),12,ui.sub,false);
-                time.setTypeface(Typeface.MONOSPACE);a.add(row,time,61,20);
-                a.gap(row,7);
+                TextView time=a.text(entry.substring(0,cut),11,ui.muted,false);
+                time.setTypeface(Typeface.MONOSPACE);a.add(row,time,56,18);
+                a.gap(row,6);
             }
-            TextView message=a.text(cut>0?entry.substring(cut+2):entry,13,ui.ink,true);
-            message.setLineSpacing(a.dp(3),1);message.setTextIsSelectable(true);
+            TextView message=a.text(cut>0?entry.substring(cut+2):entry,13,ui.ink,false);
+            message.setLineSpacing(a.dp(2),1.05f);message.setTextIsSelectable(true);
             a.grow(row,message);a.block(timeline,row);first=false;
         }
     }

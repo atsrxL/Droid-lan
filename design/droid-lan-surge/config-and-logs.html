@@ -1,0 +1,477 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>04 配置总览 · 家庭识别 / 更新 / 日志</title>
+<link rel="stylesheet" href="surge.css">
+<link rel="stylesheet" href="tweaks.css">
+<style>
+  .log-entry {
+    display: flex;
+    align-items: flex-start;
+    gap: 9px;
+    padding: 9px 13px;
+    position: relative;
+  }
+  .log-entry + .log-entry::before {
+    content: "";
+    position: absolute;
+    top: 0; left: 13px; right: 0;
+    height: 0.5px;
+    background: var(--sep);
+  }
+  .log-dot {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    margin-top: 5px;
+    flex: none;
+    background: var(--accent);
+  }
+  .log-dot.ok { background: var(--active); }
+  .log-dot.warn { background: var(--warn); }
+  .log-time {
+    font-size: 11px;
+    color: var(--muted);
+    width: 56px;
+    flex: none;
+    margin-top: 1px;
+  }
+  .log-msg {
+    font-size: 12.5px;
+    color: var(--ink);
+    line-height: 1.45;
+    flex: 1;
+    min-width: 0;
+    word-break: break-word;
+  }
+  .row-disabled {
+    opacity: 0.45;
+  }
+  .inline-actions {
+    display: grid;
+    grid-template-columns: 1fr auto;
+    gap: 8px;
+    padding: 0 14px 12px;
+  }
+</style>
+</head>
+<body>
+<div class="app" data-dc-id="app-shell-config">
+  <div class="statusbar" data-dc-id="status-bar">
+    <span class="num">14:10</span>
+    <div class="statusbar-right">
+      <span class="vpn-pill" id="c-vpn" hidden>LAN</span>
+      <svg width="15" height="11" viewBox="0 0 15 11" fill="currentColor"><rect x="0" y="7" width="2.5" height="4" rx="0.8"/><rect x="4" y="5" width="2.5" height="6" rx="0.8"/><rect x="8" y="2.5" width="2.5" height="8.5" rx="0.8"/><rect x="12" y="0" width="2.5" height="11" rx="0.8"/></svg>
+      <svg width="22" height="11" viewBox="0 0 22 11" fill="none"><rect x="0.7" y="0.7" width="18.2" height="9.6" rx="2.5" stroke="currentColor" stroke-width="1.2"/><rect x="2.5" y="2.5" width="13.5" height="6" rx="1.2" fill="currentColor"/><path d="M20.2 3.8v3.4" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
+    </div>
+  </div>
+
+  <!-- Topbar switches dynamically between Config and Logs -->
+  <header class="topbar" data-dc-id="top-bar">
+    <div class="topbar-title-wrap">
+      <h1 class="topbar-title" id="c-title">配置</h1>
+    </div>
+    <div class="topbar-actions" id="cfg-top-actions">
+      <button class="profile-chip" id="btn-sim-busy" data-dc-id="sim-online-lock" title="切换在线/离线状态以体验离线独占锁">
+        <i class="dot" id="c-pdot" style="background:var(--muted)"></i>
+        <span id="c-busy-label">模拟：已断开</span>
+      </button>
+      <button class="icon-btn" id="c-theme" data-dc-id="theme-toggle" title="切换外观">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>
+      </button>
+    </div>
+    <div class="topbar-actions" id="log-top-actions" hidden>
+      <button class="text-action" id="btn-log-copy" data-dc-id="btn-copy-logs">复制</button>
+      <button class="text-action" style="color:var(--danger)" id="btn-log-clear" data-dc-id="btn-clear-logs">清空</button>
+    </div>
+  </header>
+
+  <main class="scroll" data-dc-id="config-scroll">
+    <!-- TAB VIEW: CONFIGURATION -->
+    <div id="view-config" data-dc-id="panel-config">
+      <div class="sec-head" data-dc-id="sec-profile-tools">
+        <span class="sec-label">当前配置 · 家庭网络</span>
+        <span class="badge muted" id="lock-hint-badge">离线可管理</span>
+      </div>
+      <section class="card" data-dc-id="profile-config-card">
+        <button class="list-row clickable" data-dc-id="row-tunnel-editor" onclick="document.getElementById('sheet-editor').hidden=false">
+          <span class="icon-badge blue">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 013 3L7 19l-4 1 1-4L16.5 3.5z"/></svg>
+          </span>
+          <div class="row-main">
+            <div class="row-title">编辑隧道配置</div>
+            <div class="row-sub mono">WireGuard · VXLAN · 本机密钥与 CLI</div>
+          </div>
+          <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 3l5 5-5 5"/></svg>
+        </button>
+
+        <button class="list-row clickable" data-dc-id="row-router-wizard" onclick="showToast('进入 MikroTik 完整向导（4 步：连接信息 → WG → VXLAN → CLI）')">
+          <span class="icon-badge indigo">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round"><polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/></svg>
+          </span>
+          <div class="row-main">
+            <div class="row-title">MikroTik 配置向导</div>
+            <div class="row-sub">生成 RouterOS 7 只读查询与写入 CLI 脚本</div>
+          </div>
+          <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 3l5 5-5 5"/></svg>
+        </button>
+
+        <button class="list-row clickable" id="row-backup" data-dc-id="row-backup-migration">
+          <span class="icon-badge purple">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round"><path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+          </span>
+          <div class="row-main">
+            <div class="row-title">备份与迁移（导入 / 导出）</div>
+            <div class="row-sub" id="backup-sub">加密 .dlan（含私钥与家庭 Wi-Fi）或普通 .json</div>
+          </div>
+          <span class="badge muted" id="backup-lock" hidden>需先断开</span>
+        </button>
+      </section>
+
+      <!-- Home Network Recognition -->
+      <div class="sec-head" data-dc-id="sec-home-wifi">
+        <span class="sec-label">家庭网络识别</span>
+        <span class="badge blue" id="home-status-pill">当前在外</span>
+      </div>
+      <section class="card" data-dc-id="home-detect-card">
+        <div class="list-row">
+          <span class="icon-badge green">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round"><path d="M5 12.55a11 11 0 0114.08 0"/><path d="M8.53 16.11a6 6 0 016.95 0"/><circle cx="12" cy="19.5" r="1.2" fill="currentColor"/></svg>
+          </span>
+          <div class="row-main">
+            <div class="row-title">家庭网络识别</div>
+            <div class="row-sub mono" id="home-saved-sub">Home-5G · 192.168.10.0/24</div>
+          </div>
+          <button class="ios-switch" role="switch" aria-checked="true" id="sw-home-rec" data-dc-id="toggle-home-rec" aria-label="家庭网络识别"></button>
+        </div>
+
+        <div class="inline-actions" id="home-action-bar" data-dc-id="home-wifi-actions">
+          <button class="btn-block soft" id="btn-remember" style="height:34px;font-size:12.5px" data-dc-id="btn-remember-wifi">重新记住当前 Wi-Fi</button>
+          <button class="btn-block danger-soft" id="btn-forget" style="height:34px;padding:0 14px;width:auto;font-size:12.5px" data-dc-id="btn-forget-wifi">忘记</button>
+        </div>
+
+        <div class="list-row plain">
+          <div class="row-main">
+            <div class="row-title">离家自动恢复</div>
+            <div class="row-sub" id="resume-sub">手动断开后，本次离家不再恢复</div>
+          </div>
+          <button class="ios-switch" role="switch" aria-checked="true" id="sw-resume" data-dc-id="toggle-away-resume" aria-label="离家自动恢复"></button>
+        </div>
+      </section>
+
+      <!-- Diagnostics & Updates -->
+      <div class="sec-head" data-dc-id="sec-maintenance">
+        <span class="sec-label">诊断与版本</span>
+      </div>
+      <section class="card" data-dc-id="maintenance-card">
+        <button class="list-row clickable" id="row-env-check" data-dc-id="btn-env-check">
+          <span class="icon-badge teal">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round"><path d="M22 12h-4l-3 9L9 3l-3 9H2"/></svg>
+          </span>
+          <div class="row-main">
+            <div class="row-title">环境检测与清理隧道残留</div>
+            <div class="row-sub" id="env-sub">检查 Root、WireGuard、TAP 与 udhcpc</div>
+          </div>
+          <span class="badge muted" id="env-lock" hidden>需先断开</span>
+        </button>
+
+        <button class="list-row clickable" id="row-update" data-dc-id="btn-check-update" onclick="openUpdate()">
+          <span class="icon-badge gray">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 11-2.12-9.36L23 10"/></svg>
+          </span>
+          <div class="row-main">
+            <div class="row-title">检查更新</div>
+            <div class="row-sub mono">Droid LAN 0.11.0-experimental</div>
+          </div>
+          <span class="badge ok">已缓存 0.11.1</span>
+        </button>
+      </section>
+    </div>
+
+    <!-- TAB VIEW: LOGS (Surge Request-Inspector Timeline Aesthetic) -->
+    <div id="view-logs" hidden data-dc-id="panel-logs">
+      <div class="sec-head" style="padding-top:2px">
+        <span class="sec-label">本次会话 · 家庭网络</span>
+        <span class="sec-label mono" id="log-count">7 / 100</span>
+      </div>
+      <section class="card" id="log-timeline" data-dc-id="log-timeline-card"></section>
+      <div style="font-size:11.5px;color:var(--muted);padding:7px 4px">仅在内存中保留最近 100 条，不记录私钥或热点密码。</div>
+    </div>
+  </main>
+
+  <nav class="tabbar" data-dc-id="bottom-tabbar">
+    <button class="tab-item"><svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M3 10.5L12 3l9 7.5"/><path d="M5 9.5V19a1.5 1.5 0 001.5 1.5h11A1.5 1.5 0 0019 19V9.5"/></svg><span>概览</span></button>
+    <button class="tab-item"><svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><polygon points="12 2 2 7 12 12 22 7 12 2"/><polyline points="2 17 12 22 22 17"/><polyline points="2 12 12 17 22 12"/></svg><span>隧道</span></button>
+    <button class="tab-item hotspot-only"><svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M5 12.55a11 11 0 0114.08 0"/><path d="M8.53 16.11a6 6 0 016.95 0"/><circle cx="12" cy="19.5" r="1" fill="currentColor"/></svg><span>热点</span></button>
+    <button class="tab-item" id="nav-logs" data-dc-id="tab-logs" onclick="switchTab('logs')"><svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 6h16M4 12h16M4 18h10"/></svg><span>日志</span></button>
+    <button class="tab-item is-active" id="nav-config" data-dc-id="tab-config" onclick="switchTab('config')"><svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 00.33 1.82l.06.06a2 2 0 01-2.83 2.83l-.06-.06a1.65 1.65 0 00-1.82-.33 1.65 1.65 0 00-1 1.51V21a2 2 0 01-4 0v-.09a1.65 1.65 0 00-1-1.51 1.65 1.65 0 00-1.82.33l-.06.06a2 2 0 01-2.83-2.83l.06-.06a1.65 1.65 0 00.33-1.82 1.65 1.65 0 00-1.51-1H3a2 2 0 010-4h.09a1.65 1.65 0 001.51-1 1.65 1.65 0 00-.33-1.82l-.06-.06a2 2 0 012.83-2.83l.06.06a1.65 1.65 0 001.82.33H9a1.65 1.65 0 001-1.51V3a2 2 0 014 0v.09a1.65 1.65 0 001 1.51 1.65 1.65 0 001.82-.33l.06-.06a2 2 0 012.83 2.83l-.06.06a1.65 1.65 0 00-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 010 4h-.09a1.65 1.65 0 00-1.51 1z"/></svg><span>配置</span></button>
+  </nav>
+
+  <!-- Environment Diagnostics & Repair Sheet -->
+  <div class="sheet-backdrop" id="sheet-env" hidden data-dc-id="env-check-sheet">
+    <div class="sheet">
+      <div class="sheet-grab"></div>
+      <div class="sheet-head">
+        <h3 class="sheet-title">环境检测</h3>
+        <button class="text-action" onclick="document.getElementById('sheet-env').hidden=true">完成</button>
+      </div>
+      <div class="sheet-body">
+        <div class="banner ok" style="margin-top:0;margin-bottom:10px"><span class="banner-text">设备环境正常，所有内核与原生组件可用。</span></div>
+        <div class="card">
+          <div class="list-row plain"><div class="row-main"><div class="row-title">Root 权限</div></div><span class="badge ok">已授权</span></div>
+          <div class="list-row plain"><div class="row-main"><div class="row-title">WireGuard 模块</div></div><span class="badge ok">可用</span></div>
+          <div class="list-row plain"><div class="row-main"><div class="row-title">TUN/TAP 节点</div></div><span class="badge ok">存在</span></div>
+          <div class="list-row plain"><div class="row-main"><div class="row-title">DHCP 客户端</div></div><span class="badge ok">udhcpc 可用</span></div>
+          <div class="list-row plain"><div class="row-main"><div class="row-title">原生组件</div></div><span class="badge ok">自检通过</span></div>
+        </div>
+        <button class="btn-block soft" style="margin-top:12px" data-dc-id="btn-repair-residual" onclick="showToast('已执行残留清理：仅清理可确认归属的异常退出接口与 DNS 规则')">清理隧道残留</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- In-App Update Sheet -->
+  <div class="sheet-backdrop" id="sheet-upd" hidden data-dc-id="update-sheet">
+    <div class="sheet">
+      <div class="sheet-grab"></div>
+      <div class="sheet-head">
+        <h3 class="sheet-title">应用更新</h3>
+        <button class="text-action" onclick="document.getElementById('sheet-upd').hidden=true">关闭</button>
+      </div>
+      <div class="sheet-body">
+        <div class="banner ok" style="margin-top:0;margin-bottom:10px"><span class="banner-text">安装包 SHA-256、签名与递增版本号校验通过。</span></div>
+        <div class="card">
+          <div class="list-row plain"><div class="row-main"><div class="row-title">当前版本</div></div><div class="kv-val mono">0.11.0-experimental</div></div>
+          <div class="list-row plain"><div class="row-main"><div class="row-title">已验证缓存</div></div><div class="kv-val ink mono">0.11.1 (4.8 MiB)</div></div>
+        </div>
+        <p id="upd-note" style="font-size:12px;color:var(--sub);margin:10px 2px 0">覆盖安装会关闭应用，已有配置与密钥将完整保留。</p>
+        <div class="sheet-actions">
+          <button class="btn-block neutral" onclick="showToast('正在向 GitHub Releases 查询新版…')">检查新版</button>
+          <button class="btn-block primary" id="btn-install-upd" data-dc-id="btn-install-update">安装更新</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Quick Tunnel Editor Sheet -->
+  <div class="sheet-backdrop" id="sheet-editor" hidden data-dc-id="tunnel-editor-sheet">
+    <div class="sheet">
+      <div class="sheet-grab"></div>
+      <div class="sheet-head">
+        <h3 class="sheet-title">隧道配置</h3>
+        <button class="text-action" id="btn-ed-save" data-dc-id="btn-editor-save">保存 WireGuard</button>
+      </div>
+      <div class="sheet-body">
+        <div class="seg-wrap two" style="margin-top:0;margin-bottom:10px">
+          <button class="seg-btn is-active" id="ed-wg" onclick="edTab(0)">WireGuard</button>
+          <button class="seg-btn" id="ed-vx" onclick="edTab(1)">VXLAN</button>
+        </div>
+        <div id="ed-body-wg">
+          <label class="field-label">路由器公网 IP 或域名</label>
+          <input class="field-input mono" value="home.example.com">
+          <label class="field-label">WireGuard UDP 端口</label>
+          <input class="field-input mono" value="51820">
+          <label class="field-label">本机 / 路由器隧道 IP</label>
+          <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">
+            <input class="field-input mono" value="10.10.0.2">
+            <input class="field-input mono" value="10.10.0.1">
+          </div>
+          <div class="sheet-actions">
+            <button class="btn-block soft" onclick="showToast('已复制已保存的 WireGuard RouterOS CLI')">复制 WG CLI</button>
+            <button class="btn-block danger-soft" id="btn-regen-key">重新生成密钥</button>
+          </div>
+        </div>
+        <div id="ed-body-vx" hidden>
+          <label class="field-label">VNI / VXLAN UDP 端口</label>
+          <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">
+            <input class="field-input mono" value="100">
+            <input class="field-input mono" value="4789">
+          </div>
+          <label class="field-label">TAP MTU（建议 1360）</label>
+          <input class="field-input mono" value="1360">
+          <button class="btn-block soft" style="margin-top:12px" onclick="showToast('已复制已保存的 VXLAN RouterOS CLI')">复制 VXLAN CLI</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="toast" id="toast" hidden></div>
+</div>
+
+<script>
+let activeTab = 'config';
+let simBusy = false;
+let homeSaved = true, homeEnabled = true, resumeAway = true;
+let editorVx = false;
+let logs = [
+  { t: '14:09:42', level: 'ok', msg: '已连接 · 192.168.10.42/24（网关 192.168.10.1）' },
+  { t: '14:09:41', level: 'info', msg: '已接管链路本地 DNS · fe80::1%wlan0 → 家庭 IPv4 DNS' },
+  { t: '14:09:40', level: 'info', msg: '已限制公网 IPv6 与 NAT64 绕行' },
+  { t: '14:09:39', level: 'ok', msg: 'WireGuard 握手成功 · dlwg0 10.10.0.2 → 10.10.0.1' },
+  { t: '14:09:37', level: 'info', msg: '正在解析路由器地址 home.example.com' },
+  { t: '14:02:11', level: 'warn', msg: '系统私人 DNS 已启用，部分应用可能跳过 DHCP DNS' },
+  { t: '13:58:04', level: 'ok', msg: '设备环境正常 · Root / WireGuard / TUN / udhcpc 可用' }
+];
+let toastTimer;
+
+function showToast(m) {
+  const t = document.getElementById('toast');
+  t.textContent = m; t.hidden = false;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => t.hidden = true, 2400);
+}
+
+function switchTab(next) {
+  activeTab = next;
+  document.getElementById('view-config').hidden = next !== 'config';
+  document.getElementById('view-logs').hidden = next !== 'logs';
+  document.getElementById('cfg-top-actions').hidden = next !== 'config';
+  document.getElementById('log-top-actions').hidden = next !== 'logs';
+  document.getElementById('c-title').textContent = next === 'config' ? '配置' : '运行日志';
+  document.getElementById('nav-config').classList.toggle('is-active', next === 'config');
+  document.getElementById('nav-logs').classList.toggle('is-active', next === 'logs');
+}
+
+function renderLogs() {
+  const box = document.getElementById('log-timeline');
+  const empty = logs.length === 0;
+  document.getElementById('btn-log-copy').disabled = empty;
+  document.getElementById('btn-log-clear').disabled = empty;
+  document.getElementById('log-count').textContent = `${logs.length} / 100`;
+  if (empty) {
+    box.innerHTML = '<div class="card-pad" style="text-align:center;color:var(--sub);padding:34px 16px">暂无运行日志</div>';
+    return;
+  }
+  box.innerHTML = logs.map((e, i) => `
+    <div class="log-entry" data-dc-id="log-item-${i}">
+      <span class="log-dot ${e.level}"></span>
+      <span class="log-time mono">${e.t}</span>
+      <span class="log-msg">${e.msg}</span>
+    </div>
+  `).join('');
+}
+
+function renderConfig() {
+  document.getElementById('c-vpn').hidden = !simBusy;
+  document.getElementById('c-pdot').style.background = simBusy ? 'var(--active)' : 'var(--muted)';
+  document.getElementById('c-busy-label').textContent = simBusy ? '模拟：运行中' : '模拟：已断开';
+  document.getElementById('lock-hint-badge').textContent = simBusy ? '在线：部分功能锁定' : '离线可管理';
+  document.getElementById('lock-hint-badge').className = simBusy ? 'badge warn' : 'badge muted';
+
+  // Offline-exclusive locks
+  document.getElementById('row-env-check').classList.toggle('row-disabled', simBusy);
+  document.getElementById('env-lock').hidden = !simBusy;
+  document.getElementById('row-backup').classList.toggle('row-disabled', simBusy);
+  document.getElementById('backup-lock').hidden = !simBusy;
+
+  // Home network constraints
+  if (!homeSaved) { homeEnabled = false; resumeAway = false; }
+  if (!homeEnabled) { resumeAway = false; }
+  document.getElementById('sw-home-rec').setAttribute('aria-checked', String(homeEnabled));
+  const swRes = document.getElementById('sw-resume');
+  swRes.setAttribute('aria-checked', String(resumeAway));
+  swRes.disabled = !homeEnabled;
+  document.getElementById('home-saved-sub').textContent = homeSaved ? 'Home-5G · 192.168.10.0/24' : '尚未设置家庭网络（打开识别会先采集当前 Wi-Fi）';
+  document.getElementById('btn-remember').textContent = homeSaved ? '重新记住当前 Wi-Fi' : '记住当前 Wi-Fi';
+  document.getElementById('btn-forget').hidden = !homeSaved;
+  document.getElementById('home-status-pill').textContent = !homeEnabled ? '识别已关闭' : '当前在外';
+  document.getElementById('home-status-pill').className = !homeEnabled ? 'badge muted' : 'badge blue';
+  document.getElementById('resume-sub').textContent = homeEnabled ? '手动断开后，本次离家不再恢复' : '需先开启上方「家庭网络识别」';
+
+  // Editor submit label
+  document.getElementById('btn-ed-save').textContent = simBusy ? '应用' : (editorVx ? '保存 VXLAN' : '保存 WireGuard');
+}
+
+function openUpdate() {
+  const btn = document.getElementById('btn-install-upd');
+  const note = document.getElementById('upd-note');
+  if (simBusy) {
+    btn.textContent = '知道了';
+    btn.className = 'btn-block neutral';
+    note.textContent = '服务正在运行中：请先断开隧道并停止专用热点，再点「检查更新」安装本地已验证缓存。';
+  } else {
+    btn.textContent = '安装更新';
+    btn.className = 'btn-block primary';
+    note.textContent = '覆盖安装会关闭应用，已有配置与密钥将完整保留。';
+  }
+  document.getElementById('sheet-upd').hidden = false;
+}
+
+function edTab(idx) {
+  editorVx = idx === 1;
+  document.getElementById('ed-wg').classList.toggle('is-active', !editorVx);
+  document.getElementById('ed-vx').classList.toggle('is-active', editorVx);
+  document.getElementById('ed-body-wg').hidden = editorVx;
+  document.getElementById('ed-body-vx').hidden = !editorVx;
+  renderConfig();
+}
+
+document.getElementById('btn-sim-busy').addEventListener('click', () => {
+  simBusy = !simBusy;
+  renderConfig();
+  showToast(simBusy ? '已切换至在线态：环境检测、备份导入导出、换密钥与安装更新已锁定' : '已切换至离线态：全部管理功能已解锁');
+});
+
+document.getElementById('row-env-check').addEventListener('click', () => {
+  if (simBusy) { showToast('请先断开当前连接再执行环境检测或清理残留'); return; }
+  document.getElementById('sheet-env').hidden = false;
+});
+
+document.getElementById('row-backup').addEventListener('click', () => {
+  if (simBusy) { showToast('请先断开当前连接再导入或导出配置'); return; }
+  showToast('打开备份迁移：加密完整备份 .dlan（≥8位密码）或普通 .json');
+});
+
+document.getElementById('sw-home-rec').addEventListener('click', () => {
+  if (!homeSaved) {
+    homeSaved = true; homeEnabled = true;
+    showToast('已采集当前 Wi-Fi（Home-5G · 192.168.10.0/24）并启用识别');
+  } else {
+    homeEnabled = !homeEnabled;
+    showToast(homeEnabled ? '已启用家庭网络识别' : '已关闭识别，并自动联动关闭「离家自动恢复」');
+  }
+  renderConfig();
+});
+
+document.getElementById('sw-resume').addEventListener('click', () => {
+  resumeAway = !resumeAway;
+  renderConfig();
+});
+
+document.getElementById('btn-remember').addEventListener('click', () => {
+  homeSaved = true; homeEnabled = true;
+  renderConfig();
+  showToast('已更新并启用家庭 Wi-Fi：Home-5G · 192.168.10.0/24');
+});
+
+document.getElementById('btn-forget').addEventListener('click', () => {
+  homeSaved = false; homeEnabled = false; resumeAway = false;
+  renderConfig();
+  showToast('已忘记家庭 Wi-Fi，自动关闭识别与离家恢复');
+});
+
+document.getElementById('btn-install-upd').addEventListener('click', () => {
+  document.getElementById('sheet-upd').hidden = true;
+  showToast(simBusy ? '请先停止隧道或专用热点后再安装' : '正在拉起 Android 系统安装器…');
+});
+
+document.getElementById('btn-regen-key').addEventListener('click', () => {
+  if (simBusy) { showToast('隧道运行中无法更换本机密钥，请先断开'); return; }
+  showToast('更换密钥二次确认：旧私钥将被覆盖，路由器需同步更新 Peer 公钥');
+});
+
+document.getElementById('btn-ed-save').addEventListener('click', () => {
+  document.getElementById('sheet-editor').hidden = true;
+  showToast(simBusy ? '已保存两页配置，弹出「应用并重连 / 稍后应用」确认' : '已保存当前分栏配置');
+});
+
+document.getElementById('btn-log-copy').addEventListener('click', () => showToast('已复制全部运行日志'));
+document.getElementById('btn-log-clear').addEventListener('click', () => { logs = []; renderLogs(); showToast('已清空内存运行日志'); });
+document.getElementById('c-theme').addEventListener('click', () => document.body.classList.toggle('theme-dark'));
+
+renderConfig();
+renderLogs();
+</script>
+</body>
+</html>

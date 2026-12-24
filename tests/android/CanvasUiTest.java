@@ -44,7 +44,7 @@ public final class CanvasUiTest {
     }
     @After public void end(){
         lease=LeaseInfo.EMPTY;wgReady=changingLayer=false;ipv6="";
-        busy=waiting=checking=false;address=subnet=fault=phase="";rx=tx=since=0;history.clear();
+        busy=waiting=checking=false;address=subnet=fault=phase="";rx=tx=since=0;clearRates();history.clear();
     }
     private void settle(){
         shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(300));
@@ -71,28 +71,36 @@ public final class CanvasUiTest {
         try(ActivityController<MainActivity> ui=Robolectric.buildActivity(MainActivity.class).setup()){
             MainActivity a=ui.get();
             HomeWatch w=HomeWatch.get(a);
-            picture(a.getWindow(),size+"-offline");labelFits(a,"连接家庭网络");
-            labelFits(a,"连接 WG");labelFits(a,"连接 VXLAN");
-            assertTrue(view(a,"连接 WG").isEnabled());assertFalse(view(a,"连接 VXLAN").isEnabled());
+            picture(a.getWindow(),size+"-offline");
+            labelFits(a,"连接家庭网络");
+            labelFits(a,"断开直连");labelFits(a,"仅 WG");labelFits(a,"完整隧道");
+            assertTrue(view(a,"连接 WG").isEnabled());assertTrue(view(a,"完整隧道").isEnabled());
+            view(a,SparklineView.class);
+
             w.address="192.168.123.65";w.network="192.168.123.0/24";w.observed=profile.home;
             w.state=HomeNetwork.State.HOME;busy=waiting=true;a.refresh();
             picture(a.getWindow(),size+"-home");
             for(String label:new String[]{"已在家庭网络","识别详情","192.168.123.65","Droid LAN"})labelFits(a,label);
             view(a,"取消恢复");
+
             w.state=HomeNetwork.State.AWAY;waiting=false;wgReady=true;
             phase="WireGuard 已连接";a.refresh();
             picture(a.getWindow(),size+"-wg");
-            labelFits(a,"断开 WG");labelFits(a,"连接 VXLAN");
+            assertTrue(view(a,"断开 WG").isEnabled());
             assertTrue(view(a,"连接 VXLAN").isEnabled());
+
             a.show(MainActivity.WG_PAGE);picture(a.getWindow(),size+"-wg-page");
             labelFits(a,"后台保持在线");view(a,"＋ 添加 IP 网段");
+
             a.show(0);
             address="192.168.123.210/24";subnet="192.168.123.0/24";since=SystemClock.elapsedRealtime()-2538000;
             lease=new LeaseInfo(new String[]{"LEASE",address,subnet,"192.168.123.254","198.18.0.2,192.168.123.2","255.255.255.0"});
             phase="已连接 · "+address;ipv6="limited";
-            rx=86400000;tx=12800000;a.refresh();
+            rx=86400000;tx=12800000;
+            recordRate(2800000,418000,true);
+            a.refresh();
             picture(a.getWindow(),size+"-away");
-            for(String label:new String[]{"隧道已连接","断开连接","192.168.123.210","WireGuard + VXLAN","断开 WG","断开 VXLAN"})labelFits(a,label);
+            for(String label:new String[]{"隧道已连接","断开连接","192.168.123.210","WireGuard + VXLAN","断开直连","仅 WG","完整隧道"})labelFits(a,label);
             for(String value:new String[]{"子网掩码","家庭网关","DHCP DNS","192.168.123.254","255.255.255.0","连接时长","接收","发送","00:42:18"})labelFits(a,value);
             labelFits(a,String.format(java.util.Locale.getDefault(),"%.1f MB",86.4));
             labelFits(a,String.format(java.util.Locale.getDefault(),"%.1f MB",12.8));
@@ -100,21 +108,28 @@ public final class CanvasUiTest {
             assertEquals(2,servers.getLineCount());
             ((ScrollView)view(a,ScrollView.class)).fullScroll(View.FOCUS_DOWN);
             picture(a.getWindow(),size+"-lease");
+
             a.show(MainActivity.VX_PAGE);picture(a.getWindow(),size+"-vx-page");
             labelFits(a,"DHCP 租约");view(a,"192.168.123.254");
+
             a.show(3);picture(a.getWindow(),size+"-live");
             assertFalse(view(a,"环境检测").isEnabled());
             view(a,"家庭网络识别");view(a,"检查更新");
+
             a.openConnection();picture(a.getWindow(),size+"-live-editor");
             labelFits(a,"应用");assertTrue(view(a,EditText.class).isEnabled());
-            a.show(0);address=subnet=phase=ipv6="";busy=wgReady=false;lease=LeaseInfo.EMPTY;w.state=HomeNetwork.State.CONFLICT;
+
+            a.show(0);address=subnet=phase=ipv6="";busy=wgReady=false;lease=LeaseInfo.EMPTY;clearRates();
+            w.state=HomeNetwork.State.CONFLICT;
             w.observed=new HomeNetwork("Cafe Guest","192.168.123.0/24");a.refresh();
             picture(a.getWindow(),size+"-overlap");labelFits(a,"重新检测");view(a,"Wi-Fi 名称不同，已暂停连接。");
             view(a,"识别详情").performClick();
             AlertDialog detail=ShadowAlertDialog.getLatestAlertDialog();
             assertTrue(detail.isShowing());picture(detail.getWindow(),size+"-detail");detail.dismiss();
+
             view(a,"配置").performClick();picture(a.getWindow(),size+"-config");
             assertNull(find(a.getWindow().getDecorView(),"热点桥接预检"));
+
             view(a,"热点桥接").performClick();picture(a.getWindow(),size+"-hotspot");
             for(String label:new String[]{"热点桥接","启用桥接","热点桥接预检","关联终端"})labelFits(a,label);
             assertFalse(((Switch)view(a,"启用热点桥接")).isChecked());
@@ -130,16 +145,19 @@ public final class CanvasUiTest {
                 for(String label:new String[]{"专用热点","停止专用热点","连接二维码","读取终端 · Root"})labelFits(a,label);
                 assertTrue(view(a,"启用热点桥接").isEnabled());
             }finally{local.finish("");}
-            view(a,"设置").performClick();picture(a.getWindow(),size+"-editor");
+
+            view(a,"配置").performClick();
+            view(a,"编辑配置").performClick();picture(a.getWindow(),size+"-editor");
             view(a,"VXLAN").performClick();picture(a.getWindow(),size+"-vx");
+            view(a,"返回").performClick();
+
             view(a,"日志").performClick();
             log("WireGuard 握手成功");log("VXLAN 已就绪，VNI 210");log("DHCP 分配了 192.168.123.210/24");
             picture(a.getWindow(),size+"-logs");
+
             view(a,"切换配置，家庭网络").performClick();
             AlertDialog chooser=ShadowAlertDialog.getLatestAlertDialog();
             assertTrue(chooser.isShowing());picture(chooser.getWindow(),size+"-profiles");chooser.dismiss();
-            view(a,"展开侧栏").performClick();picture(a.getWindow(),size+"-expanded");
-            view(a,"收起侧栏").performClick();settle();view(a,"展开侧栏");
             assertFalse(busy);
         }
     }
@@ -148,14 +166,14 @@ public final class CanvasUiTest {
     public void narrow()throws Exception{scenes("small",2);}
     @Test @Config(qualifiers="w834dp-h1194dp-mdpi")
     public void tablet()throws Exception{scenes("tablet",1);}
+
     @Test public void hotspotNavigationSurvivesRecreation(){
         setup(0);
         try(ActivityController<MainActivity> controller=Robolectric.buildActivity(MainActivity.class).setup()){
             MainActivity a=controller.get();
-            view(a,"展开侧栏").performClick();settle();
             view(a,"热点桥接").performClick();settle();
-            view(a,"展开侧栏");view(a,"热点桥接预检");
-            view(a,"设置").performClick();view(a,"隧道配置");
+            view(a,"热点桥接预检");
+            a.openConnection();view(a,"隧道配置");
             a.onBackPressed();view(a,"热点桥接预检");
             controller.recreate();a=controller.get();
             view(a,"热点桥接预检");a.onBackPressed();
@@ -164,14 +182,14 @@ public final class CanvasUiTest {
             assertFalse(busy);assertFalse(new Profile(a).hotspot);
         }
     }
+
     @Test @Config(qualifiers="w412dp-h900dp-night-mdpi")
     public void themeNavigationAndDraft(){
         setup(0);
         try(ActivityController<MainActivity> controller=Robolectric.buildActivity(MainActivity.class).setup()){
             MainActivity a=controller.get();assertTrue(a.ui.dark);
-            view(a,"展开侧栏").performClick();settle();
-            view(a,"设置").performClick();settle();
-            view(a,"展开侧栏");
+            view(a,"配置").performClick();settle();
+            view(a,"编辑配置").performClick();settle();
             EditText entry=(EditText)view(a,EditText.class);entry.setText("draft.example.org");
             view(a,"外观自动，切换为浅色").performClick();
             assertEquals(1,a.getSharedPreferences("display",0).getInt(Palette.KEY,-1));
@@ -188,38 +206,34 @@ public final class CanvasUiTest {
             assertEquals("210",new Profile(a).v[5]);
         }
     }
+
     private static View control(View root,String label){
         View v=find(root,label);
         assertNotNull("missing control "+label,v);
         while(!v.isClickable()&&v.getParent() instanceof View)v=(View)v.getParent();
         assertTrue("not clickable "+label,v.isClickable());return v;
     }
-    @Test public void railGestureAndUnsavedEdit()throws Exception{
+
+    @Test public void bottomTabsAndUnsavedEdit()throws Exception{
         setup(0);
         try(ActivityController<MainActivity> ui=Robolectric.buildActivity(MainActivity.class).setup()){
             MainActivity a=ui.get();settle();
-            NavigationShell shell=(NavigationShell)view(a,NavigationShell.class);
-            long t=SystemClock.uptimeMillis();
-            for(int i=0;i<3;i++){
-                int kind=new int[]{MotionEvent.ACTION_DOWN,MotionEvent.ACTION_MOVE,MotionEvent.ACTION_UP}[i];
-                MotionEvent ev=MotionEvent.obtain(t,t+70*i,kind,35+55*i,95,0);
-                shell.dispatchTouchEvent(ev);ev.recycle();
-            }
-            settle();assertTrue("a right swipe expands the icon rail",shell.open);
-            a.onBackPressed();settle();assertFalse(shell.open);assertFalse(a.isFinishing());
+            view(a,"隧道分层").performClick();settle();
+            view(a,"WireGuard");view(a,"VXLAN + DHCP");
+            view(a,"VXLAN + DHCP").performClick();settle();
+            view(a,"DHCP 租约");
             view(a,"配置").performClick();settle();
             view(a,"环境检测");view(a,"家庭网络识别");view(a,"检查更新");
-            for(String old:new String[]{"分流查询","选择公网分流模式","选择 DNS 策略","刷新 DNS 缓存"})
-                assertNull(old,find(a.getWindow().getDecorView(),old));
             assertFalse(busy);
-            view(a,"设置").performClick();((EditText)view(a,EditText.class)).setText("edit.example");
-            view(a,"日志").performClick();
+            view(a,"编辑配置").performClick();((EditText)view(a,EditText.class)).setText("edit.example");
+            view(a,"返回").performClick();
             AlertDialog confirm=ShadowAlertDialog.getLatestAlertDialog();
             control(confirm.getWindow().getDecorView(),"继续编辑").performClick();
             assertEquals("edit.example",a.draft()[0]);
             assertEquals("home.example.org",new Profile(a).v[0]);
         }
     }
+
     @Test @Config(qualifiers="w360dp-h780dp-mdpi")
     public void largerType()throws Exception{
         setup(1);
@@ -227,11 +241,12 @@ public final class CanvasUiTest {
         try(ActivityController<MainActivity> ui=Robolectric.buildActivity(MainActivity.class).setup()){
             MainActivity a=ui.get();picture(a.getWindow(),"large-type");
             labelFits(a,"连接家庭网络");labelFits(a,"Droid LAN");
-            labelFits(a,"连接 WG");labelFits(a,"连接 VXLAN");
+            labelFits(a,"断开直连");labelFits(a,"仅 WG");labelFits(a,"完整隧道");
             view(a,"配置").performClick();picture(a.getWindow(),"large-type-config");
             view(a,"家庭网络识别");view(a,"检查更新");
         }finally{RuntimeEnvironment.setFontScale(1f);}
     }
+
     @Test public void deviceCheckSheet()throws Exception{
         setup(2);
         org.robolectric.android.controller.ServiceController<TunnelService> service=Robolectric.buildService(TunnelService.class).create();
@@ -255,6 +270,7 @@ public final class CanvasUiTest {
             view(a,"运行日志");
         }finally{service.destroy();}
     }
+
     @Test @Config(qualifiers="w488dp-h1085dp-mdpi")
     public void profileSwitchAndConnectedConfirmation()throws Exception{
         Profile home=setup(0);
@@ -287,22 +303,15 @@ public final class CanvasUiTest {
             assertTrue(busy);assertEquals(office.id,Profile.selected(a));
         }
     }
+
     @Test @Config(qualifiers="w1040dp-h720dp-land-mdpi")
-    public void wideRailReclaimsSpaceAndRemembers()throws Exception{
+    public void wideTabletConfigRendersCleanly()throws Exception{
         setup(2);
         try(ActivityController<MainActivity> ui=Robolectric.buildActivity(MainActivity.class).setup()){
             MainActivity a=ui.get();settle();
-            View page=((ViewGroup)view(a,NavigationShell.class)).getChildAt(0);
-            int before=page.getWidth();
-            view(a,"展开侧栏").performClick();settle();
-            assertTrue(page.getWidth()<before);
             view(a,"配置").performClick();settle();
-            assertTrue(((NavigationShell)view(a,NavigationShell.class)).open);
+            view(a,"家庭网络识别");
             picture(a.getWindow(),"wide-config");
-            ui.recreate();a=ui.get();
-            assertTrue(((NavigationShell)view(a,NavigationShell.class)).open);
-            view(a,"收起侧栏").performClick();settle();
-            assertFalse(((NavigationShell)view(a,NavigationShell.class)).open);
         }
     }
 }

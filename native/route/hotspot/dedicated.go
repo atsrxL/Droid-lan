@@ -10,6 +10,17 @@ import (
 )
 
 var upstreamLine = regexp.MustCompile(`(?m)^[ \t]*Current upstream interface\(s\):[ \t]*(.*)$`)
+var upstreamWantedLine = regexp.MustCompile(`(?m)^[ \t]*Upstream wanted:[ \t]*(.*)$`)
+
+// AOSP prints null before an upstream InterfaceSet is constructed and [] when
+// mCurrentUpstreamIfaceSet is an empty InterfaceSet.
+func noSharedUpstream(dump string) bool {
+	u := single(upstreamLine, dump)
+	if u != "null" && u != "[]" {
+		return false
+	}
+	return !strings.Contains(dump, "Upstream wanted:") || single(upstreamWantedLine, dump) == "false"
+}
 
 // This gate is exclusively for an already bound RootAp. Global software
 // offload capability can be enabled while this AP has no forwarding path.
@@ -20,7 +31,7 @@ func localStateOK(dump, ap string, d diagnosis) error {
 	case ap == "" || single(localAP, dump) != ap || strings.Count(dump, " - LocalHotspotState") != 1 ||
 		strings.Contains(dump, " - TetheredState") || d.Radio != "仅本地热点":
 		return errors.New("未确认唯一且正常的专用热点")
-	case single(upstreamLine, dump) != "null" || d.Uplink != "当前无共享上行":
+	case !noSharedUpstream(dump) || d.Uplink != "当前无共享上行":
 		return errors.New("未确认专用热点无共享上行")
 	case (d.Hardware != "系统默认" && d.Hardware != "允许" && d.Hardware != "已禁用") || d.HAL != "当前未启动":
 		return errors.New("未确认硬件卸载设置及 HAL 未启动")

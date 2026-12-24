@@ -31,6 +31,16 @@ func TestDedicatedAdmission(t *testing.T) {
 	if err := localStateOK(dump, "wlan0", d); err != nil {
 		t.Fatal("preflight must work before WireGuard", err)
 	}
+	emptySet := strings.Replace(dump, "Current upstream interface(s): null", "Upstream wanted: false\n Current upstream interface(s): []", 1)
+	if err := localTetherOK(emptySet, "wlan0", "rmnet_data2", state(emptySet)); err != nil {
+		t.Fatal("empty upstream InterfaceSet rejected", err)
+	}
+	if err := localStateOK(emptySet, "wlan0", state(emptySet)); err != nil {
+		t.Fatal("preflight rejected empty upstream InterfaceSet", err)
+	}
+	if tetherOK(emptySet, "wlan0", "rmnet_data2", state(emptySet)) == nil {
+		t.Fatal("shared path admitted empty upstream InterfaceSet")
+	}
 	for _, route := range []string{"", "wlan0", "wlan1", "dlwg0", "eth0"} {
 		if localTetherOK(dump, "wlan0", route, d) == nil {
 			t.Error("runtime accepted non-cellular endpoint route", route)
@@ -45,9 +55,15 @@ func TestDedicatedAdmission(t *testing.T) {
 		dump + " usb0 - TetheredState - lastError = 0\n",
 		dump + " usb0 - TetheredState - lastError = 2\n",
 		dump + " Current upstream interface(s): null\n",
+		dump + " Current upstream interface(s): []\n",
 		dump + " Current upstream interface(s): [rmnet_data2]\n",
+		strings.Replace(emptySet, "Upstream wanted: false", "Upstream wanted: true", 1),
+		strings.Replace(emptySet, "Upstream wanted: false", "Upstream wanted: false\n Upstream wanted: true", 1),
+		strings.Replace(dump, "Current upstream interface(s): null", "Upstream wanted: true\n Current upstream interface(s): null", 1),
 		strings.Replace(dump, "lastError = 0", "lastError = 5", 1),
 		strings.Replace(dump, "null", "null (stale)", 1),
+		strings.Replace(dump, "null", "[] (stale)", 1),
+		strings.Replace(dump, "null", "[ ]", 1),
 		strings.Replace(dump, "null", "[rmnet_data2]", 1),
 		strings.Replace(dump, "HALs not started", "HALs started", 1),
 		strings.Replace(dump, "HALs not started", "disabled", 1),

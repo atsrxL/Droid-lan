@@ -120,6 +120,7 @@ final class Artwork extends View {
                 shield.cubicTo(16.6f,19.6f,20.2f,16.6f,20.2f,11.3f);shield.lineTo(20.2f,5.7f);shield.close();
                 c.drawPath(shield,pen);c.drawCircle(12,10.6f,2.2f,pen);shape(c,12,13,12,16);break;
             case "wg":
+            case "lock":
                 c.drawRoundRect(4,10,20,21,3,3,pen);c.drawArc(7,3,17,16,180,180,false,pen);
                 shape(c,12,14,12,17);break;
             case "vx":
