@@ -4,9 +4,9 @@
 
 [下载签名 APK 或查看发布说明](https://github.com/atsrxL/Droid-lan/releases) · ARM64 · Android 13 及以上
 
-## 连接家庭网络 · 0.11.1-experimental
+## 连接家庭网络 · 0.11.2-experimental
 
-当前实验版的 `versionCode` 为 `32`。应用采用参考 Surge 手机版设计的底部标签栏与分组列表界面（[Surge 重构画板](design/droid-lan-surge/home-surge-light.html)），在外部网络上点首页主控卡片的 **「连接家庭网络」**，或直接点三段模式切换条中的 **「完整隧道」**，即可依次建立 WireGuard（WG）、VXLAN 并通过 DHCP 获取家庭地址。完整连接后点「断开连接」或切回「断开直连」，确认后同时断开两层隧道。
+当前实验版的 `versionCode` 为 `33`。应用采用参考 Surge 手机版设计的底部标签栏与分组列表界面（[Surge 重构画板](design/droid-lan-surge/home-surge-light.html)），在外部网络上点首页主控卡片的 **「连接家庭网络」**，或直接点三段模式切换条中的 **「完整隧道」**，即可依次建立 WireGuard（WG）、VXLAN 并通过 DHCP 获取家庭地址。完整连接后点「断开连接」或切回「断开直连」，确认后同时断开两层隧道。
 
 首页主控卡片内置三段式隧道模式切换与实时隧道速率波形图：
 
