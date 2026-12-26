@@ -178,6 +178,20 @@ public final class LiveSettingsTest {
     private Notification lossNotice(){
         return shadowOf(a.getSystemService(NotificationManager.class)).getNotification(LOSS_ID);
     }
+    @Test public void shortLeaseRecoveryKeepsTunnelAndClearsStaleAddress()throws Exception{
+        hold("rebind");hold("rebound");start(22);
+        long started=since;
+        release("rebind");waitFor(()->phase.contains("重新申请地址"));
+        assertTrue(busy&&wgReady&&changingLayer);
+        assertFalse(wgOnly()||waiting);
+        assertTrue(address.isEmpty());assertSame(LeaseInfo.EMPTY,lease);
+        assertNull(lossNotice());
+        release("rebound");waitFor(this::connected);
+        assertEquals("192.168.123.211/24",address);
+        assertEquals(started,since);assertNull(lossNotice());
+        assertEquals(1,logs().split("fixture ",-1).length-1);
+        call(STOP);waitFor(()->!busy);
+    }
     @Test public void lostFullTunnelRetriesDespiteRepeatedCallbacks()throws Exception{
         hold("linkloss");start(22);
         assertFalse(p.resumeAway);

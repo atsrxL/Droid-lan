@@ -6,8 +6,13 @@ cd "${0%/*}"
 B=$(cat busybox-path)
 fail() { echo "$1" > error; exit 1; }
 case "$1" in
-    deconfig)
-        if [ -f lease ] || [ -f offer ]; then fail "DHCP 租约已失效"; fi
+    nak|deconfig)
+        # udhcpc also calls deconfig on startup. After a loss it goes back
+        # to DISCOVER itself, possibly publishing a new offer immediately.
+        if [ -f lease ] || [ -f offer ] || [ -f renewal ]; then
+            rm -f offer
+            : > lease-lost
+        fi
         exit 0 ;;
     bound|renew) ;;
     *) exit 0 ;;

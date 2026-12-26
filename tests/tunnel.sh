@@ -80,6 +80,8 @@ both_dns(){
     client_dns "$@"
 }
 probe(){ both_dns probe "$@"; }
+leaseSeconds=120
+if [ "$suite" = --short-lease ];then leaseSeconds=45;fi
 cat > dhcp.conf <<EOF
 start 192.168.125.50
 end 192.168.125.60
@@ -90,7 +92,7 @@ pidfile $D/dhcp.pid
 opt subnet 255.255.255.0
 opt router 192.168.125.1
 opt dns 198.18.0.2
-opt lease 120
+opt lease $leaseSeconds
 EOF
 touch leases
 nsenter -t "$gw" -n busybox udhcpd -f -a 20 dhcp.conf > dhcp.log 2>&1 &
@@ -251,6 +253,43 @@ if [ "$suite" = --routes ];then
     source "$BASE/tests/routes.sh"
     exit 0
 fi
+if [ "$suite" = --short-lease ];then
+    begin start
+    await_line '^WG_READY$'
+    idx=$(cat /sys/class/net/dlwg0/ifindex)
+    check_online
+    tap=$(cat /sys/class/net/dltap0/ifindex)
+    dir=$(dirname "$(echo session.*/hook)")
+    grep -q 'lease time 45' "$dir/dhcp-log" || { tail "$dir/dhcp-log"; exit 1; }
+    # Lose the unicast renew and subsequent broadcasts, leaving WG alive.
+    router iptables -I INPUT -i rwg -p udp --dport 4789 -j DROP
+    for i in $(seq 1 50); do
+        if grep -qx DHCP_RETRY output || ! kill -0 "$client" 2>/dev/null; then break;fi
+        sleep 1
+    done
+    await_line '^DHCP_RETRY$'
+    test ! -f "$dir/lease"
+    test -z "$(ip -4 -o addr show dev dltap0)"
+    if ip route get 93.184.216.34 uid 10080 2>/dev/null;then exit 1;fi
+    ip route get 198.51.100.1 |grep -q 'dev wan0'
+    probe pending.test SERVFAIL
+    router iptables -D INPUT -i rwg -p udp --dport 4789 -j DROP
+    await_line '^RENEW '
+    check_online
+    test "$tap" = "$(cat /sys/class/net/dltap0/ifindex)"
+    probe restored.test 93.184.216.34
+    if grep -Eq '^(LINK_LOST|ERROR|CLOSED)' output;then exit 1;fi
+    echo '45s DHCP lease loss and recovery on the same WG and TAP OK'
+    router iptables -I INPUT -i rwg -p udp --dport 4789 -j DROP
+    sh "$dir/hook" nak
+    await_line '^DHCP_RETRY$' 2
+    for i in $(seq 1 27);do grep -qx LINK_LOST output && break; sleep 1;done
+    await_line '^LINK_LOST$'
+    await_line '^ERROR DHCP .*超时'
+    finish
+    echo 'DHCP timeout falls back to full retry and leaves no stale route OK'
+    exit 0
+fi
 if [ "$suite" != --android ];then
 if [ "$launch" = start-bridge ];then
     # Real session protocol and helper. The fixture has no matching Android owner.
@@ -356,8 +395,9 @@ if [ "$launch" = start-bridge ]; then
     dir=$(dirname "$(echo session.*/hotspot-ready)")
     test -f "$dir/hotspot-ready"
     echo '{}' > "$dir/hotspot-guard"
-    echo 'injected lease failure' > "$dir/error"
+    sh "$dir/hook" deconfig
     await_line '^HOTSPOT_LOST'
+    if grep -qx DHCP_RETRY output;then exit 1;fi
     test -f "$dir/hotspot-quiet"
     test ! -e "$dir/hotspot-on"
     test ! -e /sys/class/net/dlwg0
@@ -367,6 +407,14 @@ if [ "$launch" = start-bridge ]; then
     echo 'Bridge lease, counters and radio quarantine until STOP OK'
 else
     await_line '^STATS [1-9][0-9]* [1-9][0-9]* [0-9]+$'
+    # A new ACK may arrive before the supervisor reads the loss marker.
+    hook=$(echo session.*/hook)
+    sh "$hook" deconfig
+    ip=192.168.125.75 router=192.168.125.2 subnet=255.255.255.0 dns=198.18.0.3 sh "$hook" bound
+    await_line '^RENEW 192\.168\.125\.75/24 .* 192\.168\.125\.2 198\.18\.0\.3 '
+    ip route get 93.184.216.34 |grep -q 'via 192.168.125.2 dev dltap0.*src 192.168.125.75'
+    sh "$hook" deconfig
+    await_line '^DHCP_RETRY$' 2
     echo WG >&8
     await_line '^WG_ONLY$'
     wg_only

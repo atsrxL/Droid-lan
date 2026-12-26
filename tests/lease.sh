@@ -42,6 +42,7 @@ for bad in '' 192.168.125.34 192.168.125.0 192.168.125.255 192.168.123.1 192.168
     router="$bad" reject "$ip"
 done
 sh "$d/hook" deconfig
+test ! -e lease-lost
 sh "$d/hook" bound
 grep -Fxq '192.168.125.34/24 192.168.125.0/24 192.168.125.1 192.168.125.3,8.8.8.8 255.255.255.0 192.168.125.3,8.8.8.8' offer
 mv offer lease
@@ -58,6 +59,11 @@ grep -q '重叠' error
 grep -q '^192.168.125.34/24 ' lease
 test ! -e changed
 rm error
-if sh "$d/hook" deconfig; then exit 4; fi
-grep -q '失效' error
+sh "$d/hook" deconfig
+test -e lease-lost && test ! -e offer && test ! -e error || exit 4
+sh "$d/hook" bound
+test -e lease-lost && test -s offer || exit 5
+rm lease-lost
+sh "$d/hook" nak
+test -e lease-lost && test ! -e offer || exit 6
 echo 'DHCP validation, gateway, resolver order and atomic renewals OK'

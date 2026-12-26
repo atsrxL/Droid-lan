@@ -372,7 +372,7 @@ public final class TunnelService extends Service {
     private void wireGuardOnly(Process session,String problem){
         if(session!=child||cancelled)return;
         main.removeCallbacks(layerTimeout);
-        boolean hadLease=!address.isEmpty();
+        boolean hadLease=since!=0;
         lease=LeaseInfo.EMPTY;address=subnet=dns6=ipv6=dnsWarning="";
         rx=tx=last=since=0;clearRates();
         onlyWG=true;wgReady=true;changingLayer=false;
@@ -537,7 +537,7 @@ public final class TunnelService extends Service {
         String error="无法启动 Root，请在 KernelSU 授权 Droid LAN";
         String cleanupError="";
         boolean completed=false,closed=false,started=false,recovered=false,repaired=false;
-        boolean transientLoss=false,resolving=false,leased=false;
+        boolean transientLoss=false,resolving=false,leased=false,reacquiring=false;
         PowerManager.WakeLock setup=getSystemService(PowerManager.class)
                 .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK,"DroidLAN:setup");
         setup.setReferenceCounted(false);
@@ -641,7 +641,7 @@ public final class TunnelService extends Service {
                         continue;
                     }
                     if(line.equals("WG_ONLY")||line.startsWith("VX_ERROR ")){
-                        leased=false;
+                        leased=false;reacquiring=false;
                         String problem=line.equals("WG_ONLY")?"":line.substring(9);
                         meter=new TunnelRate();
                         main.post(()->wireGuardOnly(p,problem));
@@ -661,6 +661,14 @@ public final class TunnelService extends Service {
                         dnsWarning=line.equals("DNSWARN -")?"":line.substring(8);
                         if(!dnsWarning.isEmpty())log(dnsWarning);else update();
                     }
+                    if(line.equals("DHCP_RETRY")){
+                        // Keep leased=true for full-tunnel recovery if this attempt times out.
+                        reacquiring=true;changingLayer=true;
+                        lease=LeaseInfo.EMPTY;address=subnet=dnsWarning="";
+                        meter=new TunnelRate();clearRates();
+                        step("DHCP 续租中断，正在重新申请地址");
+                        continue;
+                    }
                     if(line.startsWith("LEASE ")||line.startsWith("RENEW ")){
                         leased=true;
                         LeaseInfo latest=new LeaseInfo(line.split(" "));
@@ -676,6 +684,10 @@ public final class TunnelService extends Service {
                         log(phase);
                         showSpeed(p,meter);
                         if(renew){
+                            if(reacquiring){
+                                reacquiring=false;
+                                changingLayer=false;
+                            }
                             log("DHCP 租约已更新");
                             main.post(()->{if(child==p&&watch!=null&&!cancelled)watch.refresh();});
                             continue;
@@ -737,7 +749,7 @@ public final class TunnelService extends Service {
             main.post(()->{
                 if(refresh)ResolverFlush.afterRepair(this);
                 else if(confirmed&&retryable&&!cancelled)ResolverFlush.afterLoss(this);
-                else if(!address.isEmpty())ResolverFlush.request(this,confirmed?"Droid LAN 已结束本次 DNS 会话":"未确认 Droid LAN 会话清理结果");
+                else if(hadLease)ResolverFlush.request(this,confirmed?"Droid LAN 已结束本次 DNS 会话":"未确认 Droid LAN 会话清理结果");
                 running=false;lease=LeaseInfo.EMPTY;hotspotReport="";dns6=ipv6=dnsWarning="";address="";subnet="";
                 LocalApService.Session s=LocalApService.session();
                 if(s!=null&&s.awaitingReady(config.id)){

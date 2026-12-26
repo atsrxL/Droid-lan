@@ -511,7 +511,7 @@ isolate_hotspot() {
 }
 
 # The address, connected route and default belong to the ephemeral TAP.
-# Its close removes those routes. Only the throw route needs explicit deletion.
+# Its close removes those routes. The throw and unreachable routes have no TAP.
 release_vx() {
     isolate_hotspot
     if [ -n "${dh:-}" ]; then
@@ -520,6 +520,14 @@ release_vx() {
         dh=
     fi
     remove_lookup 41981 tap-lookup
+    if [ -f rebind-default ]; then
+        if ip -4 route del unreachable default table 41981 proto 198 2>/dev/null ||
+           { remaining=$(ip -4 route show table all proto 198) && ! printf '%s\n' "$remaining" | grep '^unreachable default ' | grep -q ' table 41981 '; }; then
+            rm -f rebind-default
+        else
+            echo "CLEANUP_ERROR 未能移除 DHCP 恢复期间的临时路由"
+        fi
+    fi
     if [ -f tether-dns-rule ]; then
         if tether_dns_rule del 2>/dev/null || policy_gone 4 8843 'uidrange 1052-1052'; then
             rm -f tether-dns-rule
@@ -550,7 +558,7 @@ release_vx() {
        [ "$(cat tap-index)" = "$(cat "/sys/class/net/$T/ifindex")" ]; then
         echo "CLEANUP_ERROR TAP 尚未释放"
     fi
-    rm -f lease offer offer.tmp renewal error status vx-error dns4-failed dns6-failed tap-index
+    rm -f lease lease-lost offer offer.tmp renewal error status vx-error dns4-failed dns6-failed tap-index
 }
 # Only the peer /32 is permanent. Publish the additional destinations as a
 # group after both cryptokey routing and the endpoint exception are ready.
@@ -629,7 +637,7 @@ cleanup() {
     release_network
     # Keep a failed operation's marker for the next repair. A clean session
     # leaves only the static metadata, logs and hook in its private directory.
-    for mark in wg-rule wg-lookup wg-ranges tap-lookup tether-dns-rule endpoint-route hotspot-guard hotspot-owner guard6-rules \
+    for mark in wg-rule wg-lookup wg-ranges tap-lookup tether-dns-rule endpoint-route rebind-default hotspot-guard hotspot-owner guard6-rules \
                 dns4-udp dns4-tcp dns?-*-rule dns?-return-* dns?-table dns6-deny-* scope-device DLAN*; do
         if [ -e "$D/$mark" ]; then echo CLOSED; return; fi
     done
@@ -878,6 +886,23 @@ take_over() {
     previousHealth=
 }
 
+reacquire_lease() {
+    # A bridge must quarantine its stations immediately. Only a handset
+    # can keep the same WG/TAP and wait for udhcpc's next bound event.
+    [ "$bridge" = 0 ] && [ "$phase" = online ] || link_lost "DHCP 租约已失效"
+    read -r expiredAddress expiredHome other < lease || link_lost "无法读取原 DHCP 租约"
+    # Do not fall through to the physical default, serve stale DNS, or
+    # continue using an address the server may already have reassigned.
+    : > rebind-default
+    ip -4 route replace unreachable default table 41981 proto 198 &&
+        ip -4 route del "$expiredHome" dev "$T" table 41981 proto 198 &&
+        ip -4 addr del "$expiredAddress" dev "$T" &&
+        rm -f lease lease-lost || link_lost "无法撤销原 DHCP 租约"
+    phase=rebind
+    start=$(date +%s)
+    echo DHCP_RETRY
+}
+
 apply_lease() {
     issue="无法读取 DHCP 租约"
     mv offer renewal || return 1
@@ -894,6 +919,7 @@ apply_lease() {
         ip -4 route replace "$home" dev "$T" src "${leased%/*}" table 41981 proto 198 || return 1
     fi
     ip -4 route replace default via "$gateway" dev "$T" onlink src "${leased%/*}" table 41981 proto 198 || return 1
+    if [ "$phase" = rebind ]; then rm -f rebind-default; fi
     if [ -n "$oldAddress" ] && [ "$oldAddress" != "$leased" ]; then
         if [ "$oldHome" != "$home" ]; then
             ip -4 route del "$oldHome" dev "$T" table 41981 proto 198 || return 1
@@ -909,6 +935,7 @@ apply_lease() {
         echo "LEASE $leased $home $gateway $dnsList $mask"
         if [ "$bridge" = 1 ]; then : > hotspot-on; fi
     else
+        phase=online
         echo "RENEW $leased $home $gateway $dnsList $mask"
     fi
     report_dns
@@ -929,7 +956,7 @@ back_to_wg() {
 }
 
 vx_failure() {
-    if [ "$manual" = 1 ] && [ "$phase" != online ]; then
+    if [ "$manual" = 1 ] && [ "$phase" != online ] && [ "$phase" != rebind ]; then
         back_to_wg
         echo "VX_ERROR $1"
     else
@@ -970,14 +997,17 @@ while :; do
     if [ -n "${hp:-}" ] && ! kill -0 "$hp" 2>/dev/null; then fail "热点桥接进程意外结束"; fi
     if [ "$phase" != wg ]; then
         if [ -s error ]; then
-            if [ -f lease ] && grep -qx 'DHCP 租约已失效' error; then link_lost "DHCP 租约已失效"; fi
             vx_failure "$(cat error)"
         elif ! kill -0 "$vp" 2>/dev/null; then
             vx_failure "VXLAN 转发已停止 $(cat vx-error)" transient
         elif ! kill -0 "$dh" 2>/dev/null; then
             vx_failure "DHCP 客户端已退出，请检查 VTEP、VNI 和网桥" transient
+        elif [ -f lease-lost ]; then
+            reacquire_lease
         elif [ -s offer ]; then
             apply_lease || vx_failure "$issue"
+        elif [ "$phase" = rebind ] && [ $(($(date +%s)-start)) -ge 24 ]; then
+            link_lost "DHCP 续租失败，重新申请地址超时"
         elif [ "$phase" = dhcp ] && [ $(($(date +%s)-start)) -ge 24 ]; then
             vx_failure "未获得 DHCP 地址，请检查 VTEP、VNI 和网桥" transient
         fi
@@ -1000,7 +1030,7 @@ while :; do
         echo "STATS $(cat /sys/class/net/$T/statistics/rx_bytes) $(cat /sys/class/net/$T/statistics/tx_bytes) $last${transport:+ $transport}"
     fi
     n=0
-    while [ ! -s "command.$commandID" ] && [ ! -s offer ] && [ ! -s error ] && [ "$n" -lt 5 ]; do
+    while [ ! -s "command.$commandID" ] && [ ! -s offer ] && [ ! -e lease-lost ] && [ ! -s error ] && [ "$n" -lt 5 ]; do
         "$B" usleep 200000
         n=$((n+1))
     done
