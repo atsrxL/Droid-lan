@@ -19,8 +19,29 @@ public final class TunnelService extends Service {
     static String activeWG="";
     private boolean onlyWG,phoneOnlyWG;
     // A retry belongs to this foreground session, never to a saved startup request.
-    static boolean recoveringWG;
+    static boolean recoveringWG,recoveringFull;
     private int retryDelay;
+    private boolean awayAttempt;
+    static final int LOSS_ID=82;
+    private void recovered(){
+        awayAttempt=false;recoveringFull=false;recoveringWG=false;retryDelay=0;
+        getSystemService(NotificationManager.class).cancel(LOSS_ID);
+    }
+    private void reportLoss(String detail,boolean retry){
+        String message=detail+(retry?"。网络可用后将自动重试":"。请打开应用查看日志");
+        log(message);
+        NotificationManager manager=getSystemService(NotificationManager.class);
+        try{
+            if(!manager.areNotificationsEnabled())return;
+            manager.createNotificationChannel(new NotificationChannel("disconnect","隧道中断",NotificationManager.IMPORTANCE_DEFAULT));
+            PendingIntent open=PendingIntent.getActivity(this,0,new Intent(this,MainActivity.class)
+                    .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),PendingIntent.FLAG_IMMUTABLE);
+            manager.notify(LOSS_ID,new Notification.Builder(this,"disconnect")
+                    .setSmallIcon(R.drawable.notify).setContentTitle(retry?"Droid LAN · 等待恢复":"Droid LAN · 连接中断")
+                    .setContentText(message).setStyle(new Notification.BigTextStyle().bigText(message))
+                    .setOnlyAlertOnce(true).setAutoCancel(true).setContentIntent(open).build());
+        }catch(SecurityException denied){log("系统未授权断线通知");}
+    }
     private boolean keepWG(){
         return onlyWG&&selected.prefs.getBoolean("keepWG",false);
     }
@@ -74,7 +95,7 @@ public final class TunnelService extends Service {
     private boolean running,pauseAfter;
     private final Runnable layerTimeout=()->{
         if(changingLayer&&!cancelled){
-            log("切换隧道超时，正在断开并恢复原网络");
+            reportLoss("切换隧道超时，正在断开并恢复原网络",false);
             cancel();
         }
     };
@@ -183,11 +204,13 @@ public final class TunnelService extends Service {
     }
     @Override public int onStartCommand(Intent intent,int flags,int startId){
         if(intent==null||STOP.equals(intent.getAction())){
+            String stopped=recoveringWG?"已取消 WireGuard 恢复":recoveringFull?"已取消完整隧道恢复":"已取消离家恢复";
+            recovered();
             LocalApService.cancelPendingBridge();
             endTakeover();
             pauseAfter=false;restarting=false;
             if(running){cancel();announce("正在断开");}
-            else{if(waiting)log(recoveringWG?"已取消 WireGuard 恢复":"已取消离家恢复");finishService();}
+            else{if(waiting)log(stopped);finishService();}
             return START_NOT_STICKY;
         }
         String action=intent.getAction();
@@ -233,7 +256,7 @@ public final class TunnelService extends Service {
                 return START_NOT_STICKY;
             }
             if(start&&busy)return START_NOT_STICKY;
-            if(start)onlyWG=WG_START.equals(action);
+            if(start){recovered();onlyWG=WG_START.equals(action);}
             endTakeover();
             requestedOwner=owner==null?"":owner;
             sharedProfile=shared;
@@ -300,7 +323,7 @@ public final class TunnelService extends Service {
         if(!(onlyWG&&requestedOwner.isEmpty()&&sharedProfile==null?target.validWG():target.valid())||target.publicKey().isEmpty()){
             endTakeover();log("配置不完整，无法应用");return;
         }
-        recoveringWG=false;retryDelay=0;
+        recovered();
         if(sharedProfile!=null||!requestedOwner.isEmpty())onlyWG=false;
         if(!running){
             main.removeCallbacks(resume);
@@ -342,7 +365,7 @@ public final class TunnelService extends Service {
                 OutputStream input=session.getOutputStream();
                 synchronized(input){input.write(message.getBytes("US-ASCII"));input.flush();}
             }catch(IOException failure){
-                main.post(()->{if(child==session&&!cancelled){log("无法切换隧道，正在断开");cancel();}});
+                main.post(()->{if(child==session&&!cancelled){reportLoss("无法切换隧道，正在断开",false);cancel();}});
             }
         },"tunnel-control").start();
     }
@@ -353,7 +376,7 @@ public final class TunnelService extends Service {
         lease=LeaseInfo.EMPTY;address=subnet=dns6=ipv6=dnsWarning="";
         rx=tx=last=since=0;clearRates();
         onlyWG=true;wgReady=true;changingLayer=false;
-        recoveringWG=false;retryDelay=0;
+        recovered();
         fault=problem;
         if(!problem.isEmpty())log(problem);
         announce(keepWG()?"WireGuard 已连接 · 后台保持":"WireGuard 已连接");
@@ -428,20 +451,22 @@ public final class TunnelService extends Service {
         syncDnsScope();
         selected.resumeAway=selected.prefs.getBoolean("resumeAway",false);
         if(recoveringWG&&waiting&&!keepWG()){finishService();return;}
-        if(waiting&&!recoveringWG&&!selected.resumeAway){log("已取消离家恢复");finishService();return;}
-        main.removeCallbacks(resume);
-        switch(decision()){
+        if(waiting&&!recoveringWG&&!recoveringFull&&!selected.resumeAway){log("已取消离家恢复");finishService();return;}
+        HomePolicy.Action action=decision();
+        if(action!=HomePolicy.Action.CONNECT)main.removeCallbacks(resume);
+        switch(action){
             case CONNECT:
                 if(waiting){
-                    step(recoveringWG?"正在等待重连 WireGuard":"已离开家庭网络，准备恢复连接");
-                    main.postDelayed(resume,recoveringWG?retryDelay:1800);
+                    if(main.hasCallbacks(resume))break;
+                    step(recoveringWG?"正在等待重连 WireGuard":recoveringFull?"正在等待重连完整隧道":"已离开家庭网络，准备恢复连接");
+                    main.postDelayed(resume,retryDelay>0?retryDelay:1800);
                 }else launch();
                 break;
             case PAUSE:
             case BLOCK:
             case FINISH:
                 boolean home=watch.state==HomeNetwork.State.HOME;
-                if(home)recoveringWG=false;
+                if(home)recovered();
                 pauseAfter=home&&selected.resumeAway;
                 // The dashboard reads network warnings from the live watch. A previous
                 // Wi-Fi conflict must not mask recovery or become a persistent fault.
@@ -469,6 +494,8 @@ public final class TunnelService extends Service {
     private void resumeIfReady(){
         if(waiting&&watch!=null&&selected.id.equals(Profile.selected(this))&&watch.settled()&&decision()==HomePolicy.Action.CONNECT){
             if(recoveringWG&&!keepWG()){finishService();return;}
+            if(!recoveringWG&&!recoveringFull&&!selected.prefs.getBoolean("resumeAway",false)){finishService();return;}
+            awayAttempt=!recoveringWG&&!recoveringFull;
             fault="";log("正在恢复隧道连接");launch();
         }
     }
@@ -478,7 +505,8 @@ public final class TunnelService extends Service {
     }
     private void finishService(){
         endTakeover();sharedProfile=null;
-        recoveringWG=false;retryDelay=0;
+        if(waiting)getSystemService(NotificationManager.class).cancel(LOSS_ID);
+        awayAttempt=false;recoveringFull=false;recoveringWG=false;retryDelay=0;
         if(checking)finishedChecks++;
         detachWatch();clearLayers();restarting=false;active=null;activeWG=activeOwner=requestedOwner="";
         lease=LeaseInfo.EMPTY;hotspotReport="";dns6=ipv6=dnsWarning="";
@@ -509,7 +537,7 @@ public final class TunnelService extends Service {
         String error="无法启动 Root，请在 KernelSU 授权 Droid LAN";
         String cleanupError="";
         boolean completed=false,closed=false,started=false,recovered=false,repaired=false;
-        boolean timedOut=false,resolving=false;
+        boolean transientLoss=false,resolving=false,leased=false;
         PowerManager.WakeLock setup=getSystemService(PowerManager.class)
                 .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK,"DroidLAN:setup");
         setup.setReferenceCounted(false);
@@ -580,7 +608,8 @@ public final class TunnelService extends Service {
                         String reason=fault;
                         if(!reason.isEmpty())log(reason);
                         main.post(()->{
-                            if(child!=p)return;
+                            if(child!=p||cancelled)return;
+                            reportLoss("隧道中断，热点已隔离，请先关闭系统热点",false);
                             clearLayers();
                             ResolverFlush.request(this,"隧道已断开，热点暂停转发");
                         });
@@ -600,7 +629,7 @@ public final class TunnelService extends Service {
                         update();
                         continue;
                     }
-                    if(line.equals("WG_TIMEOUT"))timedOut=true;
+                    if(line.equals("WG_TIMEOUT")||line.equals("LINK_LOST"))transientLoss=true;
                     if(line.equals("WG_READY")){
                         if(standalone){
                             if(setup.isHeld())setup.release();
@@ -612,6 +641,7 @@ public final class TunnelService extends Service {
                         continue;
                     }
                     if(line.equals("WG_ONLY")||line.startsWith("VX_ERROR ")){
+                        leased=false;
                         String problem=line.equals("WG_ONLY")?"":line.substring(9);
                         meter=new TunnelRate();
                         main.post(()->wireGuardOnly(p,problem));
@@ -632,6 +662,7 @@ public final class TunnelService extends Service {
                         if(!dnsWarning.isEmpty())log(dnsWarning);else update();
                     }
                     if(line.startsWith("LEASE ")||line.startsWith("RENEW ")){
+                        leased=true;
                         LeaseInfo latest=new LeaseInfo(line.split(" "));
                         lease=latest;address=latest.address;subnet=latest.subnet;
                         main.post(()->{
@@ -654,6 +685,7 @@ public final class TunnelService extends Service {
                             watch.refresh();
                             main.removeCallbacks(layerTimeout);
                             onlyWG=false;wgReady=true;changingLayer=false;
+                            if(!cancelled)recovered();
                             update();
                         });
                         if(setup.isHeld()) setup.release();
@@ -700,9 +732,11 @@ public final class TunnelService extends Service {
             boolean confirmed=closed&&cleanupError.isEmpty()&&(checking?repairing&&completed:started);
             if(confirmed)Profile.index(this).edit().putBoolean(CLEANUP_PENDING,false).commit();
             boolean refresh=repairing&&completed&&recovered;
-            boolean retryable=timedOut&&confirmed||resolving&&recoveringWG;
+            boolean retryable=(transientLoss&&confirmed)||resolving;
+            boolean hadLease=leased;
             main.post(()->{
                 if(refresh)ResolverFlush.afterRepair(this);
+                else if(confirmed&&retryable&&!cancelled)ResolverFlush.afterLoss(this);
                 else if(!address.isEmpty())ResolverFlush.request(this,confirmed?"Droid LAN 已结束本次 DNS 会话":"未确认 Droid LAN 会话清理结果");
                 running=false;lease=LeaseInfo.EMPTY;hotspotReport="";dns6=ipv6=dnsWarning="";address="";subnet="";
                 LocalApService.Session s=LocalApService.session();
@@ -711,14 +745,22 @@ public final class TunnelService extends Service {
                     if(!restarting)s.result(fault.isEmpty()?"隧道未就绪，请重新尝试。":fault);
                 }
                 clearLayers();active=null;activeWG=activeOwner="";
+                // A LEASE can precede EOF before the main thread sees the layer change.
+                boolean full=hadLease||recoveringFull;
+                boolean away=awayAttempt&&selected.prefs.getBoolean("resumeAway",false);
+                boolean retry=retryable&&!cancelled&&watch!=null&&!config.hotspot
+                        &&(full||keepWG()||away)&&config.id.equals(Profile.selected(this));
+                if(!checking&&!fault.isEmpty()&&(!cancelled||!confirmed))
+                    reportLoss(fault,retry);
                 if(restarting&&fault.isEmpty()&&watch!=null){
                     restarting=false;cancelled=false;waiting=false;
                     selected=new Profile(this);
                     // Only the old worker's completed shutdown may start a replacement.
                     watch.refresh();
-                }else if(retryable&&!cancelled&&watch!=null&&keepWG()&&!config.hotspot
-                        &&config.id.equals(Profile.selected(this))){
-                    recoveringWG=true;waiting=true;
+                }else if(retry){
+                    recoveringFull=full;
+                    if(full)onlyWG=false;
+                    recoveringWG=!full&&keepWG();waiting=true;
                     retryDelay=retryDelay==0?3000:Math.min(60000,retryDelay*2);
                     reconcile();
                 }else if(pauseAfter&&fault.isEmpty()&&watch!=null){

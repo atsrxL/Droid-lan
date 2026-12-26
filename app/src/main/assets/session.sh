@@ -63,6 +63,9 @@ owned=0
 # Keep in sync with dnsUpstreamMark in dns6.go. Android's resolver also
 # creates uid 0 sockets, so exempt only the relay's marked TAP traffic.
 dnsMark=0x444c0000
+# Android dnsmasq (AID_DNS) explicitly selects LOCAL_NET_ID (99).
+# Match the netId and explicit-selection bit, ignoring permission bits.
+tetherMark=0x10063/0x1ffff
 # A framework restart can reset only some netd chains and policy rules.
 # Delete by exact specification. Accept a missing rule only after a fresh
 # check of the same rule and a successful read of its containing chain.
@@ -227,6 +230,11 @@ dns_filter() {
     if [ "$1" = 4 ]; then shift; iptables -w 2 -t filter "$@"
     else shift; ip6tables -w 2 -t filter "$@"; fi
 }
+tether_dns_rule() {
+    # Android's ip tool may lack sport selectors. Limit lookup to the
+    # tethering resolver's local sockets and never use a physical default.
+    ip -4 rule "$1" pref 8843 iif lo uidrange 1052-1052 fwmark "$tetherMark" lookup main suppress_prefixlength 0
+}
 dns_protect() {
     chain="DLAN$1_$$"
     : > "$chain"
@@ -246,6 +254,14 @@ dns_protect() {
         dns_filter 4 -A "$chain" -o "$W" -d "$peer" -j RETURN || return 1
         dns_filter 4 -A "$chain" -d "$host" -j RETURN || return 1
         dns_filter 4 -A "$chain" -p udp --sport 68 --dport 67 -j RETURN || return 1
+        if [ "$bridge" = 0 ]; then
+            # NetworkStack (UID 1073) binds its DHCP server to the AP.
+            # Allow both broadcast and unicast replies, including renewals.
+            dns_filter 4 -A "$chain" -o wlan+ -p udp --sport 67 --dport 68 -m owner --uid-owner 1073 -j RETURN || return 1
+            for proto in udp tcp; do
+                dns_filter 4 -A "$chain" -o wlan+ -p "$proto" --sport 53 -m owner --uid-owner 1052 -m mark --mark "$tetherMark" -j RETURN || return 1
+            done
+        fi
         dns_filter 4 -A "$chain" -j REJECT || return 1
     fi
     : > "$chain-jump"
@@ -504,6 +520,13 @@ release_vx() {
         dh=
     fi
     remove_lookup 41981 tap-lookup
+    if [ -f tether-dns-rule ]; then
+        if tether_dns_rule del 2>/dev/null || policy_gone 4 8843 'uidrange 1052-1052'; then
+            rm -f tether-dns-rule
+        else
+            echo "CLEANUP_ERROR 未能移除系统热点 DNS 回包规则"
+        fi
+    fi
     if [ -f endpoint-route ]; then
         if ip -4 route del throw "$(cat endpoint)/32" proto 198 table 41981 2>/dev/null ||
            { remaining=$(ip -4 route show table all proto 198) && ! printf '%s\n' "$remaining" | grep '^throw ' | grep -F "throw $(cat endpoint) " | grep -q ' table 41981'; }; then
@@ -606,7 +629,7 @@ cleanup() {
     release_network
     # Keep a failed operation's marker for the next repair. A clean session
     # leaves only the static metadata, logs and hook in its private directory.
-    for mark in wg-rule wg-lookup wg-ranges tap-lookup endpoint-route hotspot-guard hotspot-owner guard6-rules \
+    for mark in wg-rule wg-lookup wg-ranges tap-lookup tether-dns-rule endpoint-route hotspot-guard hotspot-owner guard6-rules \
                 dns4-udp dns4-tcp dns?-*-rule dns?-return-* dns?-table dns6-deny-* scope-device DLAN*; do
         if [ -e "$D/$mark" ]; then echo CLOSED; return; fi
     done
@@ -721,10 +744,11 @@ watch_pipe "$$" </dev/null &
 watcher=$!
 exec 3<&-
 commandID=1
+link_lost() { echo LINK_LOST; fail "$@"; }
 check_wg() {
-    [ -e "/sys/class/net/$W" ] && [ "$(cat wg-index)" = "$(cat "/sys/class/net/$W/ifindex")" ] || fail "WireGuard 接口已失效"
+    [ -e "/sys/class/net/$W" ] && [ "$(cat wg-index)" = "$(cat "/sys/class/net/$W/ifindex")" ] || link_lost "WireGuard 接口已失效"
     last=$("$wg" show "$W" latest-handshakes | "$B" awk 'NR==1 {print $2}')
-    [ -n "$last" ] || fail "WireGuard 对端已失效"
+    [ -n "$last" ] || link_lost "WireGuard 对端已失效"
     if [ "$last" -gt 0 ]; then
         [ $(($(date +%s)-last)) -lt 200 ] || { echo WG_TIMEOUT; fail "WireGuard 握手已过期"; }
     fi
@@ -835,6 +859,13 @@ take_over() {
     scope_update resume || return 1
     issue="无法启用公网 IPv6 限制"
     guard6_start || return 1
+    if [ "$bridge" = 0 ]; then
+        : > tether-dns-rule
+        if ! tether_dns_rule add 2>/dev/null; then
+            rm -f tether-dns-rule
+            echo "LOG 系统不支持热点 DNS 回包规则，热点终端可能无法解析域名"
+        fi
+    fi
     issue="无法接管 IPv4 默认路由"
     : > tap-lookup
     if ! ip -4 rule add pref 8844 iif lo lookup 41981; then
@@ -902,6 +933,7 @@ vx_failure() {
         back_to_wg
         echo "VX_ERROR $1"
     else
+        if [ "${2:-}" = transient ]; then link_lost "$1"; fi
         fail "$1"
     fi
 }
@@ -909,7 +941,7 @@ vx_failure() {
 if [ "$mode" != start-wg ]; then start_vx || fail "$issue"; fi
 while :; do
     check_wg
-    [ "$last" -gt 0 ] || fail "WireGuard 握手已失效"
+    [ "$last" -gt 0 ] || link_lost "WireGuard 握手已失效"
     if [ -f "command.$commandID" ]; then
         read -r verb vni udp mtu mac < "command.$commandID"
         rm -f "command.$commandID"
@@ -938,15 +970,16 @@ while :; do
     if [ -n "${hp:-}" ] && ! kill -0 "$hp" 2>/dev/null; then fail "热点桥接进程意外结束"; fi
     if [ "$phase" != wg ]; then
         if [ -s error ]; then
+            if [ -f lease ] && grep -qx 'DHCP 租约已失效' error; then link_lost "DHCP 租约已失效"; fi
             vx_failure "$(cat error)"
         elif ! kill -0 "$vp" 2>/dev/null; then
-            vx_failure "VXLAN 转发已停止 $(cat vx-error)"
+            vx_failure "VXLAN 转发已停止 $(cat vx-error)" transient
         elif ! kill -0 "$dh" 2>/dev/null; then
-            vx_failure "DHCP 客户端已退出，请检查 VTEP、VNI 和网桥"
+            vx_failure "DHCP 客户端已退出，请检查 VTEP、VNI 和网桥" transient
         elif [ -s offer ]; then
             apply_lease || vx_failure "$issue"
         elif [ "$phase" = dhcp ] && [ $(($(date +%s)-start)) -ge 24 ]; then
-            vx_failure "未获得 DHCP 地址，请检查 VTEP、VNI 和网桥"
+            vx_failure "未获得 DHCP 地址，请检查 VTEP、VNI 和网桥" transient
         fi
     fi
     if [ "$phase" = online ]; then
@@ -958,7 +991,7 @@ while :; do
         if [ -n "${dns6pid:-}" ] && ! kill -0 "$dns6pid" 2>/dev/null; then
             dns6_block || fail "IPv6 DNS 转发已停止，无法阻止绕行"
         fi
-        kill -0 "$dns4pid" 2>/dev/null || fail "本机 DNS 转发已停止，请重新连接"
+        kill -0 "$dns4pid" 2>/dev/null || link_lost "本机 DNS 转发已停止，请重新连接"
         report_dns
         transport=
         if [ "$bridge" = 1 ]; then

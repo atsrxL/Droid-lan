@@ -98,7 +98,7 @@ final class ProfileControls {
                 }
 
                 Sheet confirm=a.sheet("切换到「"+item.name()+"」？");
-                confirm.paragraph(TunnelService.waiting?"将取消上一个配置的离家恢复，按新配置重新判断家庭网络。":
+                confirm.paragraph(TunnelService.waiting?"将取消上一个配置的自动恢复，按新配置重新判断家庭网络。":
                         TunnelService.wgOnly()?"将使用新配置重新连接 WireGuard。":"将释放当前 DHCP 地址，使用新配置重新连接。");
                 confirm.field("本机隧道 IP",item.v[3]);confirm.field("VXLAN VNI",item.v[5]);
                 if(TunnelService.bridging()){

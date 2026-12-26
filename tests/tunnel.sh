@@ -341,6 +341,7 @@ for size in 1332 1340 1341 1472; do
 done
 echo 'Inbound IPv4 1360/1368/1369/1500 through router MTU 1500 OK'
 if [ "$launch" = start-bridge ]; then
+    if ip -4 rule show |grep -q '^8843:' || iptables -S |grep -E 'DLAN4_.*--uid-owner (1073|1052)';then exit 1;fi
     test "$(cat /sys/class/net/dltap0/address)" = "$mac"
     test "$(cat /sys/class/net/dltap0/mtu)" = 1360
     test "$(cat /sys/class/net/dlvx0/mtu)" = 1500
@@ -434,6 +435,7 @@ else
     begin start-wg
     await_line '^WG_READY$'
     ip link del dlwg0
+    await_line ^LINK_LOST$
     await_line '^ERROR WireGuard 接口'
     finish
     echo 'WG-only monitors interface loss OK'

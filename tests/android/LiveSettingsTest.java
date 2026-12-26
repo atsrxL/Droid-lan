@@ -175,6 +175,59 @@ public final class LiveSettingsTest {
         assertTrue(logs().contains("restored WG -"));assertEquals("",effective(p).wgRoutes);
         call(STOP);waitFor(()->!busy);
     }
+    private Notification lossNotice(){
+        return shadowOf(a.getSystemService(NotificationManager.class)).getNotification(LOSS_ID);
+    }
+    @Test public void lostFullTunnelRetriesDespiteRepeatedCallbacks()throws Exception{
+        hold("linkloss");start(22);
+        assertFalse(p.resumeAway);
+        HomeWatch watch=HomeWatch.get(a);watch.internet=true;
+        release("linkloss");waitFor(()->waiting);
+        assertNotNull(lossNotice());
+        java.lang.reflect.Method publish=HomeWatch.class.getDeclaredMethod("publish",HomeNetwork.State.class);
+        publish.setAccessible(true);
+        for(int i=0;i<5;i++){
+            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(500));
+            publish.invoke(watch,HomeNetwork.State.AWAY);
+        }
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(1));
+        waitFor(this::connected);
+        assertNull(lossNotice());
+        assertEquals(2,logs().split("fixture ",-1).length-1);
+        call(STOP);waitFor(()->!busy);assertNull(lossNotice());
+    }
+    @Test public void awayRecoverySurvivesFirstHandshakeTimeout()throws Exception{
+        prepare(22);p.resumeAway=true;p.save();
+        HomeWatch watch=HomeWatch.get(a);watch.state=HomeNetwork.State.HOME;watch.internet=true;
+        call(START);assertTrue(waiting);
+        hold("timeout");
+        java.lang.reflect.Method publish=HomeWatch.class.getDeclaredMethod("publish",HomeNetwork.State.class);
+        publish.setAccessible(true);publish.invoke(watch,HomeNetwork.State.AWAY);
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(2));
+        waitFor(()->wgReady);
+        release("timeout");waitFor(()->waiting);assertNotNull(lossNotice());
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(4));
+        waitFor(this::connected);assertNull(lossNotice());
+        call(STOP);waitFor(()->!busy);
+    }
+    @Test public void lostWGWithoutConfirmedCleanupAlertsButDoesNotRestart()throws Exception{
+        prepare(22);p.saveWGOptions(true,"");hold("linkloss");signal("unconfirmed","");
+        call(WG_START);waitFor(TunnelService::wgOnly);
+        HomeWatch.get(a).internet=true;release("linkloss");waitFor(()->!busy);
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMinutes(2));
+        assertNotNull(lossNotice());assertNull(tunnelNotification());
+        assertTrue(Profile.index(a).getBoolean(CLEANUP_PENDING,false));
+        assertEquals(1,logs().split("fixture ",-1).length-1);
+    }
+    @Test public void keepOnlineInterfaceLossWaitsForInternetAndCanBeCancelled()throws Exception{
+        prepare(22);p.saveWGOptions(true,"");hold("linkloss");
+        call(WG_START);waitFor(TunnelService::wgOnly);
+        HomeWatch.get(a).internet=false;release("linkloss");waitFor(()->waiting);
+        assertNotNull(lossNotice());assertTrue(recoveringWG);
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(15));
+        call(STOP);assertNull(lossNotice());assertFalse(busy);
+        assertEquals(1,logs().split("fixture ",-1).length-1);
+    }
     @Test public void keepOnlineRetriesOnlyStandaloneAndHonoursStop()throws Exception{
         prepare(22);p.saveWGOptions(true,"");hold("timeout");
         call(WG_START);waitFor(TunnelService::wgOnly);

@@ -53,8 +53,7 @@ final class HomeWatch {
     private void schedule(boolean recheck){
         // A network can keep the same Android network ID and IPv4 lease after an SSID change.
         wifiChanged|=recheck;
-        main.removeCallbacks(sample);
-        if(!listeners.isEmpty())main.postDelayed(sample,550);
+        if(!listeners.isEmpty()&&!main.hasCallbacks(sample))main.postDelayed(sample,550);
     }
     void listen(Runnable listener){
         if(!listeners.add(listener))return;
@@ -75,7 +74,13 @@ final class HomeWatch {
     Network uplinkNetwork(){return last==null?null:last.active;}
     boolean settled(){
         // A new callback may still be inside the debounce window when recovery is due.
-        if(!wifiChanged&&link().same(last))return true;
+        if(link().same(last)){
+            if(!wifiChanged)return true;
+            // A capabilities update may only be an RSSI change. A new SSID
+            // cannot match home outside its saved subnet.
+            Profile p=new Profile(app);
+            if(!p.homeEnabled||p.home==null||!p.home.network.equals(network))return true;
+        }
         scan(true);
         return false;
     }

@@ -160,7 +160,7 @@ final class HomePanel {
         status.setText(label);status.setTextColor(home?ui.positive:warning?ui.caution:ui.sub);
         status.setBackground(a.bg(home?ui.mint:warning?ui.amber:ui.tint,6,0));
         lock.setVisibility(checking||waiting||watch.state==HomeNetwork.State.UNKNOWN?View.VISIBLE:View.GONE);
-        hint.setText(waiting?"已安排本次离家恢复":checking?"正在检测环境":"未能核实家庭 Wi-Fi");
+        hint.setText(waiting?(recoveringFull?"等待恢复完整隧道":recoveringWG?"等待恢复 WireGuard":"已安排本次离家恢复"):checking?"正在检测环境":"未能核实家庭 Wi-Fi");
         retry.setText(waiting?"取消恢复":busy?(address.isEmpty()&&!wgOnly()?"取消":"断开连接"):"重新检测");
         retry.setVisibility(checking?View.GONE:View.VISIBLE);
     }

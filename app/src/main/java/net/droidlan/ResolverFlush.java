@@ -70,6 +70,9 @@ public final class ResolverFlush {
         finally{if(p!=null&&p.isAlive())p.destroy();}
         return "系统未确认刷新，接口可能不可用或权限不足";
     }
+    static void afterLoss(Context ctx){
+        request(ctx,"隧道中断，已清理网络规则",true);
+    }
     static void afterRepair(Context ctx){
         request(ctx,"已清理中断会话的网络规则",true);
     }
@@ -88,7 +91,7 @@ public final class ResolverFlush {
             new Handler(Looper.getMainLooper()).post(()->{
                 if(request!=generation)return;
                 TunnelService.log(local+"。"+status+"。");
-                if(!recheck||network==null||TunnelService.busy)return;
+                if(!recheck||network==null||(TunnelService.busy&&!TunnelService.waiting))return;
                 try{
                     if(!network.equals(cm.getActiveNetwork()))return;
                     NetworkCapabilities caps=cm.getNetworkCapabilities(network);

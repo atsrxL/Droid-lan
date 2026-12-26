@@ -139,7 +139,7 @@ final class LayerPanel {
         LinearLayout row=a.row();a.pad(row,14,10);
         LinearLayout txt=a.column();
         a.block(txt,a.text("后台保持在线",14,ui.ink,true));a.gap(txt,2);
-        a.block(txt,a.text("单独连接 WG 时，握手超时后自动重试",12,ui.sub,false));
+        a.block(txt,a.text("单独连接 WG 时，意外断线后自动重试",12,ui.sub,false));
         a.grow(row,txt);a.gap(row,8);
         Switch toggle=a.switchControl();toggle.setContentDescription("后台保持 WireGuard 在线");
         toggle.setChecked(p.keepWG);row.addView(toggle);

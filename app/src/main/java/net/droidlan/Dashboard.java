@@ -159,7 +159,7 @@ final class Dashboard {
             label=restarting?"取消":"断开连接";
             btnFg=ui.negative;btnBg=ui.negativeBg;
         }else if(waiting){
-            mode=recoveringWG?"后台保持在线 · 自动重试":"离家自动恢复已安排";
+            mode=recoveringWG?"后台保持在线 · 自动重试":recoveringFull?"完整隧道 · 自动重试":"离家自动恢复已安排";
             status="等待恢复";
             detail=phase.isEmpty()?"网络可用后自动恢复隧道":phase;
             label="取消恢复";btnFg=ui.negative;btnBg=ui.negativeBg;

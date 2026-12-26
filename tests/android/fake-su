@@ -127,6 +127,13 @@ if [ "$mode" != start-wg ];then
     layer=vx
     lease
 fi
+if [ -e "$fixture.hold-linkloss" ];then
+    hold linkloss
+    echo LINK_LOST
+    echo 'ERROR 隧道接口已失效'
+    if [ ! -e "$fixture.unconfirmed" ];then echo CLOSED;fi
+    exit 1
+fi
 if [ "$host" = 203.0.113.87 ];then
     echo 'STATS 111 222 1 1000 2000'
     if [ -e "$fixture.hold-stats" ];then

@@ -39,6 +39,69 @@ online(){
     idx=$(cat /sys/class/net/dlwg0/ifindex)
     check_online
 }
+# Bring up an ordinary Android hotspot *after* the phone tunnel. Exercise
+# the server sockets, including delivery on the other end of the radio.
+system_hotspot(){
+    ip link add wlan0 type veth peer name station
+    ip link set station netns "$gw"
+    ip addr add 172.20.100.1/24 dev wlan0
+    ip link set wlan0 up
+    router ip addr add 172.20.100.2/24 dev station
+    router ip link set station up
+    ip route get 172.20.100.2 mark 0xf0063 uid 10080 |grep -q 'dev dltap0'
+    ip route get 172.20.100.2 uid 1052 |grep -q 'dev dltap0'
+    ip route get 93.184.216.34 mark 0xf0063 uid 1052 |grep -q 'dev dltap0'
+    ip route get 172.20.100.2 mark 0xf0063 uid 1052 |grep -q 'dev wlan0'
+    rm -f station.ready
+    nsenter -t "$gw" -n python3 - <<'PY' &
+from pathlib import Path
+import socket
+with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
+    sock.settimeout(4)
+    sock.bind(("", 68))
+    Path("station.ready").touch()
+    for data, port in [(b"offer", 67), (b"ack", 67), (b"dns", 53)]:
+        assert sock.recvfrom(128) == (data, ("172.20.100.1", port))
+PY
+    local station_pid=$!
+    await_file station.ready
+    python3 - "$1" <<'PY'
+import errno, os, socket, sys
+
+def send(uid, port, data, *, dst="172.20.100.2", bind=True, mark=0, reject=False):
+    # Socket ownership is fixed at creation. Restore privileges for
+    # SO_MARK, SO_BINDTODEVICE and privileged port binds.
+    os.seteuid(uid)
+    sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    os.seteuid(0)
+    with sock:
+        if bind:
+            sock.setsockopt(socket.SOL_SOCKET, socket.SO_BINDTODEVICE, b"wlan0\0")
+        sock.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
+        sock.setsockopt(socket.SOL_SOCKET, socket.SO_MARK, mark)
+        sock.bind(("172.20.100.1", port))
+        try:
+            sock.sendto(data, (dst, 68))
+        except OSError as exc:
+            if not reject or exc.errno != errno.EPERM:
+                raise
+        else:
+            assert not reject, (uid, port, mark)
+
+send(10080, 67, b"app", reject=True)
+send(1073, 66, b"wrong port", reject=True)
+send(1052, 53, b"unmarked", reject=True)
+send(10080, 53, b"wrong uid", mark=0xf0063, reject=True)
+send(1073, 67, b"offer", dst="255.255.255.255")
+send(1073, 67, b"ack")
+# Transparent mode reserves wildcard :53 on lo. In REDIRECT mode
+# reproduce X70's dnsmasq socket without SO_BINDTODEVICE.
+send(1052, 53, b"dns", bind=sys.argv[1] == "transparent", mark=0xf0063)
+PY
+    wait "$station_pid"
+    ip link del wlan0
+    echo 'System hotspot DHCP broadcast/unicast, DNS replies and app isolation OK'
+}
 # Observe the actual root relay sockets with the test answer held in flight.
 # The mark is private to the implementation. Require a nonzero value and a
 # bound interface on the same socket, not just a matching default route.
@@ -91,6 +154,7 @@ scope_off(){
 ip6tables -t mangle -S >mangle.before
 physical_dns
 online
+system_hotspot transparent
 grep -qx 'DNS6 1' output
 if iptables -t nat -S |grep -q REDIRECT;then exit 1;fi
 probe www.baidu.com 93.184.216.34
@@ -167,6 +231,7 @@ redirect_listener(){
 ip -4 route add unreachable 192.0.2.1/32 table 41985 proto 198
 online
 redirect_listener
+system_hotspot redirect
 grep -qx 'DNS6 1' output
 probe fallback.test 93.184.216.34
 relay_sockets 4
