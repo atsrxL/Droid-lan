@@ -164,6 +164,14 @@ public class TunnelLiveTest {
                 String rates=shadowOf(notifications).getNotification(81).extras.getString(Notification.EXTRA_TEXT);
                 return rates.matches("↓ 下载 [1-9].*B/s +↑ 上传 [1-9].*B/s");
             });
+            // The small request/reply updates the rates but should leave both arrows dim.
+            assertEquals(R.drawable.tunnel_idle,shadowOf(notifications).getNotification(81).getSmallIcon().getResId());
+            Process burst=new ProcessBuilder("busybox","ping","-I","dltap0","-c","12","-i","0.02","-W","2",
+                    "-s","1000","192.168.125.1").start();
+            assertEquals(0,burst.waitFor());
+            shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofSeconds(1));
+            until(()->rxRate>=4000&&txRate>=4000&&
+                    shadowOf(notifications).getNotification(81).getSmallIcon().getResId()==R.drawable.tunnel_connected);
             assertEquals(R.drawable.tunnel_connected,shadowOf(notifications).getNotification(81).getSmallIcon().getResId());
             shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(450));
             assertEquals(R.drawable.tunnel_idle,shadowOf(notifications).getNotification(81).getSmallIcon().getResId());

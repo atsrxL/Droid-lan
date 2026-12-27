@@ -493,20 +493,47 @@ public final class LiveSettingsTest {
         TunnelRate meter=new TunnelRate();
         meter.sample(0,100,200);
         assertEquals(0,meter.activity());
-        meter.sample(1000,150,200);
+        meter.sample(1000,5100,200);
         assertEquals(R.drawable.tunnel_down,TunnelRate.icon(meter.activity()));
-        assertFalse(meter.sample(1200,155,200));
+        assertFalse(meter.sample(1200,5500,200));
         assertEquals(0,meter.activity());
-        assertFalse(meter.sample(2000,200,200));
+        assertFalse(meter.sample(2000,10100,200));
         assertEquals(TunnelRate.DOWN,meter.activity());
-        meter.sample(3000,200,250);
+        meter.sample(3000,10100,5200);
         assertEquals(R.drawable.tunnel_up,TunnelRate.icon(meter.activity()));
-        meter.sample(4000,255,300);
+        meter.sample(4000,15100,10200);
         assertEquals(R.drawable.tunnel_connected,TunnelRate.icon(meter.activity()));
-        meter.sample(5000,255,300);
+        meter.sample(5000,15100,10200);
         assertEquals(R.drawable.tunnel_idle,TunnelRate.icon(meter.activity()));
         meter.sample(6000,1,1);
         assertEquals(0,meter.activity());
+    }
+    private int arrows(long elapsed,long received,long sent){
+        TunnelRate meter=new TunnelRate();
+        meter.sample(0,0,0);
+        meter.sample(elapsed,received,sent);
+        return meter.activity();
+    }
+    @Test public void arrowsFilterBackgroundTrafficBeforeRoundingAndKeepRawRates(){
+        assertEquals(0,arrows(1000,3999,3999));
+        assertEquals(0,arrows(2000,7999,50));
+        assertEquals(TunnelRate.DOWN,arrows(2000,8000,7999));
+        assertEquals(TunnelRate.UP,arrows(1000,3999,4000));
+        assertEquals(TunnelRate.DOWN|TunnelRate.UP,arrows(1500,6000,6000));
+        TunnelRate meter=new TunnelRate();
+        meter.sample(0,0,0);
+        meter.sample(1000,3458,42);
+        assertEquals(0,meter.activity());
+        assertEquals(3458,meter.rxBps());assertEquals(42,meter.txBps());
+        assertEquals("↓ 下载 3.5 KB/s    ↑ 上传 42 B/s",meter.text());
+    }
+    @Test public void arrowsSuppressReverseTrafficAtFourToOneInEitherDirection(){
+        assertEquals(TunnelRate.DOWN,arrows(1000,43855,6360));
+        assertEquals(TunnelRate.UP,arrows(1000,6360,43855));
+        assertEquals(TunnelRate.DOWN,arrows(1000,16000,4000));
+        assertEquals(TunnelRate.UP,arrows(1000,4000,16000));
+        assertEquals(TunnelRate.DOWN|TunnelRate.UP,arrows(1000,15999,4000));
+        assertEquals(TunnelRate.DOWN|TunnelRate.UP,arrows(1000,4000,15999));
     }
     private Notification tunnelNotification(){
         return shadowOf(a.getSystemService(NotificationManager.class)).getNotification(81);
@@ -527,7 +554,7 @@ public final class LiveSettingsTest {
         release("stats");
         waitFor(()->rx==112&&tunnelNotification().extras.getString(Notification.EXTRA_TEXT).contains("MB/s"));
         n=tunnelNotification();
-        assertEquals(R.drawable.tunnel_connected,n.getSmallIcon().getResId());
+        assertEquals(R.drawable.tunnel_down,n.getSmallIcon().getResId());
         assertEquals("↓ 下载 2.0 MB/s    ↑ 上传 250 KB/s",n.extras.getString(Notification.EXTRA_TEXT));
         assertEquals(223,tx);
         assertFalse(logs().contains("MB/s"));

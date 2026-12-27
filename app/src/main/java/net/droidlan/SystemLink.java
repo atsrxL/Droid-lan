@@ -32,7 +32,7 @@ final class SystemLink {
             Profile.index(a).edit().putBoolean(ICONS,on).apply();attach(a);
         });
         a.groupedRow(card,true,"pulse",a.ui.teal,"状态栏连接图标",
-                "房屋内的箭头随下载和上传闪动，天线表示专用热点。部分系统只显示通知图标。",show,show::toggle);
+                "每个方向达到 4 KB/s 才闪动，速率相差 4 倍及以上时只亮较快的箭头。天线表示专用热点。",show,show::toggle);
         a.groupedRow(card,true,"vx",a.ui.primary,"添加「本机 DHCP」磁贴",
                 "在快捷设置中开关本机完整隧道",null,()->LanTile.add(a,false));
         if(LocalApService.supported(a))a.groupedRow(card,true,"hotspot",a.ui.orange,"添加「热点 + 本机 DHCP」磁贴",

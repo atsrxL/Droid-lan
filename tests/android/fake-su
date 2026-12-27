@@ -165,13 +165,13 @@ fi
 if [ "$host" = 203.0.113.86 ];then
     echo 'STATS 111 222 1 1000 2000'
     hold down
-    echo 'STATS 112 223 2 1100 2000'
+    echo 'STATS 112 223 2 51000 10000'
     hold up
-    echo 'STATS 113 224 3 1100 2200'
+    echo 'STATS 113 224 3 59000 60000'
     hold screen
-    echo 'STATS 114 225 4 1400 2500'
+    echo 'STATS 114 225 4 79000 80000'
     hold both
-    echo 'STATS 115 226 5 1700 2800'
+    echo 'STATS 115 226 5 99000 100000'
 elif [ "$host" = 203.0.113.87 ];then
     echo 'STATS 111 222 1 1000 2000'
     if [ -e "$fixture.hold-stats" ];then

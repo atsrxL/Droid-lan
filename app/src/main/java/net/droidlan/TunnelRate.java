@@ -5,6 +5,8 @@ import java.util.Locale;
 /** One sampler per root session. Policy changes can wake STATS early. */
 final class TunnelRate {
     static final int DOWN=1,UP=2;
+    // Decimal KB/s, matching the displayed rate. Filter only the arrows.
+    private static final int MIN_ARROW_BPS=4_000,DOMINANT_RATIO=4;
     private int activity;
     int activity(){return activity;}
     static int icon(int directions){
@@ -31,26 +33,27 @@ final class TunnelRate {
         long elapsed=now-previous;
         boolean reset=previous<0||received<rx||sent<tx;
         if(!reset&&elapsed<1000)return false;
+        double down=0,up=0;
         if(reset){
             rxBps=txBps=0;
             measured=false;
         }else{
-            // A new interval can have the same formatted speed as the previous one.
-            activity=(received>rx?DOWN:0)|(sent>tx?UP:0);
-            rxBps=Math.max(0L,Math.round((received-rx)*1000.0/elapsed));
-            txBps=Math.max(0L,Math.round((sent-tx)*1000.0/elapsed));
+            down=(received-rx)*1000.0/elapsed;
+            up=(sent-tx)*1000.0/elapsed;
+            // Ignore light reverse traffic such as ACKs. Evaluate every valid
+            // interval, even when rounding gives the same notification text.
+            if(down>=MIN_ARROW_BPS&&down*DOMINANT_RATIO>up)activity|=DOWN;
+            if(up>=MIN_ARROW_BPS&&up*DOMINANT_RATIO>down)activity|=UP;
+            rxBps=Math.round(down);
+            txBps=Math.round(up);
             measured=true;
         }
         String next=reset?"正在测量隧道网速…":
-                "↓ 下载 "+format(received-rx,elapsed)+"    ↑ 上传 "+format(sent-tx,elapsed);
+                "↓ 下载 "+formatRate(down)+"    ↑ 上传 "+formatRate(up);
         rx=received;tx=sent;previous=now;
         if(next.equals(text))return false;
         text=next;
         return true;
-    }
-
-    private static String format(long bytes,long elapsed){
-        return formatRate(bytes*1000.0/elapsed);
     }
 
     static String formatBps(long bps){
