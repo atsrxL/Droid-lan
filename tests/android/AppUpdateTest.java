@@ -46,13 +46,24 @@ public class AppUpdateTest {
         asset.put("digest",SHA).put("size",Integer.MAX_VALUE);
         assertThrows(IOException.class,()->AppUpdate.latest(list,"0.9.11-experimental"));
     }
+    @Test public void staleCachedUpdateIsDiscardedBeforeVerification()throws Exception{
+        Context app=RuntimeEnvironment.getApplication();
+        File f=AppUpdate.file(app);
+        try(FileOutputStream out=new FileOutputStream(f)){out.write(0);}
+        app.getSharedPreferences("updates",0).edit().putString("verified","0.9.10-experimental "+SHA).commit();
+        assertNull(AppUpdate.cached(app));
+        assertFalse(f.exists());
+    }
     @Test public void cachedUpdateRequiresExactDigestAndSigner()throws Exception{
         Context app=RuntimeEnvironment.getApplication();
         File f=AppUpdate.file(app);
         try(FileOutputStream out=new FileOutputStream(f)){out.write("abc".getBytes("UTF-8"));}
         String hash=AppUpdate.sha256(f);
         assertEquals("sha256:ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",hash);
-        app.getSharedPreferences("updates",0).edit().putString("verified","1.0.0 "+SHA).commit();
+        // Use a future release so the cache reaches the digest check after version bumps.
+        int major=Integer.parseInt(AppUpdate.version(app).split("[.]")[0]);
+        String next=(major+1)+".0.0";
+        app.getSharedPreferences("updates",0).edit().putString("verified",next+" "+SHA).commit();
         assertThrows(IOException.class,()->AppUpdate.cached(app));
         assertFalse(f.exists());
         PackageInfo p=new PackageInfo();p.packageName="net.droidlan";p.setLongVersionCode(26);
