@@ -78,7 +78,8 @@ final class ProfileControls {
         Sheet sheet=a.sheet("切换配置");
         LinearLayout p=sheet.body;
         AlertDialog dialog=sheet.dialog;
-        if(locked&&!TunnelService.checking)sheet.note("wg","选择其他配置后可应用并重连。",a.ui.sub,a.ui.tint);
+        if(locked&&!TunnelService.checking)sheet.note("wg",TunnelService.sharedIsolated?
+                "请先关闭系统热点并结束隔离，再切换配置。":"选择其他配置后可应用并重连。",a.ui.sub,a.ui.tint);
         for(String id:ids){
             Profile item=new Profile(a,id);
             boolean selected=id.equals(active);
@@ -92,6 +93,7 @@ final class ProfileControls {
             a.click(r,()->{
                 dialog.dismiss();
                 if(selected)return;
+                if(TunnelService.sharedIsolated){a.toast("请先关闭系统热点并结束隔离");return;}
                 if(TunnelService.restarting||TunnelService.changingLayer){a.toast("正在应用配置，请稍候");return;}
                 if(!TunnelService.busy||TunnelService.checking){
                     Profile.publish(a,ids,id);a.reloadProfile();return;

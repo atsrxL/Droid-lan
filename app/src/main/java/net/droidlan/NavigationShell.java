@@ -53,7 +53,7 @@ final class NavigationShell extends LinearLayout {
                     (!busy||waiting)&&!HomeWatch.warning(a.watchState()).isEmpty()?ui.orange:
                     !address.isEmpty()?ui.active:
                     wgOnly()?ui.teal:
-                    busy&&phase.startsWith("热点已隔离")?ui.negative:ui.muted;
+                    sharedIsolated?ui.negative:ui.muted;
             if(c!=lastDotColor){
                 lastDotColor=c;
                 profileDot.setBackground(a.bg(c,4,0));

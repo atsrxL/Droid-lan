@@ -78,6 +78,113 @@ public final class LiveSettingsTest {
     private boolean connected(){
         return wgReady&&!changingLayer&&!restarting&&!address.isEmpty();
     }
+    @Test public void endpointCacheOnlyAfterHandshakeAndPerHost()throws Exception{
+        prepare(22);p.v[0]="home.example";p.save();
+        String network=Profile.network(p,a);
+        java.util.concurrent.atomic.AtomicInteger lookups=new java.util.concurrent.atomic.AtomicInteger();
+        service.get().resolver=(name,net,stale,cancel)->{lookups.incrementAndGet();return "203.0.113.22";};
+        hold("handshake");call(START);waitFor(()->logs().contains("fixture 203.0.113.22"));
+        assertEquals("",p.cachedEndpoint(network));
+        release("handshake");waitFor(this::connected);
+        assertEquals("203.0.113.22",p.cachedEndpoint(network));
+        call(STOP);waitFor(()->!busy);
+        call(START);waitFor(this::connected);
+        assertEquals(1,lookups.get());
+        call(STOP);waitFor(()->!busy);
+        p.v[0]="elsewhere.example";p.save();assertEquals("",p.cachedEndpoint(network));
+        p.v[0]="home.example";p.save();assertEquals("",p.cachedEndpoint(network));
+        p.rememberEndpoint(p.v[3]);assertEquals("",p.cachedEndpoint(network));
+    }
+    @Test public void staleEndpointRetriesOnceAfterClosedWithoutDisconnectingVpnAgain()throws Exception{
+        prepare(22);p.v[0]="home.example";p.save();p.rememberEndpoint("203.0.113.42");
+        signal("stale","");signal("vpn","DISCONNECTED\n");signal("vpn-calls","");
+        Profile.index(a).edit().putBoolean(SystemLink.VPN,true).apply();
+        java.util.concurrent.atomic.AtomicInteger lookups=new java.util.concurrent.atomic.AtomicInteger();
+        service.get().resolver=(config,net,stale,cancel)->{
+            lookups.incrementAndGet();
+            return EndpointResolver.choose(Arrays.asList(java.net.InetAddress.getByName("10.10.0.2"),
+                    java.net.InetAddress.getByName("203.0.113.42"),java.net.InetAddress.getByName("203.0.113.22")),config,net,stale);
+        };
+        call(START);waitFor(this::connected);
+        assertEquals(1,lookups.get());assertEquals(1,Files.readAllLines(fixture("vpn-calls")).size());
+        assertTrue(logs().contains("系统 VPN 已断开"));
+        assertTrue(logs().contains("fixture 203.0.113.42"));
+        assertEquals(2,logs().split("fixture ",-1).length-1);
+        assertEquals("203.0.113.22",p.cachedEndpoint(Profile.network(p,a)));
+        assertEquals("",fault);assertNull(lossNotice());
+    }
+    @Test public void unconfirmedShutdownNeverLaunchesDnsReplacement()throws Exception{
+        prepare(22);p.v[0]="home.example";p.save();p.rememberEndpoint("203.0.113.42");
+        signal("stale","");signal("unclean","");
+        service.get().resolver=(name,net,stale,cancel)->"203.0.113.22";
+        call(START);waitFor(()->!busy);
+        assertEquals("",p.cachedEndpoint(Profile.network(p,a)));
+        assertEquals(1,logs().split("fixture ",-1).length-1);
+        assertTrue(Profile.index(a).getBoolean(CLEANUP_PENDING,false));
+    }
+    @Test public void staleEndpointDoesNotLoopWhenDnsStillReturnsSameIp()throws Exception{
+        prepare(22);p.v[0]="home.example";p.save();p.rememberEndpoint("203.0.113.42");
+        signal("stale","");
+        service.get().resolver=(name,net,stale,cancel)->"203.0.113.42";
+        call(START);waitFor(()->!busy);
+        assertEquals(2,logs().split("fixture ",-1).length-1);
+        assertEquals("",p.cachedEndpoint(Profile.network(p,a)));
+    }
+    @Test public void optInVpnHonorsProtectedVpnAndSkipsChecks()throws Exception{
+        prepare(22);signal("vpn","PROTECTED\n");signal("vpn-calls","");
+        a.show(3);tap(a,"连接时断开系统 VPN");
+        assertTrue(Profile.index(a).getBoolean(SystemLink.VPN,false));
+        call(CHECK);waitFor(()->!busy);
+        assertEquals(0,Files.size(fixture("vpn-calls")));
+        call(START);waitFor(()->!busy);
+        assertTrue(fault.contains("始终开启"));assertFalse(logs().contains("fixture "));
+        assertEquals(1,Files.readAllLines(fixture("vpn-calls")).size());
+    }
+    @Test public void phoneTileControlsTunnelAndStatusFollowsLease()throws Exception{
+        prepare(22);signal("vpn-calls","");signal("icons","");
+        assertEquals(LanTile.Action.CONNECT,LanTile.state(a,false).action);
+        LanTile.toggle(a,false);deliver(START);waitFor(this::connected);
+        waitFor(()->fixture("icons").toFile().length()>0);
+        assertEquals("1",Files.readString(fixture("icons")).trim());
+        assertEquals(0,Files.size(fixture("vpn-calls")));
+        assertEquals(1,SystemLink.flags());
+        assertEquals(LanTile.Action.STOP_ALL,LanTile.state(a,false).action);
+        LanTile.toggle(a,false);deliver(STOP);waitFor(()->!busy);
+        assertEquals(0,SystemLink.flags());
+        call(WG_START);waitFor(TunnelService::wgOnly);
+        assertEquals(LanTile.Action.UPGRADE,LanTile.state(a,false).action);
+        LanTile.toggle(a,false);deliver(VX_START);waitFor(this::connected);
+    }
+    @Test public void combinedTileBridgesRunningApAndStopsBoth()throws Exception{
+        prepare(22);rootAp(false);
+        assertEquals(2,SystemLink.flags());assertEquals(LanTile.Action.BRIDGE,LanTile.state(a,true).action);
+        LanTile.toggle(a,true);
+        waitFor(()->shadowOf(a.getApplication()).peekNextStartedService()!=null);
+        deliver(START);waitFor(()->connected()&&HotspotPanel.ready(hotspotReport));
+        assertEquals(3,SystemLink.flags());assertEquals(LanTile.Action.STOP_ALL,LanTile.state(a,true).action);
+        LanTile.toggle(a,true);deliver(STOP);waitFor(()->!busy);
+        assertNull(LocalApService.session());assertEquals(0,SystemLink.flags());
+    }
+    @Test public void quickStartSupportsCancellationAndOneTimeBridgeOverride()throws Exception{
+        prepare(22);
+        new LocalApSettings(new LocalApService.Config("Demo","12345678",1),false).save(LocalApSettings.prefs(a));
+        LocalApService.loadAndStart(a.getApplicationContext(),true);
+        assertEquals(LanTile.Action.STOP_AP,LanTile.state(a,true).action);
+        LanTile.toggle(a,true);assertFalse(LocalApService.loading());
+        LocalApService.loadAndStart(a.getApplicationContext(),true);
+        waitFor(()->LocalApService.session()!=null);
+        LocalApService.Session session=LocalApService.session();
+        assertEquals("Demo",session.config.name);
+        assertTrue(session.pending);assertFalse(LocalApSettings.load(LocalApSettings.prefs(a)).autoBridge);
+        assertNotNull(shadowOf(a.getApplication()).getNextStartedService());
+        assertNull(shadowOf(a.getApplication()).getNextStartedService());
+        session.started("WPA2","1234:56789");session.result("桥接失败");
+        assertEquals(LanTile.Action.STOP_AP,LanTile.state(a,true).action);
+        LanTile.toggle(a,true);assertNull(LocalApService.session());
+        LocalApService.loadAndStart(a.getApplicationContext(),false);
+        waitFor(()->LocalApService.session()!=null);
+        assertFalse(LocalApService.session().pending);
+    }
     private void start(int host)throws Exception{
         prepare(host);
         call(START);
@@ -426,7 +533,11 @@ public final class LiveSettingsTest {
     @After public void end()throws Exception{
         for(Path path:signals)Files.deleteIfExists(path);
         if(service!=null){
-            if(busy){call(STOP);waitFor(()->!busy);}
+            if(busy){
+                if(sharedIsolated){releaseIsolation(a);deliver(STOP);}
+                else call(STOP);
+                waitFor(()->!busy);
+            }
             service.destroy();
         }
         if(radio!=null)radio.destroy();
@@ -639,6 +750,37 @@ public final class LiveSettingsTest {
         view(a,"热点桥接").performClick();
         assertFalse(((android.widget.Switch)view(a,"启用热点桥接")).isChecked());
         assertFalse(view(a,"应用并重连").isShown());
+    }
+    @Test public void stoppedDedicatedApCanSwitchToOnlyWG()throws Exception{
+        connectDedicated(22);
+        LocalApService.stop(a);
+        a.toggleVx();deliver(VX_STOP);
+        waitFor(TunnelService::wgOnly);
+        assertFalse(effective(p).hotspot);
+        assertTrue(logs().contains("start-wg"));
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(61));
+        assertTrue(busy&&wgOnly());assertNull(lossNotice());
+        call(VX_START);waitFor(this::connected);
+        assertFalse(bridging());assertNull(LocalApService.session());
+    }
+    @Test public void stoppedDedicatedApCanRecoverPhoneAlone()throws Exception{
+        hold("detached-loss");connectDedicated(22);
+        LocalApService.stop(a);
+        HomeWatch.get(a).internet=true;
+        release("detached-loss");waitFor(()->waiting);
+        assertTrue(recoveringFull);
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(4));
+        waitFor(this::connected);
+        assertFalse(effective(p).hotspot);assertNull(LocalApService.session());
+        assertNull(lossNotice());assertEquals("",fault);
+    }
+    @Test public void rejectedLayerChangeDoesNotKillFullTunnel()throws Exception{
+        start(22);
+        String leased=address;
+        signal("reject-layer","");
+        call(VX_STOP);waitFor(()->!changingLayer&&logs().contains("已保持当前连接"));
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(61));
+        assertTrue(connected());assertEquals(leased,address);assertNull(lossNotice());
     }
     @Test public void dedicatedRadioRebuildRequiresRecheck()throws Exception{
         connectDedicated(22);
@@ -1083,5 +1225,201 @@ public final class LiveSettingsTest {
         assertFalse(effective(other).hotspot);
         assertNull(LocalApService.session());
         assertFalse(transportChanged(a,other));
+    }
+    private boolean hasText(View v,String text){
+        if(v instanceof android.widget.TextView&&((android.widget.TextView)v).getText().toString().contains(text))return true;
+        if(v instanceof android.view.ViewGroup){
+            android.view.ViewGroup group=(android.view.ViewGroup)v;
+            for(int i=0;i<group.getChildCount();i++)if(hasText(group.getChildAt(i),text))return true;
+        }
+        return false;
+    }
+    @Test public void dedicatedExpiredSurvivesDhcpRetryAndKeepsReconnect()throws Exception{
+        hold("ap-terminal");hold("ap-loss");hold("ap-lease");
+        signal("ap-terminal","HOTSPOT {\"State\":\"expired\",\"Detail\":\"专用热点接口已变化或无法核实，请重新连接\"}\n");
+        connectDedicated(22);
+        String owner=LocalApService.ownerId();
+        long started=since;
+        release("ap-terminal");
+        waitFor(()->hotspotReport.contains("\"expired\""));
+        a.refresh();
+        assertFalse(view(a,"连接二维码").isEnabled());
+        assertTrue(view(a,"应用并重连").isShown());
+        release("ap-loss");
+        waitFor(()->phase.contains("重新申请地址"));
+        assertTrue(busy&&wgReady&&changingLayer&&address.isEmpty());
+        assertTrue(boundTo(owner));assertNull(lossNotice());
+        assertTrue(hotspotReport.contains("\"expired\""));
+        assertFalse(HotspotPanel.ready(hotspotReport));
+        a.refresh();assertFalse(view(a,"连接二维码").isEnabled());
+        release("ap-lease");
+        waitFor(this::connected);
+        assertEquals("192.168.123.211/24",address);
+        assertEquals(started,since);assertEquals(owner,LocalApService.ownerId());
+        assertTrue(boundTo(owner));assertNull(lossNotice());
+        assertTrue(hotspotReport.contains("\"expired\""));
+        assertFalse(hotspotReport.contains("\"paused\""));
+        assertEquals("热点已变更 · 需要重连",HotspotPanel.summary());
+        a.refresh();
+        view(a,"热点已变更 · 需要重连");
+        assertFalse(view(a,"连接二维码").isEnabled());
+        assertNull(find(a.getWindow().getDecorView(),"192.168.123.66"));
+        assertTrue(view(a,"应用并重连").isShown());
+        Files.delete(fixture("ap-terminal"));
+        Files.deleteIfExists(fixture("local-count"));
+        view(a,"应用并重连").performClick();
+        waitFor(()->shadowOf(a.getApplication()).peekNextStartedService()!=null);
+        deliver(RECONNECT);
+        waitFor(()->connected()&&hotspotReport.contains("root-test")&&new Profile(a).localBridge);
+        assertTrue(boundTo(owner));
+        a.refresh();assertTrue(view(a,"连接二维码").isEnabled());
+    }
+    @Test public void dedicatedIsolatedSurvivesDhcpRetry()throws Exception{
+        hold("ap-terminal");hold("ap-loss");hold("ap-lease");
+        signal("ap-terminal","HOTSPOT {\"State\":\"isolated\",\"Detail\":\"无法完整撤销热点隔离，请断开隧道后检查接口\"}\n");
+        connectDedicated(22);
+        String owner=LocalApService.ownerId();
+        long started=since;
+        release("ap-terminal");
+        waitFor(()->hotspotReport.contains("\"isolated\""));
+        a.refresh();
+        view(a,"专用热点 · 已停止桥接");
+        assertFalse(view(a,"连接二维码").isEnabled());
+        release("ap-loss");
+        waitFor(()->phase.contains("重新申请地址"));
+        assertTrue(busy&&wgReady&&changingLayer&&address.isEmpty());
+        assertTrue(boundTo(owner));assertNull(lossNotice());
+        assertTrue(hotspotReport.contains("\"isolated\""));
+        assertFalse(HotspotPanel.ready(hotspotReport));
+        a.refresh();assertFalse(view(a,"连接二维码").isEnabled());
+        release("ap-lease");
+        waitFor(this::connected);
+        assertEquals("192.168.123.211/24",address);
+        assertEquals(started,since);assertEquals(owner,LocalApService.ownerId());
+        assertTrue(boundTo(owner));assertNull(lossNotice());
+        assertTrue(hotspotReport.contains("\"isolated\""));
+        assertTrue(hotspotReport.contains("无法完整撤销热点隔离"));
+        assertFalse(hotspotReport.contains("\"paused\""));
+        assertEquals("已停止桥接",HotspotPanel.summary());
+        a.refresh();
+        view(a,"专用热点 · 已停止桥接");
+        assertTrue(hasText(a.getWindow().getDecorView(),"无法完整撤销热点隔离"));
+        assertFalse(view(a,"连接二维码").isEnabled());
+        assertNull(find(a.getWindow().getDecorView(),"192.168.123.66"));
+        assertFalse(view(a,"应用并重连").isShown());
+    }
+    @Test public void preSessionNoSessionClearsFreshPendingFlag()throws Exception{
+        prepare(22);
+        assertFalse(Profile.index(a).getBoolean(CLEANUP_PENDING,false));
+        signal("pre-session","NO_SESSION\nERROR 未找到带 udhcpc 的 BusyBox\n");
+        call(START);waitFor(()->!busy);
+        assertTrue(fault,fault.contains("BusyBox"));
+        assertFalse(Profile.index(a).getBoolean(CLEANUP_PENDING,true));
+        ui.recreate();a=ui.get();
+        assertNull(shadowOf(a.getApplication()).peekNextStartedService());
+    }
+    @Test public void preSessionNoSessionKeepsExistingPendingFlag()throws Exception{
+        start(96);call(STOP);waitFor(()->!busy);
+        assertTrue(Profile.index(a).getBoolean(CLEANUP_PENDING,false));
+        signal("pre-session","NO_SESSION\nERROR 接口 dlwg0 已占用\n");
+        call(START);waitFor(()->!busy);
+        assertTrue(fault,fault.contains("dlwg0"));
+        assertTrue(Profile.index(a).getBoolean(CLEANUP_PENDING,false));
+        Files.delete(fixture("pre-session"));
+        signal("repair","REPAIRED\nCLOSED\n");
+        ui.recreate();a=ui.get();
+        deliver(REPAIR);waitFor(()->!busy);
+        assertFalse(Profile.index(a).getBoolean(CLEANUP_PENDING,true));
+    }
+    @Test public void unexpectedPreSessionExitKeepsPendingAndAutoRepairsOnce()throws Exception{
+        prepare(22);
+        assertFalse(Profile.index(a).getBoolean(CLEANUP_PENDING,false));
+        signal("pre-session","");
+        call(START);waitFor(()->!busy);
+        assertTrue(Profile.index(a).getBoolean(CLEANUP_PENDING,false));
+        Files.delete(fixture("pre-session"));
+        signal("repair","ERROR 未取得 Root\n");
+        ui.recreate();a=ui.get();
+        deliver(REPAIR);waitFor(()->!busy);
+        assertTrue(Profile.index(a).getBoolean(CLEANUP_PENDING,false));
+        ui.recreate();a=ui.get();
+        assertNull(shadowOf(a.getApplication()).peekNextStartedService());
+        ui.pause().stop();ui.restart().start().resume();
+        assertNull(shadowOf(a.getApplication()).peekNextStartedService());
+        assertTrue(Profile.index(a).getBoolean(CLEANUP_PENDING,false));
+        signal("repair","REPAIRED\nCLOSED\n");
+        a.show(3);
+        view(a,"环境检测").performClick();
+        deliver(CHECK);
+        waitFor(()->!busy&&hasSheet("清理隧道残留"));
+        sheet("清理隧道残留");
+        deliver(REPAIR);
+        waitFor(()->!busy);
+        assertEquals("",fault);
+        assertFalse(Profile.index(a).getBoolean(CLEANUP_PENDING,true));
+    }
+    @Test public void sharedHotspotQuarantineIgnoresNetworkChangesReconnectAndProfileSwitch()throws Exception{
+        hold("loss");start(92);
+        Profile saved=new Profile(a);
+        saved.home=new HomeNetwork("Home","192.168.123.0/24");
+        saved.homeEnabled=saved.resumeAway=true;saved.save();
+        Profile other=Profile.fresh(a);other.generate();other.name("工作室");
+        other.v[0]="203.0.113.25";other.v[1]=p.v[1];other.save();
+        Profile.publish(a,Arrays.asList(p.id,other.id),p.id);
+        a.reloadProfile();
+        view(a,"热点桥接").performClick();
+        view(a,"启用热点桥接").performClick();sheet("允许并启用");waitFor(()->hasSheet("应用并重连"));
+        sheet("应用并重连");waitFor(()->shadowOf(a.getApplication()).peekNextStartedService()!=null);deliver(RECONNECT);
+        waitFor(()->connected()&&hotspotReport.contains("ap-test"));
+        int starts=logs().split("fixture ",-1).length-1;
+        release("loss");
+        waitFor(()->sharedIsolated&&phase.startsWith("热点已隔离")&&address.isEmpty()&&hotspotReport.contains("isolated"));
+        shadowOf(Looper.getMainLooper()).idle();
+        assertEquals("查看隔离",tunnelNotification().actions[0].title);
+
+        java.lang.reflect.Method publish=HomeWatch.class.getDeclaredMethod("publish",HomeNetwork.State.class);
+        publish.setAccessible(true);
+        HomeWatch watch=HomeWatch.get(a);
+        for(HomeNetwork.State event:new HomeNetwork.State[]{
+                HomeNetwork.State.CONFLICT,HomeNetwork.State.UNKNOWN,HomeNetwork.State.HOME}){
+            publish.invoke(watch,event);
+            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(300));
+            Thread.sleep(100);shadowOf(Looper.getMainLooper()).idle();
+            assertTrue(busy&&!waiting&&!restarting);
+            assertTrue(phase.startsWith("热点已隔离")&&hotspotReport.contains("isolated")&&address.isEmpty());
+        }
+        Profile updated=new Profile(a);updated.resumeAway=false;updated.save();
+        publish.invoke(watch,HomeNetwork.State.HOME);
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(300));
+        Thread.sleep(100);shadowOf(Looper.getMainLooper()).idle();
+        assertTrue(busy&&!waiting&&!restarting);
+        assertTrue(phase.startsWith("热点已隔离")&&hotspotReport.contains("isolated")&&address.isEmpty());
+
+        publish.invoke(watch,HomeNetwork.State.AWAY);
+        call(STOP); // A stale notification or cancel action cannot release quarantine.
+        call(RECONNECT);
+        service.get().onStartCommand(new Intent(RECONNECT).putExtra("sharedProfile",p.id),0,++seq);
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(300));
+        Thread.sleep(100);shadowOf(Looper.getMainLooper()).idle();
+        assertTrue(busy&&!restarting);
+        assertTrue(phase.startsWith("热点已隔离")&&hotspotReport.contains("isolated")&&address.isEmpty());
+        assertEquals(starts,logs().split("fixture ",-1).length-1);
+
+        a.showProfiles();
+        sheet("工作室");
+        assertFalse("profile switch confirmation opened during quarantine",hasSheet("应用并重连"));
+        assertEquals(p.id,Profile.selected(a));
+        assertNull(shadowOf(a.getApplication()).peekNextStartedService());
+        assertTrue(sharedIsolated&&busy&&!restarting&&phase.startsWith("热点已隔离")&&hotspotReport.contains("isolated"));
+
+        a.refresh();
+        view(a,"结束隔离").performClick();sheet("继续隔离");
+        assertTrue(sharedIsolated&&busy&&phase.startsWith("热点已隔离"));
+        view(a,"结束隔离").performClick();sheet("结束隔离");
+        deliver(STOP);
+        waitFor(()->!busy);
+        assertFalse(sharedIsolated);
+        assertTrue(hotspotReport.isEmpty());
+        assertEquals(starts,logs().split("fixture ",-1).length-1);
     }
 }

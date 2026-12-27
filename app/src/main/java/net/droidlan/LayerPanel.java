@@ -68,7 +68,7 @@ final class LayerPanel {
         topRow.addView(edit);
         a.block(body,topRow);a.gap(body,10);
 
-        if(busy&&pending&&!checking&&!changingLayer&&!restarting&&!waiting){
+        if(busy&&pending&&!checking&&!changingLayer&&!restarting&&!waiting&&!sharedIsolated){
             LinearLayout banner=a.row();banner.setBackground(a.bg(ui.amber,10,0));a.pad(banner,11,9);
             a.grow(banner,a.text("已保存配置修改，应用并重连后生效。",12,ui.caution,true));
             a.gap(banner,8);
@@ -83,7 +83,7 @@ final class LayerPanel {
         String warning=HomeWatch.warning(watch.state);
         boolean blocked=!busy&&(a.atHome()||!warning.isEmpty());
         boolean locked=checking||changingLayer||restarting;
-        String state=waiting?"等待恢复":on?"已连接":busy&&!only&&!full?"连接中":"未连接";
+        String state=sharedIsolated?"热点已隔离":waiting?"等待恢复":on?"已连接":busy&&!only&&!full?"连接中":"未连接";
         String eyebrow=blocked?(a.atHome()?"已在家庭网络":warning):waiting||locked||busy&&!only&&!full?phase:
                 wg?(full?"WireGuard · 已承载 VXLAN":only?(p.keepWG?"仅 WireGuard · 后台保持":"仅 WireGuard"):"外层加密隧道"):
                 full?"VXLAN + DHCP · dltap0":only?"WireGuard 已就绪 · 可复用":"未连接 · 将同时连接 WireGuard";
@@ -107,8 +107,9 @@ final class LayerPanel {
         boolean cancel=busy&&!checking&&!restarting&&(waiting||!wgReady||changingLayer&&!full);
         int btnFg=cancel||on?ui.negative:ui.surface;
         int btnBg=cancel||on?ui.negativeBg:ui.action;
-        TextView power=a.pillButton(cancel?"取消":on?"断开":"连接",btnFg,btnBg,()->{
-            if(cancel)a.service(STOP);
+        TextView power=a.pillButton(sharedIsolated?"结束隔离":cancel?"取消":on?"断开":"连接",btnFg,btnBg,()->{
+            if(sharedIsolated)a.confirmDisconnect();
+            else if(cancel)a.service(STOP);
             else if(wg)a.toggleWg();
             else if(!busy)a.requestStart();
             else a.toggleVx();

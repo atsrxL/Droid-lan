@@ -181,6 +181,16 @@ hook=$(echo "$D"/session.*/hook)
 renew(){
     ip=$1 router=$2 dns=$3 subnet=$4 sh "$hook" renew
 }
+ip -4 rule del pref 8844 iif lo lookup 41981
+ip -4 route get 93.184.216.34 uid 10080 |grep -q 'dev dltap0'
+await_line '^LOG 已恢复家庭路由规则 8844'
+ip -4 rule del pref 8845 iif lo lookup 41981
+addr=$(awk '/^LEASE /{split($2,a,"/");print a[1];exit}' output)
+renew "$addr" 192.168.125.1 198.18.0.2 255.255.255.0
+await_line '^LOG 已恢复家庭路由规则 8845'
+test "$(ip -4 rule show |grep -cE '^884[45]:.*lookup 41981')" = 2
+ip -4 route get 198.51.100.1 uid 10080 |grep -q 'dev wan0'
+echo 'Periodic and unchanged-renewal lookup repair, endpoint preserved OK'
 for bits in 24 25; do
     mask=255.255.255.0
     if [ "$bits" = 25 ];then mask=255.255.255.128;fi
@@ -196,6 +206,11 @@ renew 192.168.125.75 192.168.125.2 "" "$mask"
 await_line '^RENEW .* - 255.255.255.128$'
 await_line '^DNSWARN 家庭 DHCP 未提供'
 probe absent.test SERVFAIL
+sh "$hook" deconfig
+await_line '^DHCP_RETRY$'
+renew 192.168.125.75 192.168.125.2 "" "$mask"
+await_line '^DNSWARN 家庭 DHCP 未提供' 2
+probe absent.test SERVFAIL
 renew 192.168.125.75 192.168.125.2 "127.0.0.1 198.51.100.1" "$mask"
 await_line '^RENEW .* 127.0.0.1,198.51.100.1 '
 probe disabled.test SERVFAIL
@@ -209,6 +224,22 @@ finish
 wan_dns quiet
 physical_dns
 echo 'Address, subnet, gateway, DNS renewal, missing DNS and invalid gateway teardown OK'
+
+online
+ip -4 rule del pref 8844 iif lo lookup 41981
+ip -4 rule add pref 8844 iif lo to 192.0.2.99/32 lookup 41989
+await_line '^ERROR .*8844'
+await_line '^CLOSED$'
+ip -4 rule show |grep -q '^8844:.*lookup 41989'
+ip -4 rule del pref 8844 iif lo to 192.0.2.99/32 lookup 41989
+finish
+online
+ip -4 route del default via 192.168.125.1 dev dltap0 table 41981 proto 198
+if ip -4 route get 93.184.216.34 uid 10080 2>/dev/null;then exit 1;fi
+await_line '^LINK_LOST$'
+await_line '^ERROR 家庭路由'
+finish
+echo 'Foreign rule retained and missing DHCP route blocked before cleanup OK'
 
 # Force the IPv4 fallback, keeping transparent IPv6. Do not flush a foreign
 # route in either family's DNS table. Inspect the live redirects and port

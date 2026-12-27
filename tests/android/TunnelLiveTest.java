@@ -82,15 +82,61 @@ public class TunnelLiveTest {
         String result=new String(ip.getInputStream().readAllBytes());
         assertTrue(result,result.contains("dev "+expected+" "));
     }
-    @Test public void tapToConnectAndChangeLayers()throws Exception{
+    private Profile configure(String host)throws Exception{
         assertNotNull(System.getenv("DROIDLAN_TEST_NS"));
         Context ctx=RuntimeEnvironment.getApplication();
         Path test=Path.of(System.getenv("TEST_DIR"));
         Profile p=new Profile(ctx);
         p.install(Profile.decode(Files.readString(test.resolve("client.key")).trim()),"02:16:44:56:67:88",null);
-        p.v[0]="198.51.100.1";p.v[1]=Files.readString(test.resolve("home.pub")).trim();p.v[2]="12121";
+        p.v[0]=host;p.v[1]=Files.readString(test.resolve("home.pub")).trim();p.v[2]="12121";
         p.v[3]="10.20.20.210";p.v[4]="10.20.20.1";p.v[5]="210";p.wgRoutes="172.19.0.0/16,10.55.0.10/32";p.save();
         p.wizard(ctx).edit().putString("saved11","24").commit();
+        return p;
+    }
+    @Test public void realHandshakeTimeoutReplacesStaleEndpoint()throws Exception{
+        Profile profile=configure("router.test");
+        profile.rememberEndpoint("198.51.100.99");
+        ServiceController<TunnelService> control=Robolectric.buildService(TunnelService.class).create();
+        session=control.get();
+        session.getApplicationInfo().nativeLibraryDir=System.getenv("BIN");
+        java.util.concurrent.atomic.AtomicInteger queries=new java.util.concurrent.atomic.AtomicInteger();
+        session.resolver=(config,network,stale,cancel)->{
+            if(!"198.51.100.99".equals(stale)||NetworkInterface.getByName("dlwg0")!=null)
+                throw new IllegalStateException("unexpected lookup before old WG cleanup");
+            queries.incrementAndGet();
+            return "198.51.100.1";
+        };
+        try(ActivityController<MainActivity> activity=Robolectric.buildActivity(MainActivity.class).setup()){
+            a=activity.get();
+            a.getPreferences(0).edit().putBoolean("asked",true).commit();
+            press("连接家庭网络",START);
+            until(()->phase.contains("等待 WireGuard 握手"));
+            assertEquals(0,queries.get());
+            assertNotNull(NetworkInterface.getByName("dlwg0"));
+            // Exercise the production shell timeout without changing the clock or WG.
+            long start=System.nanoTime();
+            while(busy&&queries.get()==0&&System.nanoTime()-start<35_000_000_000L){
+                shadowOf(Looper.getMainLooper()).idle();Thread.sleep(50);
+            }
+            assertEquals(logs(),1,queries.get());
+            assertTrue(System.nanoTime()-start>21_000_000_000L);
+            until(()->!address.isEmpty()&&!changingLayer);
+            assertTrue(address.startsWith("192.168.125."));
+            assertEquals("198.51.100.1",profile.cachedEndpoint(Profile.network(profile,a)));
+            session.onStartCommand(new Intent(STOP),0,++seq);until(()->!busy);
+            press("连接家庭网络",START);
+            until(()->!address.isEmpty()&&!changingLayer);
+            assertEquals(1,queries.get());
+            session.onStartCommand(new Intent(STOP),0,++seq);until(()->!busy);
+            assertNull(NetworkInterface.getByName("dlwg0"));
+        }finally{
+            if(busy)session.onStartCommand(new Intent(STOP),0,++seq);
+            control.destroy();
+        }
+    }
+    @Test public void tapToConnectAndChangeLayers()throws Exception{
+        Context ctx=RuntimeEnvironment.getApplication();
+        configure("198.51.100.1");
         ConnectivityManager cm=ctx.getSystemService(ConnectivityManager.class);
         LinkProperties lp=new LinkProperties();
         lp.setInterfaceName("wan0");

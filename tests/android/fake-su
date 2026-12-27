@@ -10,6 +10,18 @@ IFS= read -r dir
 expected=1234:56789
 if [ -n "${DROIDLAN_TEST_SSID_FILE:-}" ] && [ -e "$DROIDLAN_TEST_SSID_FILE.second-owner" ];then expected=2234:77789;fi
 case "${2:-}" in
+    *' net.droidlan.RootSystem icons')
+        while IFS= read -r mask;do
+            echo "$mask" >> "$DROIDLAN_TEST_SSID_FILE.icons"
+            echo OK
+        done
+        exit 0;;
+    *' net.droidlan.RootSystem vpn')
+        echo READY
+        IFS= read -r user
+        echo "$user" >> "$DROIDLAN_TEST_SSID_FILE.vpn-calls"
+        if [ -f "$DROIDLAN_TEST_SSID_FILE.vpn" ];then cat "$DROIDLAN_TEST_SSID_FILE.vpn";else echo NONE;fi
+        exit 0;;
     *' net.droidlan.RootAp')
         echo ROOT
         IFS= read -r band
@@ -91,6 +103,10 @@ test "${#5}" -eq 44
 test "$test_key" != "$5"
 unset test_key
 host=$3
+if [ -f "$fixture.pre-session" ];then
+    cat "$fixture.pre-session"
+    exit 1
+fi
 echo "LOG fixture $host $6 $mode"
 echo SESSION
 echo "STEP 正在建立 WireGuard"
@@ -104,6 +120,12 @@ hold(){
     done
 }
 hold handshake
+if [ -e "$fixture.stale" ] && [ "$host" = 203.0.113.42 ];then
+    echo WG_TIMEOUT
+    echo "ERROR 握手超时"
+    if [ ! -e "$fixture.unclean" ];then echo CLOSED;fi
+    exit 1
+fi
 echo WG_READY
 if [ -e "$fixture.hold-timeout" ];then
     hold timeout
@@ -159,13 +181,28 @@ elif [ "$mode" = start-bridge-local ] && [ "$host" = 203.0.113.91 ];then
     echo 'HOTSPOT {"State":"blocked","Detail":"隔离未通过"}'
 elif [ "$mode" = start-bridge-local ];then
     echo 'HOTSPOT {"State":"active","Guard":4711,"Detail":"root-test","Clients":[{"MAC":"02:77:02:00:00:03","IP":"192.168.123.66","Up":128,"Down":256}]}'
+    if [ -e "$fixture.hold-detached-loss" ];then
+        hold detached-loss
+        echo LINK_LOST
+        echo 'ERROR 隧道接口已失效'
+        echo CLOSED
+        exit 1
+    fi
     if [ -e "$fixture.hold-ap-loss" ];then
+        terminal=0
+        if [ -e "$fixture.ap-terminal" ];then
+            terminal=1
+            hold ap-terminal
+            cat "$fixture.ap-terminal"
+        fi
         hold ap-loss
         echo DHCP_RETRY
         hold ap-lease
         echo "RENEW 192.168.123.211/24 192.168.123.0/24 192.168.123.254 198.18.0.2 255.255.255.0"
-        hold ap-verified
-        echo 'HOTSPOT {"State":"ready","Guard":4711,"Detail":"root-test"}'
+        if [ "$terminal" = 0 ];then
+            hold ap-verified
+            echo 'HOTSPOT {"State":"ready","Guard":4711,"Detail":"root-test"}'
+        fi
     fi
 elif [ "$mode" = start-bridge ];then
     echo 'HOTSPOT {"State":"active","Detail":"ap-test","Clients":[{"MAC":"02:77:02:00:00:01","IP":"192.168.123.56","Up":128,"Down":256},{"MAC":"02:77:02:00:00:02","IP":"","Up":0,"Down":0}]}'
@@ -197,6 +234,11 @@ while IFS= read -r command;do
             layer=vx
             lease;;
         WG|WG\ *)
+            if [ "$mode" = start-bridge-local ] || [ "$mode" = start-bridge ] || [ -f "$fixture.reject-layer" ];then
+                echo 'LOG 热点桥接需要完整隧道'
+                echo LAYER_REJECTED
+                continue
+            fi
             if [ "$command" != WG ];then echo "LOG restored $command";fi
             test "$layer" = vx
             echo 'LOG layer WG'

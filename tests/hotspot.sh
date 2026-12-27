@@ -229,10 +229,43 @@ if [ "$DROIDLAN_OWNED" = 1 ];then
   touch hotspot-on
   wait_for test -e /sys/class/net/dlap0
   cmp original-guard hotspot-guard
+  # No client-generated traffic after reopening. The phone must verify
+  # ingress itself before the first LAN-initiated exchange.
+  sleep .4
+  for addr in "$a" "$b"; do server ping -q -c 1 -W 1 "$addr" >/dev/null;done
   for j in "$client1" "$client2";do client "$j" ping -q -c 2 -W 1 192.168.125.254 >/dev/null;done
   server ping -q -c 1 -W 1 "$b" >/dev/null
  done
  echo 'Dedicated pause keeps TC and recovers two authorized stations without new DHCP OK'
+ touch offload
+ wait_for test ! -e /sys/class/net/dlap0
+ if server ping -q -c 1 -W .3 "$a" >/dev/null;then exit 1;fi
+ rm offload
+ wait_for test -e /sys/class/net/dlap0
+ cmp original-guard hotspot-guard
+ sleep .4
+ for addr in "$a" "$b";do server ping -q -c 1 -W 1 "$addr" >/dev/null;done
+ for j in "$client1" "$client2";do client "$j" ping -q -c 1 -W 1 192.168.125.254 >/dev/null;done
+ echo 'Transient radio isolation recovers both silent clients without DHCP OK'
+ grep -q '"Verifying":true' bridge.log
+ # Change only the lease snapshot during quarantine. Old ACKs must not
+ # authorize clients on another subnet even with the same radio and TC.
+ touch offload
+ wait_for test ! -e /sys/class/net/dlap0
+ mv lease original-lease
+ echo '192.168.126.50/24 192.168.126.0/24' >lease
+ rm offload
+ wait_for test -e /sys/class/net/dlap0
+ if client "$client1" ping -q -c 1 -W .5 192.168.125.254 >/dev/null;then exit 1;fi
+ touch offload
+ wait_for test ! -e /sys/class/net/dlap0
+ mv original-lease lease
+ rm offload
+ wait_for test -e /sys/class/net/dlap0
+ if client "$client1" ping -q -c 1 -W .5 192.168.125.254 >/dev/null;then exit 1;fi
+ get_addr wifi1 nsenter -t "$client1" -n
+ get_addr wifi2 nsenter -t "$client2" -n
+ echo 'No inherited leases across subnets OK'
 fi
 probe_udp(){
 python3 - "$client1" "$lan" "$a" "$gw" <<'PYPROBE'

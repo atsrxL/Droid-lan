@@ -3,7 +3,6 @@ package net.droidlan;
 import android.content.Context;
 import android.content.SharedPreferences;
 import java.util.Base64;
-import java.net.*;
 import java.security.*;
 import java.security.spec.*;
 import java.util.Arrays;
@@ -105,6 +104,7 @@ final class Profile {
         if(home==null)e.remove("homeWifi");
         else try{e.putString("homeWifi",home.json().toString());}
         catch(org.json.JSONException ex){throw new IllegalStateException(ex);}
+        if(!v[0].equalsIgnoreCase(prefs.getString("cfg0","")))e.remove("lastEndpointHost").remove("lastEndpointIp");
         for(int i=0;i<v.length;i++) e.putString("cfg"+i,v[i]);
         if(!e.commit())throw new IllegalStateException("save");
     }
@@ -194,13 +194,21 @@ final class Profile {
         for(int i=5;i<v.length;i++)if(error(i)!=null)return false;
         return true;
     }
-    String endpoint() throws Exception {
-        for(InetAddress a:InetAddress.getAllByName(v[0])) if(a instanceof Inet4Address && ipv4(a.getHostAddress())) {
-            String host=a.getHostAddress();
-            if(host.equals(v[4])||host.equals(v[3])) throw new UnknownHostException();
-            return host;
-        }
-        throw new UnknownHostException();
+    boolean usableEndpoint(String ip,String network){
+        return ipv4(ip)&&!ip.equals(v[3])&&!ip.equals(v[4])&&!contains(network,ip);
+    }
+    String cachedEndpoint(String network){
+        if(ipv4(v[0])||!v[0].equalsIgnoreCase(prefs.getString("lastEndpointHost","")))return "";
+        String ip=prefs.getString("lastEndpointIp","");
+        return usableEndpoint(ip,network)?ip:"";
+    }
+    void rememberEndpoint(String ip){
+        if(ipv4(v[0])||!ipv4(ip)||!v[0].equalsIgnoreCase(prefs.getString("cfg0","")))return;
+        prefs.edit().putString("lastEndpointHost",v[0]).putString("lastEndpointIp",ip).apply();
+    }
+    void forgetEndpoint(String ip){
+        if(v[0].equalsIgnoreCase(prefs.getString("lastEndpointHost",""))&&ip.equals(prefs.getString("lastEndpointIp","")))
+            prefs.edit().remove("lastEndpointHost").remove("lastEndpointIp").apply();
     }
     private static int ip4(String value){
         int n=0;

@@ -40,7 +40,7 @@ final class Dashboard {
     }
 
     void refresh(){
-        up=!address.isEmpty();home=a.atHome();
+        up=!address.isEmpty();home=!sharedIsolated&&a.atHome();
         conflict=(!busy||waiting)&&!HomeWatch.warning(watch.state).isEmpty();
         valid=p.valid();
         ConnectivityManager cm=a.getSystemService(ConnectivityManager.class);
@@ -122,7 +122,7 @@ final class Dashboard {
     }
 
     private void masterCard(){
-        boolean isolated=busy&&phase.startsWith("热点已隔离");
+        boolean isolated=sharedIsolated;
         int border=conflict?ui.orange:isolated?ui.negative:home?ui.primary:ui.stroke;
         LinearLayout card=a.column();
         card.setBackground(a.bg(ui.surface,14,border));

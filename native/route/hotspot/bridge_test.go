@@ -136,6 +136,28 @@ func TestStationFlags(t *testing.T) {
 		t.Fatal("missing flags")
 	}
 }
+func TestRecheckOnlyAuthorizedLease(t *testing.T) {
+	p := switchPort{phone: "02:77:01:00:00:01", phoneIP: "192.168.125.50"}
+	const mac = "02:77:02:00:00:01"
+	p.stations([]string{mac})
+	c := p.clients[mac]
+	c.IP, c.expiry = "192.168.125.51", time.Now().Add(time.Minute)
+	f := p.arpRequest(c)
+	if len(f) != 60 || net.HardwareAddr(f[:6]).String() != mac || net.HardwareAddr(f[22:28]).String() != p.phone ||
+		be.Uint16(f[12:]) != 0x806 || be.Uint16(f[20:]) != 1 || net.IP(f[28:32]).String() != p.phoneIP || net.IP(f[38:42]).String() != c.IP {
+		t.Fatal("bad ARP request")
+	}
+	c.expiry = time.Now().Add(-time.Second)
+	if p.arpRequest(c) != nil {
+		t.Fatal("probed expired lease")
+	}
+	c.expiry = time.Now().Add(time.Minute)
+	p.stations(nil)
+	if p.arpRequest(c) != nil {
+		t.Fatal("probed departed station")
+	}
+}
+
 func TestAdmission(t *testing.T) {
 	checkTether := func(d, ap, route, setting string) error { return tetherOK(d, ap, route, evidence(d, setting, "")) }
 	d := cleanDump

@@ -184,6 +184,14 @@ await_file(){
     for i in $(seq 1 240);do [ -f "$1" ] && return 0; sleep .05;done
     tail -24 output; exit 1
 }
+pause_helper(){
+    helper=
+    for child in $(cat "/proc/$client/task/$client/children");do
+        if [ "$(readlink "/proc/$child/cwd")" = "$PWD/$dir" ] && grep -aq -- '--hotspot' "/proc/$child/cmdline";then helper=$child;fi
+    done
+    test -n "$helper"
+    kill -STOP "$helper"
+}
 no_tap(){
     for name in dlvx0 dltap0 dlap0;do test ! -e "/sys/class/net/$name";done
     if ip -4 rule show | grep -Eq '^884[0234]:|lookup 4198[1235]';then exit 1;fi
@@ -286,8 +294,19 @@ if [ "$suite" = --short-lease ] || [ "$suite" = --local-lease ];then
     if ip route get 93.184.216.34 uid 10080 2>/dev/null;then exit 1;fi
     ip route get 198.51.100.1 |grep -q 'dev wan0'
     probe pending.test SERVFAIL
+    if [ "$suite" = --local-lease ];then
+        # Restore upstream during the second DISCOVER batch. The default
+        # BusyBox delay used to leave us waiting until about second 45.
+        sleep 29
+        restored_at=$(date +%s)
+    fi
     router iptables -D INPUT -i rwg -p udp --dport 4789 -j DROP
     await_line '^RENEW '
+    if [ "$suite" = --local-lease ];then
+        elapsed=$(($(date +%s)-restored_at))
+        echo "Dedicated upstream restored after 29s, renewed in ${elapsed}s"
+        test "$elapsed" -lt 10
+    fi
     check_online
     test "$tap" = "$(cat /sys/class/net/dltap0/ifindex)"
     probe restored.test 93.184.216.34
@@ -297,8 +316,18 @@ if [ "$suite" = --short-lease ] || [ "$suite" = --local-lease ];then
         for cycle in 2 3;do
             test -e "$dir/hotspot-on"
             test ! -e "$dir/hotspot-quiet"
+            if [ "$cycle" = 2 ];then
+                # Delay the pause acknowledgment past the previous 1s limit.
+                pause_helper
+            fi
             sh "$dir/hook" nak
             sh "$dir/hook" deconfig
+            if [ "$cycle" = 2 ];then
+                await_file "$dir/hotspot-hold"
+                sleep 1.3
+                test "$(grep -cx DHCP_RETRY output)" = 1
+                kill -CONT "$helper"
+            fi
             await_line '^DHCP_RETRY$' "$cycle"
             test -e "$dir/hotspot-quiet"
             test ! -e "$dir/hotspot-on"
@@ -367,6 +396,7 @@ ip link add dlwg0 type dummy
 foreign=$(cat /sys/class/net/dlwg0/ifindex)
 start_fixture | sh session > rejected 2>&1 && exit 1
 grep -q '^ERROR .*dlwg0' rejected
+grep -qx NO_SESSION rejected
 test "$(cat /sys/class/net/dlwg0/ifindex)" = "$foreign"
 ip link del dlwg0
 ip link add dltap0 address 02:16:44:56:67:88 type bridge
@@ -434,6 +464,7 @@ if [ "$launch" = start-bridge ]; then
     await_line '^STATS [0-9]+ [0-9]+ [0-9]+ [1-9][0-9]* [1-9][0-9]*$'
     echo WG >&8
     await_line '^LOG 热点桥接需要完整隧道'
+    await_line '^LAYER_REJECTED$'
     test -e /sys/class/net/dltap0
     # The simulated radio has no TC guard. Only simulate its presence to
     # assert that losing DHCP holds the quarantine until the app sends STOP.
@@ -450,6 +481,21 @@ if [ "$launch" = start-bridge ]; then
     echo STOP >&8
     finish
     echo 'Bridge lease, counters and radio quarantine until STOP OK'
+    # A permanently stalled helper never acknowledges isolation. The longer
+    # grace period must not let the supervisor resume or expose clients.
+    sed -i 's/--hotspot-local /--hotspot /' session
+    begin start-bridge-local
+    await_line '^LEASE '
+    dir=$(dirname "$(echo session.*/hotspot-ready)")
+    echo '{}' > "$dir/hotspot-guard"
+    pause_helper
+    sh "$dir/hook" deconfig
+    await_line '^LOG 热点隔离确认超时'
+    await_line '^HOTSPOT_LOST$'
+    if grep -Eq '^(DHCP_RETRY|RENEW |CLOSED)' output;then exit 1;fi
+    echo STOP >&8
+    finish
+    echo 'Unresponsive dedicated helper cannot resume an unconfirmed bridge OK'
 else
     await_line '^STATS [1-9][0-9]* [1-9][0-9]* [0-9]+$'
     # A new ACK may arrive before the supervisor reads the loss marker.

@@ -269,7 +269,7 @@ public final class MainActivity extends Activity {
         if(page==WG_PAGE||page==VX_PAGE)vxTab=page==VX_PAGE;
         returnPage=page;show(1);
     }
-    private LinearLayout groupedRow(LinearLayout card,boolean divider,String iconName,int badgeColor,
+    LinearLayout groupedRow(LinearLayout card,boolean divider,String iconName,int badgeColor,
             String titleText,String subText,View trailing,Runnable onClick){
         if(divider)insetLine(card,iconName==null?14:53);
         LinearLayout r=row();pad(r,14,11);
@@ -307,6 +307,7 @@ public final class MainActivity extends Activity {
 
         sectionHeader(body,"家庭网络",null,null);
         homePanel=new HomePanel(this,profile,body);
+        SystemLink.settings(this,body);
 
         sectionHeader(body,"诊断与版本",null,null);
         LinearLayout maint=groupCard();
@@ -588,12 +589,14 @@ public final class MainActivity extends Activity {
         else if(!wg&&!p.valid())selectSection(false);
     }
     boolean canApply(Profile target){
+        if(sharedIsolated){toast("请先关闭系统热点并结束隔离");return false;}
         String problem=TunnelService.connectionProblem(this,target);
         if(problem.isEmpty())return true;
         toast(problem);return false;
     }
     void confirmApply(){confirmApply(false);}
     void confirmApply(boolean enableShared){
+        if(sharedIsolated){toast("请先关闭系统热点并结束隔离");return;}
         Sheet dialog=sheet("应用隧道配置？");
         dialog.paragraph(wgOnly()&&!enableShared?"应用后仅重新连接 WireGuard，指定网段经 WG，其他流量沿用当前网络。":
                 "立即应用会短暂断网，重新建立 WireGuard、VXLAN 并获取 DHCP 地址。稍后应用可保留当前连接。");
@@ -621,11 +624,12 @@ public final class MainActivity extends Activity {
     void toast(String s){Toast.makeText(this,s,Toast.LENGTH_SHORT).show();}
     void service(String action){TunnelService.send(this,action);}
     void toggle(){
+        if(sharedIsolated){confirmDisconnect();return;}
         if(atHome()){dashboard.identify();return;}
         if((!busy||waiting)&&!HomeWatch.warning(homeWatch.state).isEmpty()){homeWatch.refresh();return;}
         if(wgOnly()){toggleVx();return;}
         if(busy){
-            if((!address.isEmpty()||phase.startsWith("热点已隔离"))&&!restarting)confirmDisconnect();
+            if(!address.isEmpty()&&!restarting)confirmDisconnect();
             else service(STOP);
             return;
         }
@@ -645,11 +649,11 @@ public final class MainActivity extends Activity {
         }else if(!address.isEmpty())service(VX_STOP);
     }
     void confirmDisconnect(){
-        if(phase.startsWith("热点已隔离")){
-            confirm("结束热点隔离？","请先关闭系统热点。解除隔离后，仍连接的终端可能通过手机使用移动数据。","继续隔离","结束隔离",()->{if(busy)service(STOP);});
+        if(sharedIsolated){
+            confirm("结束热点隔离？","请先关闭系统热点。解除隔离后，仍连接的终端可能通过手机使用移动数据。","继续隔离","结束隔离",()->releaseIsolation(this));
             return;
         }
-        confirm("断开连接？",(wgOnly()?"将断开 WireGuard。":"将释放家庭 DHCP 地址，断开 VXLAN 和 WireGuard 并恢复原网络。")+"手动断开后，本次离家不再自动恢复。"+(!bridging()?"":effective(profile).localBridge?" 将停止本次桥接使用的专用热点。":" 热点将恢复系统共享，可能消耗移动流量。"),"保持连接","断开连接",()->{if(busy)service(STOP);});
+        confirm("断开连接？",(wgOnly()?"将断开 WireGuard。":"将释放家庭 DHCP 地址，断开 VXLAN 和 WireGuard 并恢复原网络。")+"手动断开后，本次离家不再自动恢复。"+(!bridging()?"":effective(profile).localBridge?" 将停止本次桥接使用的专用热点。":" 热点将恢复系统共享，可能消耗移动流量。"),"保持连接","断开连接",()->{if(sharedIsolated)confirmDisconnect();else if(busy)service(STOP);});
     }
     void confirm(String title,String message,String cancel,String ok,Runnable yes){
         Sheet modal=sheet(title);

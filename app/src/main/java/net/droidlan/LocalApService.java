@@ -17,6 +17,7 @@ public class LocalApService extends Service {
     private static final int ID=83;
     private static volatile Session current;
     private static long requestNumber;
+    private static long pendingLoad;
     static String failure="";
     static Runnable listener;
     private Session owned;
@@ -78,15 +79,49 @@ public class LocalApService extends Service {
         Session s=current;
         return s==null?"":s.owner;
     }
-    static void changed(){if(listener!=null)listener.run();}
+    static void changed(){
+        LanTile.refresh();
+        SystemLink.refreshIcons();
+        if(listener!=null)listener.run();
+    }
+
+    static boolean loading(){return pendingLoad!=0;}
+    static boolean supported(Context context){
+        return Build.VERSION.SDK_INT>=37&&Profile.hasCellular(context)
+                &&context.getPackageManager().hasSystemFeature(android.content.pm.PackageManager.FEATURE_WIFI);
+    }
+    static void quickStart(Context context,boolean forceBridge){
+        if(loading()||current!=null)return;
+        Context app=context.getApplicationContext();
+        if(!supported(app)){failure="专用热点需要支持蜂窝网络和 Wi-Fi 的 Android 17 设备。";changed();return;}
+        loadAndStart(app,forceBridge);
+    }
+    static void loadAndStart(Context app,boolean forceBridge){
+        if(loading()||current!=null)return;
+        Profile p=new Profile(app);
+        if(p.sharedBridge()||TunnelService.effective(p).sharedBridge()||TunnelService.sharedIsolated){
+            failure="请先停用系统共享桥接并完成重连。";changed();return;
+        }
+        long ticket=pendingLoad=++requestNumber;
+        failure="";changed();
+        LocalApSettings.loadForStart(app,stored->{
+            if(pendingLoad!=ticket)return;
+            pendingLoad=0;
+            if(stored==null)failure="无法读取或保存专用热点，请检查热点配置。";
+            else if(!p.id.equals(Profile.selected(app)))failure="隧道配置已切换，请重新启动热点。";
+            else if(current==null){
+                enqueue(app,stored.config,forceBridge||stored.autoBridge);
+                if(current!=null)current.fromTile=forceBridge;
+            }
+            changed();
+            if(current==null&&!failure.isEmpty())android.widget.Toast.makeText(app,failure,android.widget.Toast.LENGTH_LONG).show();
+        });
+    }
 
     // Credentials never enter an Intent, a Bundle, a log, a notification or profile storage.
-    static void request(Context context,Config config,boolean autoBridge){
-        if(Build.VERSION.SDK_INT<37){failure="自定义专用热点需要 Android 17 或更高版本。";changed();return;}
-        enqueue(context,config,autoBridge);
-    }
     static void enqueue(Context context,Config config,boolean autoBridge){
         if(!Profile.hasCellular(context)||current!=null)return;
+        pendingLoad=0;
         if(!config.problem().isEmpty()){failure=config.problem();changed();return;}
         Profile p=new Profile(context);
         Profile live=TunnelService.effective(p);
@@ -105,6 +140,7 @@ public class LocalApService extends Service {
     }
 
     static void stop(Context context){
+        if(loading()){pendingLoad=0;changed();}
         Session session=current;
         if(session==null)return;
         // A queued foreground start still needs to run onStartCommand before stopping.
@@ -127,7 +163,7 @@ public class LocalApService extends Service {
         private String securityLabel="";
         private volatile String owner="";
         private Thread worker,probe;
-        boolean pending,granting;
+        boolean pending,granting,fromTile;
         private long ticket;
         String target;
         String bridgeError="";
@@ -218,7 +254,7 @@ public class LocalApService extends Service {
             if(!invalid.isEmpty()){result(invalid);return;}
             boolean reconnect=TunnelService.busy;
             if(TunnelService.checking||TunnelService.restarting||
-                    reconnect&&!TunnelService.waiting&&TunnelService.address.isEmpty()){
+                    reconnect&&!TunnelService.waiting&&TunnelService.address.isEmpty()&&!TunnelService.wgOnly()){
                 result("隧道正在切换，请稍后重试。");return;
             }
             Profile live=TunnelService.effective(p);
@@ -274,12 +310,13 @@ public class LocalApService extends Service {
         PendingIntent stop=PendingIntent.getService(this,ID,new Intent(this,LocalApService.class)
                 .setAction(STOP),PendingIntent.FLAG_IMMUTABLE);
         startForeground(ID,new Notification.Builder(this,CHANNEL)
-                .setSmallIcon(R.drawable.notify).setContentTitle("Droid LAN · 专用热点")
+                .setSmallIcon(owned!=null&&owned.active()?R.drawable.ap_connected:R.drawable.notify).setContentTitle("Droid LAN · 专用热点")
                 .setContentText(status).setContentIntent(open).setOngoing(true).setOnlyAlertOnce(true)
                 .addAction(new Notification.Action.Builder(null,"停止热点",stop).build()).build());
     }
     @Override public IBinder onBind(Intent intent){return null;}
     @Override public int onStartCommand(Intent intent,int flags,int id){
+        SystemLink.attach(this);
         if(!Profile.hasCellular(this)||current==null||intent==null||STOP.equals(intent.getAction())){
             if(current==null&&intent!=null&&!STOP.equals(intent.getAction())){
                 foreground("已取消创建专用热点");

@@ -17,7 +17,7 @@ final class LogPanel {
     LogPanel(MainActivity activity,LinearLayout body){
         a=activity;ui=a.ui;
         LinearLayout bar=a.row();bar.setPadding(a.dp(4),a.dp(2),a.dp(4),a.dp(8));
-        a.grow(bar,a.text("本次会话 · "+a.profileName(),12,ui.muted,true));
+        a.grow(bar,a.text("本次运行 · 全部会话",12,ui.muted,true));
         count=a.text("0 / 100",11,ui.muted,false);count.setTypeface(Typeface.MONOSPACE);
         bar.addView(count);a.gap(bar,10);
         copy=a.text("复制",13,ui.action,true);a.pad(copy,6,4);
@@ -58,8 +58,8 @@ final class LogPanel {
             LinearLayout.LayoutParams mark=a.lp(7,7,0);mark.topMargin=a.dp(5);row.addView(dot,mark);a.gap(row,8);
             int cut=entry.indexOf("  ");
             if(cut>0){
-                TextView time=a.text(entry.substring(0,cut),11,ui.muted,false);
-                time.setTypeface(Typeface.MONOSPACE);a.add(row,time,56,18);
+                TextView time=a.text(entry.substring(0,cut).replace(' ','\n'),11,ui.muted,false);
+                time.setTypeface(Typeface.MONOSPACE);a.add(row,time,56,MainActivity.AUTO);
                 a.gap(row,6);
             }
             TextView message=a.text(cut>0?entry.substring(cut+2):entry,13,ui.ink,false);

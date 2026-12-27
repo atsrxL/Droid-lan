@@ -62,7 +62,7 @@ public class LocalApTest {
         LocalApService.stop(context);LocalApService.failure="";
     }
     private void assertNoHotspot(MainActivity a){
-        for(String label:new String[]{"热点桥接","创建专用热点","启用热点桥接","热点桥接预检","关联终端"})
+        for(String label:new String[]{"热点桥接","热点配置","创建专用热点","启用热点桥接","热点桥接预检","关联终端"})
             assertNull(label,find(a.getWindow().getDecorView(),label));
     }
     @Test public void noDataHardwareIgnoresSavedBridgeAndNotification(){
@@ -107,7 +107,7 @@ public class LocalApTest {
         try(ActivityController<MainActivity> ui=Robolectric.buildActivity(MainActivity.class).setup()){
             MainActivity a=ui.get();
             assertTrue(view(a,"热点桥接").performClick());
-            view(a,"创建专用热点");view(a,"启用热点桥接");view(a,"热点桥接预检");
+            view(a,"热点配置");view(a,"创建专用热点");view(a,"启用热点桥接");view(a,"热点桥接预检");
             a.onBackPressed();view(a,"连接路径");
             a.onNewIntent(new Intent(context,MainActivity.class).setAction(LocalApService.OPEN));
             view(a,"热点桥接预检");
@@ -282,10 +282,18 @@ public class LocalApTest {
         }
         fail("hotspot form did not finish");
     }
+    private static boolean hasText(View root,String needle){
+        if(root instanceof android.widget.TextView&&((android.widget.TextView)root).getText().toString().contains(needle))return true;
+        if(root instanceof android.view.ViewGroup){
+            android.view.ViewGroup group=(android.view.ViewGroup)root;
+            for(int i=0;i<group.getChildCount();i++)if(hasText(group.getChildAt(i),needle))return true;
+        }
+        return false;
+    }
     static View loadedForm()throws Exception{
         AlertDialog d=ShadowAlertDialog.getLatestAlertDialog();
         View content=d.getWindow().getDecorView();
-        waitFor(()->d.isShowing()&&find(content,"仅保存")!=null);
+        waitFor(()->d.isShowing()&&find(content,"保存配置")!=null);
         return content;
     }
     private void submit(View form,String button)throws Exception{
@@ -296,7 +304,9 @@ public class LocalApTest {
     @Test public void rememberEditAndForgetWithoutStartingRadio()throws Exception{
         try(ActivityController<MainActivity> ui=Robolectric.buildActivity(MainActivity.class).setup()){
             MainActivity a=ui.get();
-            new LocalApPanel(a,a.column()).configure();
+            view(a,"热点桥接").performClick();
+            waitFor(()->hasText(ui.get().getWindow().getDecorView(),"尚未配置"));
+            view(a,"热点配置").performClick();
             View form=loadedForm();
             ((EditText)find(form,"输入热点名称")).setText(config.name);
             ((EditText)find(form,"输入热点密码")).setText(config.password);
@@ -304,12 +314,19 @@ public class LocalApTest {
             assertNull(find(form,"使用 Root 指定名称和密码"));
             find(form,"启动后自动桥接").performClick();
             find(form,"显示密码").performClick();
-            submit(form,"仅保存");
+            submit(form,"保存配置");
             assertNull(LocalApService.session());
             assertNull(shadowOf(RuntimeEnvironment.getApplication()).getNextStartedService());
+            waitFor(()->hasText(ui.get().getWindow().getDecorView(),config.name));
+            assertTrue(hasText(a.getWindow().getDecorView(),"5 GHz"));
+            assertTrue(hasText(a.getWindow().getDecorView(),"仅本地"));
+            assertFalse(hasText(a.getWindow().getDecorView(),config.password));
             ui.recreate();a=ui.get();
-            LocalApPanel panel=new LocalApPanel(a,a.column());
-            panel.configure();form=loadedForm();
+            waitFor(()->hasText(ui.get().getWindow().getDecorView(),config.name));
+            assertTrue(hasText(a.getWindow().getDecorView(),"5 GHz"));
+            assertTrue(hasText(a.getWindow().getDecorView(),"仅本地"));
+            assertFalse(hasText(a.getWindow().getDecorView(),config.password));
+            view(a,"热点配置").performClick();form=loadedForm();
             assertEquals(config.name,((EditText)find(form,"输入热点名称")).getText().toString());
             EditText password=(EditText)find(form,"输入热点密码");
             assertEquals(config.password,password.getText().toString());
@@ -317,17 +334,17 @@ public class LocalApTest {
             assertFalse(((CompoundButton)find(form,"显示密码")).isChecked());
             assertFalse(((CompoundButton)find(form,"启动后自动桥接")).isChecked());
             assertTrue(((CompoundButton)find(form,"5 GHz")).isChecked());
-            password.setText("short");find(form,"仅保存").performClick();
+            password.setText("short");find(form,"保存配置").performClick();
             assertTrue(ShadowAlertDialog.getLatestAlertDialog().isShowing());
             ShadowAlertDialog.getLatestAlertDialog().dismiss();
             assertEquals(config.password,LocalApSettings.load(LocalApSettings.prefs(a)).config.password);
+            LocalApPanel panel=new LocalApPanel(a,a.column());
             panel.refresh(false,true,false,false);
             panel.configure();form=loadedForm();
             assertFalse(((CompoundButton)find(form,"启动后自动桥接")).isChecked());
-            submit(form,"仅保存");
+            submit(form,"保存配置");
             assertFalse(LocalApSettings.load(LocalApSettings.prefs(a)).autoBridge);
-            panel.refresh(false,false,false,false);
-            panel.configure();form=loadedForm();
+            view(a,"热点配置").performClick();form=loadedForm();
             submit(form,"忘记配置");
             form=loadedForm();
             assertNull(LocalApSettings.load(LocalApSettings.prefs(a)));
@@ -335,23 +352,39 @@ public class LocalApTest {
             assertTrue(((CompoundButton)find(form,"2.4 GHz")).isChecked());
             assertTrue(((CompoundButton)find(form,"启动后自动桥接")).isChecked());
             ShadowAlertDialog.getLatestAlertDialog().dismiss();
+            waitFor(()->hasText(ui.get().getWindow().getDecorView(),"尚未配置"));
         }
     }
     @Test public void startRemembersExactInputBeforeSystemCallback()throws Exception{
         try(ActivityController<MainActivity> ui=Robolectric.buildActivity(MainActivity.class).setup()){
             MainActivity a=ui.get();
-            LocalApPanel panel=new LocalApPanel(a,a.column());
-            panel.configure();View form=loadedForm();
+            view(a,"热点桥接").performClick();
+            view(a,"热点配置").performClick();View form=loadedForm();
             ((EditText)find(form,"输入热点名称")).setText("  测试屋  ");
             ((EditText)find(form,"输入热点密码")).setText("  \\a$; b!  ");
             find(form,"5 GHz").performClick();
-            submit(form,"启动专用热点");
+            submit(form,"保存配置");
             LocalApSettings remembered=LocalApSettings.load(LocalApSettings.prefs(a));
             assertEquals("  测试屋  ",remembered.config.name);
             assertEquals("  \\a$; b!  ",remembered.config.password);
             assertEquals(BAND_5GHZ,remembered.config.band);
             assertTrue(remembered.autoBridge);
             assertFalse(TunnelService.logs().contains(remembered.config.password));
+            assertNull(LocalApService.session());
+            final LocalApSettings[] loaded=new LocalApSettings[1];
+            final boolean[] callback=new boolean[2];
+            LocalApSettings.loadForStart(a,res->{
+                loaded[0]=res;
+                callback[0]=true;
+                callback[1]=Looper.getMainLooper().isCurrentThread();
+            });
+            waitFor(()->callback[0]);
+            assertTrue(callback[1]);
+            assertNotNull(loaded[0]);
+            assertEquals("  测试屋  ",loaded[0].config.name);
+            assertEquals("  \\a$; b!  ",loaded[0].config.password);
+            assertEquals(BAND_5GHZ,loaded[0].config.band);
+            assertTrue(loaded[0].autoBridge);
         }
     }
     @Test public void legacySystemPreferenceUpgradesToRootWithAutoBridge()throws Exception{
@@ -391,7 +424,11 @@ public class LocalApTest {
         try{LocalApSettings.load(prefs);fail("accepted ciphertext under a different IV");}
         catch(java.security.GeneralSecurityException expected){}
         try(ActivityController<MainActivity> ui=Robolectric.buildActivity(MainActivity.class).setup()){
-            MainActivity a=ui.get();new LocalApPanel(a,a.column()).configure();
+            MainActivity a=ui.get();
+            view(a,"热点桥接").performClick();
+            waitFor(()->hasText(a.getWindow().getDecorView(),"无法解密"));
+            assertFalse(hasText(a.getWindow().getDecorView(),config.password));
+            view(a,"热点配置").performClick();
             View form=loadedForm();
             assertNotNull(find(form,"忘记配置"));
             assertNotEquals(config.password,((EditText)find(form,"输入热点密码")).getText().toString());
@@ -403,11 +440,11 @@ public class LocalApTest {
         try(ActivityController<MainActivity> ui=Robolectric.buildActivity(MainActivity.class).setup()){
             MainActivity a=ui.get();view(a,"热点桥接").performClick();
             assertFalse(view(a,"创建专用热点").isEnabled());
-            LocalApPanel panel=new LocalApPanel(a,a.column());
-            panel.configure();
+            assertTrue(view(a,"热点配置").performClick());
             AlertDialog dialog=ShadowAlertDialog.getLatestAlertDialog();
             android.view.View root=loadedForm();
             assertNull(find(root,"使用 Root 指定名称和密码"));
+            assertNull(find(root,"启动专用热点"));
             assertTrue(((CompoundButton)find(root,"启动后自动桥接")).isChecked());
             EditText password=(EditText)find(root,"输入热点密码");
             assertFalse(password.isSaveEnabled());
@@ -416,7 +453,7 @@ public class LocalApTest {
             find(root,"显示密码").performClick();assertNull(password.getTransformationMethod());
             find(root,"显示密码").performClick();
             assertTrue(password.getTransformationMethod() instanceof android.text.method.PasswordTransformationMethod);
-            password.setText("short");find(root,"5 GHz").performClick();find(root,"启动专用热点").performClick();
+            password.setText("short");find(root,"5 GHz").performClick();find(root,"保存配置").performClick();
             assertTrue(dialog.isShowing());assertNotNull(find(root, new LocalApService.Config("ssid","short",1).problem()));
             assertNull(LocalApService.session());
             dialog.dismiss();
@@ -465,5 +502,128 @@ public class LocalApTest {
         });
         assertFalse(p.saveBridge(true,true));
         assertFalse(p.hotspot);assertFalse(new Profile(context).hotspot);
+    }
+    @Test public void hotspotConfigEntryAboveCreateShowsSummaryWithoutPassword()throws Exception{
+        new LocalApSettings(config,false).save(LocalApSettings.prefs(context));
+        try(ActivityController<MainActivity> ui=Robolectric.buildActivity(MainActivity.class).setup()){
+            MainActivity a=ui.get();
+            view(a,"热点桥接").performClick();
+            waitFor(()->hasText(a.getWindow().getDecorView(),config.name));
+            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(100));
+            View cfg=view(a,"热点配置"),create=view(a,"创建专用热点");
+            int[] cfgPos=new int[2],createPos=new int[2];
+            cfg.getLocationOnScreen(cfgPos);create.getLocationOnScreen(createPos);
+            assertTrue("hotspot config entry should sit above create button",cfgPos[1]<createPos[1]);
+            assertTrue(hasText(a.getWindow().getDecorView(),"5 GHz"));
+            assertTrue(hasText(a.getWindow().getDecorView(),"仅本地"));
+            assertFalse(hasText(a.getWindow().getDecorView(),config.password));
+            cfg.performClick();
+            AlertDialog dialog=ShadowAlertDialog.getLatestAlertDialog();
+            assertTrue((dialog.getWindow().getAttributes().flags&WindowManager.LayoutParams.FLAG_SECURE)!=0);
+            View form=loadedForm();
+            find(form,"启动后自动桥接").performClick();
+            submit(form,"保存配置");
+            waitFor(()->hasText(a.getWindow().getDecorView(),"自动桥接"));
+            assertFalse(hasText(a.getWindow().getDecorView(),config.password));
+        }
+    }
+    @Test public void loadForStartGeneratesAndPersistsDefaultWhenEmpty()throws Exception{
+        android.content.SharedPreferences prefs=LocalApSettings.prefs(context);
+        assertNull(LocalApSettings.load(prefs));
+        final LocalApSettings[] first=new LocalApSettings[1],second=new LocalApSettings[1];
+        final boolean[] state=new boolean[3];
+        LocalApSettings.loadForStart(context,res->{
+            first[0]=res;state[0]=true;state[1]=Looper.getMainLooper().isCurrentThread();
+        });
+        waitFor(()->state[0]);
+        assertTrue(state[1]);
+        assertNotNull(first[0]);
+        assertEquals("",first[0].config.problem());
+        assertEquals(BAND_2GHZ,first[0].config.band);
+        assertTrue(first[0].autoBridge);
+        LocalApSettings stored=LocalApSettings.load(prefs);
+        assertNotNull(stored);
+        assertEquals(first[0].config.name,stored.config.name);
+        assertEquals(first[0].config.password,stored.config.password);
+        assertEquals(BAND_2GHZ,stored.config.band);
+        assertTrue(stored.autoBridge);
+        LocalApSettings.loadForStart(context,res->{second[0]=res;state[2]=true;});
+        waitFor(()->state[2]);
+        assertNotNull(second[0]);
+        assertEquals(first[0].config.name,second[0].config.name);
+        assertEquals(first[0].config.password,second[0].config.password);
+    }
+    @Test public void loadForStartReturnsNullAndPreservesUnreadableRecord()throws Exception{
+        android.content.SharedPreferences prefs=LocalApSettings.prefs(context);
+        new LocalApSettings(config,true).save(prefs);
+        String first=prefs.getString("data","");
+        new LocalApSettings(config,false).save(prefs);
+        prefs.edit().putString("data",first).commit();
+        final LocalApSettings[] result={new LocalApSettings(config,true)};
+        final boolean[] state=new boolean[2];
+        LocalApSettings.loadForStart(context,res->{
+            result[0]=res;state[0]=true;state[1]=Looper.getMainLooper().isCurrentThread();
+        });
+        waitFor(()->state[0]);
+        assertTrue(state[1]);
+        assertNull(result[0]);
+        assertEquals(first,prefs.getString("data",""));
+    }
+    @Test public void loadForStartReturnsNullOnWriteFailure()throws Exception{
+        Context failing=new android.content.ContextWrapper(context){
+            @Override public android.content.SharedPreferences getSharedPreferences(String key,int mode){
+                return failingPrefs(super.getSharedPreferences(key,mode));
+            }
+        };
+        final LocalApSettings[] result={new LocalApSettings(config,true)};
+        final boolean[] state=new boolean[2];
+        LocalApSettings.loadForStart(failing,res->{
+            result[0]=res;state[0]=true;state[1]=Looper.getMainLooper().isCurrentThread();
+        });
+        waitFor(()->state[0]);
+        assertTrue(state[1]);
+        assertNull(result[0]);
+        assertNull(LocalApSettings.load(LocalApSettings.prefs(context)));
+    }
+    @Test public void loadForStartSerializesAfterFormSave()throws Exception{
+        try(ActivityController<MainActivity> ui=Robolectric.buildActivity(MainActivity.class).setup()){
+            MainActivity a=ui.get();
+            view(a,"热点桥接").performClick();
+            view(a,"热点配置").performClick();
+            View form=loadedForm();
+            AlertDialog dialog=ShadowAlertDialog.getLatestAlertDialog();
+            ((EditText)find(form,"输入热点名称")).setText(config.name);
+            ((EditText)find(form,"输入热点密码")).setText(config.password);
+            find(form,"5 GHz").performClick();
+            find(form,"启动后自动桥接").performClick();
+            find(form,"保存配置").performClick();
+            final LocalApSettings[] loaded=new LocalApSettings[1];
+            final boolean[] state=new boolean[2];
+            LocalApSettings.loadForStart(a,res->{
+                loaded[0]=res;state[0]=true;state[1]=Looper.getMainLooper().isCurrentThread();
+            });
+            waitFor(()->!dialog.isShowing()&&state[0]);
+            assertTrue(state[1]);
+            assertNotNull(loaded[0]);
+            assertEquals(config.name,loaded[0].config.name);
+            assertEquals(config.password,loaded[0].config.password);
+            assertEquals(BAND_5GHZ,loaded[0].config.band);
+            assertFalse(loaded[0].autoBridge);
+        }
+    }
+    @Test public void createActionCallsQuickStartWithoutOpeningForm()throws Exception{
+        new LocalApSettings(config,false).save(LocalApSettings.prefs(context));
+        try(ActivityController<MainActivity> ui=Robolectric.buildActivity(MainActivity.class).setup()){
+            MainActivity a=ui.get();
+            view(a,"热点桥接").performClick();
+            assertFalse(view(a,"创建专用热点").isEnabled());
+            LocalApPanel panel=new LocalApPanel(a,a.column());
+            panel.action();
+            waitFor(()->!LocalApService.loading());
+            AlertDialog dialog=ShadowAlertDialog.getLatestAlertDialog();
+            assertTrue(dialog==null||!dialog.isShowing());
+            assertNull(LocalApService.session());
+            assertFalse(LocalApService.failure.isEmpty());
+        }
     }
 }

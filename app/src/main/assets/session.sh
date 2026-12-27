@@ -2,7 +2,12 @@
 # Read validated fields from the private stdin pipe. Never pass the private key in argv.
 set -eu
 umask 077
-fail() { echo "ERROR $*"; exit 1; }
+preflight=1
+fail() {
+    if [ "$preflight" = 1 ]; then echo NO_SESSION; fi
+    echo "ERROR $*"
+    exit 1
+}
 [ "$(id -u)" = 0 ] || fail "未取得 Root，请在 KernelSU 授权 Droid LAN"
 B=
 for path in /data/adb/ksu/bin/busybox /data/adb/magisk/busybox /data/adb/ap/bin/busybox; do
@@ -488,14 +493,23 @@ recover_legacy() {
         fi
     done
 }
+lookup_at() {
+    printf '%s\n' "$rules4" | "$B" awk -v p="$1:" '$1==p {$1=$1;print}'
+}
 remove_lookup() {
     [ -f "$2" ] || return 0
-    if ip -4 rule del pref 8844 iif lo lookup "$1" 2>/dev/null ||
-       { rules4=$(ip -4 rule show) && ! printf '%s\n' "$rules4" | grep '^8844:' | grep -Eq "lookup $1([[:space:]]|$)"; }; then
-        rm -f "$2"
-    else
-        echo "CLEANUP_ERROR 未能移除路由规则 8844（表 $1）"
+    pref=${3:-8844}
+    if rules4=$(ip -4 rule show) && entry=$(lookup_at "$pref"); then
+        # A partial netlink delete can match a more specific foreign rule.
+        # Only delete when our exact selector is the sole match for this table.
+        matched=$(printf '%s\n' "$entry" | grep -E "lookup $1([[:space:]]|$)" || :)
+        if [ -z "$matched" ] || { [ "$matched" = "$pref: from all iif lo lookup $1" ] &&
+                ip -4 rule del pref "$pref" iif lo lookup "$1" 2>/dev/null; }; then
+            rm -f "$2"
+            return 0
+        fi
     fi
+    echo "CLEANUP_ERROR 未能移除路由规则 $pref（表 $1）"
 }
 isolate_hotspot() {
     [ -n "${hp:-}" ] || return 0
@@ -505,7 +519,8 @@ isolate_hotspot() {
     j=0
     while [ ! -e hotspot-quiet ] && kill -0 "$hp" 2>/dev/null; do
         j=$((j+1))
-        if [ "$j" -gt 25 ]; then
+        if [ "$j" -gt "${1:-25}" ]; then
+            echo "LOG 热点隔离确认超时（约 $((j*40)) 毫秒），正在停止转发进程"
             kill -KILL "$hp" 2>/dev/null || :
             break
         fi
@@ -523,6 +538,15 @@ release_vx() {
         dh=
     fi
     remove_lookup 41981 tap-lookup
+    remove_lookup 41981 tap-backup 8845
+    if [ -f tap-guard ]; then
+        if ip -4 route del unreachable default metric 32760 table 41981 proto 198 2>/dev/null ||
+           { remaining=$(ip -4 route show table all proto 198) && ! printf '%s\n' "$remaining" | grep '^unreachable default ' | grep ' table 41981 ' | grep -q ' metric 32760'; }; then
+            rm -f tap-guard
+        else
+            echo "CLEANUP_ERROR 未能移除家庭路由保护"
+        fi
+    fi
     if [ -f rebind-default ]; then
         if ip -4 route del unreachable default table 41981 proto 198 2>/dev/null ||
            { remaining=$(ip -4 route show table all proto 198) && ! printf '%s\n' "$remaining" | grep '^unreachable default ' | grep -q ' table 41981 '; }; then
@@ -561,7 +585,7 @@ release_vx() {
        [ "$(cat tap-index)" = "$(cat "/sys/class/net/$T/ifindex")" ]; then
         echo "CLEANUP_ERROR TAP 尚未释放"
     fi
-    rm -f lease lease-lost offer offer.tmp renewal error status vx-error dns4-failed dns6-failed tap-index
+    rm -f lease lease-lost lease-seconds offer offer.tmp renewal error status vx-error dns4-failed dns6-failed tap-index
 }
 # Only the peer /32 is permanent. Publish the additional destinations as a
 # group after both cryptokey routing and the endpoint exception are ready.
@@ -640,7 +664,7 @@ cleanup() {
     release_network
     # Keep a failed operation's marker for the next repair. A clean session
     # leaves only the static metadata, logs and hook in its private directory.
-    for mark in wg-rule wg-lookup wg-ranges tap-lookup tether-dns-rule endpoint-route rebind-default hotspot-guard hotspot-owner guard6-rules \
+    for mark in wg-rule wg-lookup wg-ranges tap-lookup tap-backup tap-guard tether-dns-rule endpoint-route rebind-default hotspot-guard hotspot-owner guard6-rules \
                 dns4-udp dns4-tcp dns?-*-rule dns?-return-* dns?-table dns6-deny-* scope-device DLAN*; do
         if [ -e "$D/$mark" ]; then echo CLOSED; return; fi
     done
@@ -676,6 +700,7 @@ until "$routebin" --claim-session "$$" > stale 2> claim-error; do
     "$B" usleep 250000
 done
 while read -r previous; do
+    preflight=0
     echo "STEP 正在清理上次中断的连接"
     recover_session "$previous" || fail "旧连接未能清理，请关闭热点并查看日志"
     echo RECOVERED
@@ -688,6 +713,7 @@ if [ -n "$mac" ] && [ -d "/sys/class/net/$T/bridge" ] && aliasTag=$(cat "/sys/cl
    [ "$(cat "/sys/class/net/$T/address")" = "$mac" ] &&
    echo "$aliasTag" | grep -Eq '^droidlan-[0-9a-f]{24}$' &&
    members=$(ls -A "/sys/class/net/$T/brif") && [ -z "$members" ]; then
+    preflight=0
     printf '%s' "$aliasTag" > hotspot-owner
     "$routebin" --hotspot-clean </dev/null || fail "无法清理旧版热点网桥"
     echo "LOG 已清理旧版 Droid LAN 空网桥"
@@ -699,7 +725,7 @@ check_tap() {
     [ ! -e "/sys/class/net/$T" ] || return 1
     issue="家庭路由表 41981 已被占用"
     [ -z "$(ip -4 route show table 41981 2>/dev/null)" ] || return 1
-    if ip -4 rule show | grep -Eq '^884[234]:|lookup 41981([[:space:]]|$)'; then return 1; fi
+    if ip -4 rule show | grep -Eq '^884[2345]:|lookup 41981([[:space:]]|$)'; then return 1; fi
     return 0
 }
 [ -z "$(ip -4 route show table 41980 2>/dev/null)" ] || fail "路由表 41980 已被占用"
@@ -716,6 +742,7 @@ cat > hook <<'DROID_LEASE'
 __HOOK__
 DROID_LEASE
 chmod 700 hook
+preflight=0
 echo SESSION
 echo "STEP 正在建立 WireGuard"
 [ "$host" != "$peer" ] && [ "$host" != "$local" ] || fail "端点与隧道地址冲突"
@@ -823,7 +850,9 @@ OWNER
     if [ -f "$f" ]; then echo 1 > "$f" || return 1; fi
     echo "LOG VXLAN 已启动 · VNI $vni · UDP $udp"
     echo "STEP 正在获取 DHCP 地址"
-    "$B" udhcpc -f -n -B -R -t 8 -T 3 -i "$T" -s "$D/hook" </dev/null > dhcp-log 2>&1 &
+    # The supervisor owns both deadlines. Keep DISCOVER batches close
+    # together during rebind instead of waiting the default 20 seconds.
+    "$B" udhcpc -f -B -R -t 8 -T 3 -A 3 -i "$T" -s "$D/hook" </dev/null > dhcp-log 2>&1 &
     dh=$!
     start=$(date +%s)
     phase=dhcp
@@ -842,8 +871,8 @@ report_dns() {
     fi
 }
 
-# Table 41981 has just the connected subnet, the DHCP default and an
-# endpoint throw. The peer /32 stays in 41980 across every transition.
+# Keep a lower-priority unreachable default even while online. If Android
+# drops the DHCP default, traffic cannot fall through to the physical WAN.
 take_over() {
     issue="无法为 WireGuard 入口保留原网络"
     : > endpoint-route
@@ -878,6 +907,16 @@ take_over() {
         fi
     fi
     issue="无法接管 IPv4 默认路由"
+    : > tap-guard
+    if ! ip -4 route add unreachable default metric 32760 table 41981 proto 198; then
+        rm -f tap-guard
+        return 1
+    fi
+    : > tap-backup
+    if ! ip -4 rule add pref 8845 iif lo lookup 41981; then
+        rm -f tap-backup
+        return 1
+    fi
     : > tap-lookup
     if ! ip -4 rule add pref 8844 iif lo lookup 41981; then
         rm -f tap-lookup
@@ -885,8 +924,55 @@ take_over() {
     fi
     # 8844 now wins over 8846. Never drop the old routes before the new lookup exists.
     wg_routes_off || fail "未能暂停 WireGuard 指定网段"
+    # Route lookup only, no traffic is sent. Older Android ip builds may
+    # lack support for selecting an application UID.
+    probeIP=203.0.113.254
+    if [ "$probeIP" = "$host" ]; then probeIP=198.51.100.254; fi
+    probeUID=
+    if ip -4 route get 127.0.0.1 uid 10080 >/dev/null 2>&1; then probeUID="uid 10080"; fi
     echo "IPV6 limited"
     previousHealth=
+}
+
+# Check the pinned TAP and table before restoring a missing lookup. Never
+# replace a rule at an occupied priority or overwrite a foreign route.
+verify_path() {
+    [ -s tap-index ] && [ "$(cat tap-index)" = "$(cat "/sys/class/net/$T/ifindex")" ] ||
+        link_lost "家庭网络接口已变化"
+    expected= prefix= via=
+    if [ "$phase" != rebind ]; then
+        read -r expected prefix via rest < lease || link_lost "无法核实家庭租约"
+        ip -4 -o addr show dev "$T" | "$B" awk -v ip="$expected" '$3=="inet" && $4==ip {ok=1} END{exit !ok}' ||
+            link_lost "家庭 IPv4 地址已失效"
+    fi
+    snapshot=$(ip -4 route show table 41981) || link_lost "无法读取家庭路由"
+    printf '%s\n' "$snapshot" | "$B" awk -v host="$host" -v dev="$T" -v ip="${expected%/*}" -v home="$prefix" -v gw="$via" '
+        function field(key, i) {for(i=1;i<NF;i++) if($i==key) return $(i+1); return ""}
+        field("proto")!="198" || /linkdown/ {bad=1; next}
+        $1=="throw" && ($2==host || $2==host"/32") {ep++;next}
+        $1=="unreachable" && $2=="default" && field("metric")==32760 {guard++;next}
+        ip!="" && field("dev")==dev && field("src")==ip {
+            if($1==home && field("via")==""){lan++;next}
+            if($1=="default" && field("via")==gw){wan++;next}
+        }
+        {bad=1}
+        END{need=(ip!=""); exit (bad || ep!=1 || guard!=1 || lan!=need || wan!=need)}' ||
+        link_lost "家庭路由与当前租约不一致"
+    rules4=$(ip -4 rule show) || link_lost "无法核实家庭路由规则"
+    for priority in 8844 8845; do
+        entry=$(lookup_at "$priority") || link_lost "无法读取家庭路由优先级"
+        case "$entry" in
+            "$priority: from all iif lo lookup 41981") ;;
+            "")
+                ip -4 rule add pref "$priority" iif lo lookup 41981 || link_lost "无法恢复家庭路由规则"
+                echo "LOG 已恢复家庭路由规则 $priority" ;;
+            *) fail "家庭路由优先级 $priority 被占用，已停止连接" ;;
+        esac
+    done
+    if [ "$phase" != rebind ]; then
+        ip -4 route get "$probeIP" $probeUID | grep -Fq "dev $T " || link_lost "本机 IPv4 出口已偏离家庭隧道"
+    fi
+    pathTicks=4
 }
 
 reacquire_lease() {
@@ -898,23 +984,25 @@ reacquire_lease() {
     else
         echo "LOG DHCP 客户端撤销租约 (deconfig)"
     fi
+    echo "LOG 距上次 WireGuard 握手 $(($(date +%s)-last)) 秒"
     if [ "$bridge" = 1 ]; then
         # Only a dedicated AP has a pinned owner and radio. Close both
         # forwarding sockets and confirm isolation before withdrawing the IP.
         [ -n "$owner" ] || link_lost "DHCP 租约已失效"
-        isolate_hotspot
+        isolate_hotspot 75
         [ -f hotspot-quiet ] && kill -0 "$hp" 2>/dev/null || link_lost "无法确认专用热点已暂停转发"
-        echo "LOG 专用热点已暂停转发，保留热点和隧道"
+        echo "LOG 专用热点已暂停转发，保留热点和隧道（等待约 $((j*40)) 毫秒）"
     fi
-    read -r expiredAddress expiredHome other < lease || link_lost "无法读取原 DHCP 租约"
+    read -r expiredAddress expiredHome expiredGateway other < lease || link_lost "无法读取原 DHCP 租约"
     # Do not fall through to the physical default, serve stale DNS, or
     # continue using an address the server may already have reassigned.
-    : > rebind-default
-    ip -4 route replace unreachable default table 41981 proto 198 &&
+    ip -4 route del default via "$expiredGateway" dev "$T" table 41981 proto 198 &&
         ip -4 route del "$expiredHome" dev "$T" table 41981 proto 198 &&
         ip -4 addr del "$expiredAddress" dev "$T" &&
         rm -f lease lease-lost || link_lost "无法撤销原 DHCP 租约"
     phase=rebind
+    verify_path
+    previousHealth=
     start=$(date +%s)
     echo DHCP_RETRY
 }
@@ -923,6 +1011,7 @@ apply_lease() {
     issue="无法读取 DHCP 租约"
     mv offer renewal || return 1
     if [ -f lease ] && [ "$(cat lease)" = "$(cat renewal)" ]; then rm -f renewal; return 0; fi
+    if [ -s lease-seconds ]; then echo "LOG DHCP 租期 $(cat lease-seconds) 秒"; fi
     read -r leased home gateway dnsList mask usable < renewal || return 1
     issue="无法设置 DHCP 地址和网关"
     oldAddress= oldHome=
@@ -935,7 +1024,6 @@ apply_lease() {
         ip -4 route replace "$home" dev "$T" src "${leased%/*}" table 41981 proto 198 || return 1
     fi
     ip -4 route replace default via "$gateway" dev "$T" onlink src "${leased%/*}" table 41981 proto 198 || return 1
-    if [ "$phase" = rebind ]; then rm -f rebind-default; fi
     if [ -n "$oldAddress" ] && [ "$oldAddress" != "$leased" ]; then
         if [ "$oldHome" != "$home" ]; then
             ip -4 route del "$oldHome" dev "$T" table 41981 proto 198 || return 1
@@ -948,15 +1036,19 @@ apply_lease() {
         echo "STEP 正在应用家庭网关和 DNS"
         take_over || return 1
         phase=online
+        verify_path
         echo "LEASE $leased $home $gateway $dnsList $mask"
         if [ "$bridge" = 1 ]; then : > hotspot-on; fi
     else
-        if [ "$phase" = rebind ] && [ "$bridge" = 1 ]; then
+        previousPhase=$phase
+        phase=online
+        verify_path
+        if [ "$previousPhase" = rebind ] && [ "$bridge" = 1 ]; then
             issue="无法恢复专用热点检查"
             rm -f hotspot-hold hotspot-quiet && : > hotspot-on || return 1
             echo "LOG 已重新取得地址，正在复核专用热点和隔离规则"
         fi
-        phase=online
+        if [ "$previousPhase" = rebind ]; then echo "LOG DHCP 重新申请成功，耗时 $(($(date +%s)-start)) 秒"; fi
         echo "RENEW $leased $home $gateway $dnsList $mask"
     fi
     report_dns
@@ -996,6 +1088,7 @@ while :; do
         commandID=$((commandID+1))
         if [ "$bridge" = 1 ]; then
             echo "LOG 热点桥接需要完整隧道"
+            echo LAYER_REJECTED
         elif [ "$verb" = WG ]; then
             if [ "$phase" != wg ]; then
                 # A downgrade may carry edits made while DHCP owned the route.
@@ -1016,6 +1109,12 @@ while :; do
         fi
     fi
     if [ -n "${hp:-}" ] && ! kill -0 "$hp" 2>/dev/null; then fail "热点桥接进程意外结束"; fi
+    if [ "$phase" = online ] || [ "$phase" = rebind ]; then
+        pathTicks=$((pathTicks-1))
+        if [ "$pathTicks" -le 0 ] || [ -s offer ] || [ -e scope-request ] || [ -e lease-lost ]; then
+            verify_path
+        fi
+    fi
     if [ "$phase" != wg ]; then
         if [ -s error ]; then
             vx_failure "$(cat error)"

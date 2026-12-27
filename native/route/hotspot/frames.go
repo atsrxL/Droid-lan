@@ -25,6 +25,24 @@ type switchPort struct {
 
 var be = binary.BigEndian
 
+func (p *switchPort) arpRequest(c *client) []byte {
+	src, _ := net.ParseMAC(p.phone)
+	dst, _ := net.ParseMAC(c.MAC)
+	from, to := net.ParseIP(p.phoneIP).To4(), net.ParseIP(c.IP).To4()
+	if len(src) != 6 || len(dst) != 6 || dst[0]&1 != 0 || !from.IsPrivate() || !to.IsPrivate() ||
+		from.Equal(to) || !c.expiry.After(time.Now()) || p.clients[c.MAC] != c {
+		return nil
+	}
+	frame := make([]byte, 60)
+	copy(frame, dst)
+	copy(frame[6:], src)
+	copy(frame[12:], []byte{0x08, 0x06, 0, 1, 0x08, 0, 6, 4, 0, 1})
+	copy(frame[22:], src)
+	copy(frame[28:], from)
+	copy(frame[38:], to)
+	return frame
+}
+
 // Only attribute an address after seeing a matching client request and upstream
 // ACK. Counters are Ethernet bytes accepted by the opposite port, not radio stats.
 func (p *switchPort) stations(macs []string) {

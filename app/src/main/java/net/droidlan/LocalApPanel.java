@@ -4,6 +4,7 @@ import android.graphics.*;
 import android.net.wifi.SoftApConfiguration;
 import android.os.Build;
 import android.text.InputType;
+import android.text.TextUtils;
 import android.view.*;
 import android.widget.*;
 import com.google.zxing.*;
@@ -11,21 +12,20 @@ import com.google.zxing.common.BitMatrix;
 import com.google.zxing.qrcode.QRCodeWriter;
 import org.json.JSONObject;
 import java.util.Collections;
-import java.util.concurrent.Executor;
-import java.util.concurrent.Executors;
-import java.util.function.Consumer;
 import static net.droidlan.LocalApService.Config;
 
-/** Surge-styled dedicated Root hotspot card, creation sheet, and FLAG_SECURE QR dialog. */
+/** Surge-styled dedicated Root hotspot card, settings sheet, and FLAG_SECURE QR dialog. */
 final class LocalApPanel {
-    private static final Executor settingsIO=Executors.newSingleThreadExecutor();
     private final MainActivity a;
-    private final TextView state,detail,primary,share;
+    private final TextView state,detail,primary,share,configSummary;
     private final View shareGap;
     private final boolean wifi;
     private LocalApService.Session displayed;
     private Sheet credentials;
     private boolean localBridge;
+    private LocalApSettings savedSettings;
+    private boolean summaryLoaded,summaryUnreadable,wasLoading;
+    private int requestedRevision=-1,summarySerial;
     JSONObject inventory;
     boolean reading;
 
@@ -38,25 +38,79 @@ final class LocalApPanel {
         sec.addView(state);
         a.block(parent,sec);
 
-        LinearLayout box=a.panel();
+        LinearLayout box=a.groupCard();
+        LinearLayout top=a.column();
+        top.setPadding(a.dp(a.cardPad),a.dp(13),a.dp(a.cardPad),a.dp(12));
         LinearLayout head=a.row();
         a.add(head,a.iconBadge("wifi",a.ui.primary),28,28);a.gap(head,10);
         a.grow(head,a.text("专用热点",15,a.ui.ink,true));
-        a.block(box,head);a.gap(box,8);
+        a.block(top,head);a.gap(top,8);
         detail=a.text("",12,a.ui.sub,false);
-        detail.setLineSpacing(a.dp(2),1.08f);a.block(box,detail);a.gap(box,12);
+        detail.setLineSpacing(a.dp(2),1.08f);a.block(top,detail);
+        a.block(box,top);
 
+        a.line(box);
+        LinearLayout configRow=a.row();a.pad(configRow,14,11);
+        a.add(configRow,a.iconBadge("settings",a.ui.indigo),28,28);a.gap(configRow,11);
+        LinearLayout cfgText=a.column();
+        TextView cfgTitle=a.text("热点配置",14,a.ui.ink,true);
+        cfgTitle.setOnClickListener(x->configure());
+        a.block(cfgText,cfgTitle);a.gap(cfgText,2);
+        configSummary=a.text("正在读取热点配置…",12,a.ui.sub,false);
+        configSummary.setMaxLines(2);
+        configSummary.setEllipsize(TextUtils.TruncateAt.END);
+        configSummary.setLineSpacing(a.dp(1),1.05f);
+        a.block(cfgText,configSummary);
+        a.grow(configRow,cfgText);a.gap(configRow,6);
+        a.add(configRow,a.icon("right",a.ui.muted),12,12);
+        a.click(configRow,this::configure);
+        a.block(box,configRow);
+
+        a.line(box);
         LinearLayout actions=a.row();
+        actions.setPadding(a.dp(a.cardPad),a.dp(12),a.dp(a.cardPad),a.dp(13));
         primary=a.button("创建专用热点",a.ui.surface,a.ui.action,this::action);
         share=a.button("连接二维码",a.ui.action,a.ui.soft,this::share);
         shareGap=new Space(a);
         a.grow(actions,primary);a.add(actions,shareGap,8,8);a.grow(actions,share);
         a.block(box,actions);
         a.block(parent,box);
+        reloadSummary();
+    }
+    private void reloadSummary(){
+        int rev=LocalApSettings.revision();
+        int ticket=++summarySerial;
+        requestedRevision=rev;
+        LocalApSettings.loadAsync(a,result->{
+            if(a.isDestroyed()||ticket!=summarySerial)return;
+            summaryLoaded=true;
+            savedSettings=result.settings;
+            summaryUnreadable=result.unreadable;
+            renderSummary();
+        });
+    }
+    private void renderSummary(){
+        if(!summaryLoaded){
+            configSummary.setText("正在读取热点配置…");
+            configSummary.setTextColor(a.ui.sub);
+        }else if(summaryUnreadable){
+            configSummary.setText("无法解密上次配置 · 点此重新保存或忘记");
+            configSummary.setTextColor(a.ui.caution);
+        }else if(savedSettings==null){
+            configSummary.setText("尚未配置 · 首次创建自动生成（2.4 GHz · 自动桥接）");
+            configSummary.setTextColor(a.ui.sub);
+        }else{
+            configSummary.setText(savedSettings.config.name+"  ·  "+savedSettings.config.bandLabel()
+                    +"  ·  "+(savedSettings.autoBridge?"自动桥接":"仅本地"));
+            configSummary.setTextColor(a.ui.sub);
+        }
     }
     void refresh(boolean systemBridge,boolean localBridge,boolean bridgeReady,boolean ownerChanged){
         this.localBridge=localBridge;
         LocalApService.Session session=LocalApService.session();
+        boolean loading=LocalApService.loading();
+        if(wasLoading&&!loading||requestedRevision!=LocalApSettings.revision())reloadSummary();
+        wasLoading=loading;
         boolean pending=session!=null&&session.pending;
         boolean blocked=session!=null&&!session.errorFor(Profile.selected(a)).isEmpty();
         share.setEnabled(!pending&&!blocked&&(!localBridge||bridgeReady));
@@ -70,14 +124,15 @@ final class LocalApPanel {
         share.setVisibility(active?View.VISIBLE:View.GONE);
         shareGap.setVisibility(active?View.VISIBLE:View.GONE);
         boolean available=Build.VERSION.SDK_INT>=37&&wifi&&!systemBridge;
-        primary.setEnabled(session!=null||available);
+        primary.setEnabled(!loading&&(session!=null||available));
         primary.setAlpha(primary.isEnabled()?1f:.48f);
-        primary.setText(active?"停止专用热点":session!=null?"取消启动":"创建专用热点");
+        primary.setText(active?"停止专用热点":session!=null?"取消启动":loading?"正在读取配置…":"创建专用热点");
         primary.setBackground(a.bg(session==null?a.ui.primary:a.ui.negativeBg,10,0));
         primary.setTextColor(session==null?Color.WHITE:a.ui.negative);
-        state.setText(active?(pending?"检查中":"运行中"):session!=null?"启动中":"已关闭");
-        state.setTextColor(active?(pending?a.ui.caution:a.ui.positive):a.ui.sub);
-        state.setBackground(a.bg(active?(pending?a.ui.amber:a.ui.mint):a.ui.tint,6,0));
+        state.setText(active?(pending?"检查中":"运行中"):session!=null?"启动中":loading?"读取中":"已关闭");
+        state.setTextColor(active?(pending?a.ui.caution:a.ui.positive):loading?a.ui.action:a.ui.sub);
+        state.setBackground(a.bg(active?(pending?a.ui.amber:a.ui.mint):loading?a.ui.soft:a.ui.tint,6,0));
+        renderSummary();
         String note;
         if(session!=null){
             note=session.config.name+"  ·  "+session.config.bandLabel()+(active?"  ·  "+session.securityLabel():"")
@@ -89,17 +144,19 @@ final class LocalApPanel {
                 else if(ownerChanged)note+="\n正在等待重新连接，待隔离就绪后再扫码。";
                 else note+="\n桥接尚未就绪，暂勿连接终端。";
             }else if(active)note+="\n仅本地通信。需要桥接时请使用下方开关。";
-        }else if(Build.VERSION.SDK_INT<37)note="自定义名称和密码需要 Android 17 或更高版本。";
+        }else if(loading)note="正在读取本机热点配置，随后直接启动专用热点。";
+        else if(Build.VERSION.SDK_INT<37)note="自定义名称和密码需要 Android 17 或更高版本。";
         else if(!wifi)note="此设备没有可用的 Wi-Fi 功能。";
         else if(systemBridge)note="请先停用家庭桥接并完成待应用的重连。";
-        else note="连接手机隧道不会开启热点。通过 Root 启动专用热点时默认自动桥接，待就绪后再连接终端。";
-        boolean failed=session==null&&!LocalApService.failure.isEmpty();
+        else note="点「创建专用热点」将按上方配置直接启动，首次使用自动生成随机配置并默认自动桥接。";
+        boolean failed=session==null&&!loading&&!LocalApService.failure.isEmpty();
         detail.setText(failed?LocalApService.failure+"\n"+note:note);
         detail.setTextColor(failed||blocked?a.ui.caution:a.ui.sub);
     }
-    private void action(){
+    void action(){
+        if(LocalApService.loading())return;
         LocalApService.Session s=LocalApService.session();
-        if(s==null){configure();return;}
+        if(s==null){LocalApService.quickStart(a,false);return;}
         if(!s.active()){LocalApService.stop(a);return;}
         String message=localBridge
                 ?"终端会断开，手机隧道保持连接。"
@@ -120,24 +177,28 @@ final class LocalApPanel {
         a.block(sheet.body,field);return field;
     }
     void configure(){
-        Sheet s=a.sheet("创建专用热点");
+        Sheet s=a.sheet("热点配置");
         s.dialog.getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
         s.paragraph("正在读取本机配置…");
         s.show();
-        settingsIO.execute(()->{
-            try{
-                LocalApSettings stored=LocalApSettings.load(LocalApSettings.prefs(a));
-                a.runOnUiThread(()->form(s,stored,false));
-            }catch(Exception unavailable){
-                a.runOnUiThread(()->form(s,null,true));
+        int ticket=++summarySerial;
+        LocalApSettings.loadAsync(a,result->{
+            if(a.isDestroyed())return;
+            if(ticket==summarySerial){
+                summaryLoaded=true;
+                savedSettings=result.settings;
+                summaryUnreadable=result.unreadable;
+                requestedRevision=LocalApSettings.revision();
+                renderSummary();
             }
+            form(s,result.settings,result.unreadable);
         });
     }
     private void form(Sheet s,LocalApSettings stored,boolean unreadable){
         if(!s.dialog.isShowing()||a.isDestroyed())return;
         s.body.removeAllViews();
         Config initial=stored==null?Config.random():stored.config;
-        if(unreadable)s.note("info","无法解密上次配置，已临时生成新值。保存或启动后才会替换原记录。",a.ui.caution,a.ui.amber);
+        if(unreadable)s.note("info","无法解密上次配置，已临时生成新值。保存或忘记前不会覆盖原记录。",a.ui.caution,a.ui.amber);
         CheckBox bridge=new CheckBox(a);bridge.setText("启动后自动桥接");
         bridge.setChecked(stored==null||stored.autoBridge);bridge.setTextColor(a.ui.ink);a.block(s.body,bridge);
         TextView note=a.text("",12,a.ui.sub,false);a.block(s.body,note);
@@ -165,64 +226,56 @@ final class LocalApPanel {
         a.block(s.body,bands);
         TextView error=a.text("",12,a.ui.negative,false);
         LinearLayout actions=a.row(),notice=a.row();
-        a.grow(notice,a.text("启动时自动记住配置，仅在本机加密保存。",12,a.ui.sub,false));
+        a.grow(notice,a.text("仅在本机加密保存，点击「创建专用热点」时直接使用。",12,a.ui.sub,false));
         if(stored!=null||unreadable){
             TextView forget=a.button("忘记配置",a.ui.action,a.ui.soft,()->{
                 actions.setVisibility(View.GONE);notice.setVisibility(View.GONE);
-                settingsIO.execute(()->{
-                    try{
-                        LocalApSettings.forget(LocalApSettings.prefs(a));
-                        a.runOnUiThread(()->{
-                            if(!s.dialog.isShowing()||a.isDestroyed())return;
-                            s.dialog.dismiss();configure();
-                        });
-                    }catch(java.io.IOException failure){
-                        a.runOnUiThread(()->{
-                            if(!s.dialog.isShowing()||a.isDestroyed())return;
-                            actions.setVisibility(View.VISIBLE);notice.setVisibility(View.VISIBLE);
-                            error.setTextColor(a.ui.negative);error.setText("未能忘记配置，请重试。");
-                        });
+                LocalApSettings.forgetAsync(a,failure->{
+                    if(!s.dialog.isShowing()||a.isDestroyed())return;
+                    if(failure!=null){
+                        actions.setVisibility(View.VISIBLE);notice.setVisibility(View.VISIBLE);
+                        error.setTextColor(a.ui.negative);error.setText("未能忘记配置，请重试。");
+                        return;
                     }
+                    summarySerial++;
+                    summaryLoaded=true;savedSettings=null;summaryUnreadable=false;
+                    requestedRevision=LocalApSettings.revision();
+                    if(LocalApService.session()==null&&!LocalApService.loading())LocalApService.failure="";
+                    renderSummary();a.refresh();
+                    s.dialog.dismiss();configure();
                 });
             });
             notice.addView(forget);
         }
         a.block(s.body,notice);
         a.block(s.body,error);
-        Consumer<Boolean> submit=start->{
+        Runnable save=()->{
             Config chosen=new Config(name.getText().toString(),key.getText().toString(),
                     (int)bands.findViewById(bands.getCheckedRadioButtonId()).getTag());
             String reason=chosen.problem();
-            if(!reason.isEmpty()){error.setText(reason);return;}
+            if(!reason.isEmpty()){error.setTextColor(a.ui.negative);error.setText(reason);return;}
             LocalApSettings selected=new LocalApSettings(chosen,bridge.isChecked());
             actions.setVisibility(View.GONE);notice.setVisibility(View.GONE);
             error.setTextColor(a.ui.sub);error.setText("正在保存…");
-            settingsIO.execute(()->{
-                try{selected.save(LocalApSettings.prefs(a));}
-                catch(Exception failure){
-                    a.runOnUiThread(()->{
-                        if(!s.dialog.isShowing()||a.isDestroyed())return;
-                        if(start){
-                            s.dialog.dismiss();a.toast("未能加密保存，本次临时使用");
-                            LocalApService.request(a,chosen,selected.autoBridge);
-                        }else{
-                            error.setTextColor(a.ui.negative);error.setText("无法加密保存，请重试。");
-                            actions.setVisibility(View.VISIBLE);notice.setVisibility(View.VISIBLE);
-                        }
-                    });
+            selected.saveAsync(a,failure->{
+                if(!s.dialog.isShowing()||a.isDestroyed())return;
+                if(failure!=null){
+                    error.setTextColor(a.ui.negative);error.setText("无法加密保存，请重试。");
+                    actions.setVisibility(View.VISIBLE);notice.setVisibility(View.VISIBLE);
                     return;
                 }
-                a.runOnUiThread(()->{
-                    if(a.isDestroyed()||!s.dialog.isShowing())return;
-                    s.dialog.dismiss();
-                    if(start)LocalApService.request(a,chosen,selected.autoBridge);
-                    else a.toast("专用热点配置已保存");
-                });
+                summarySerial++;
+                summaryLoaded=true;savedSettings=selected;summaryUnreadable=false;
+                requestedRevision=LocalApSettings.revision();
+                if(LocalApService.session()==null&&!LocalApService.loading())LocalApService.failure="";
+                s.dialog.dismiss();
+                renderSummary();a.refresh();
+                a.toast("专用热点配置已保存");
             });
         };
-        a.grow(actions,a.button("仅保存",a.ui.action,a.ui.soft,()->submit.accept(false)));
+        a.grow(actions,a.button("取消",a.ui.action,a.ui.soft,s.dialog::dismiss));
         a.gap(actions,8);
-        a.grow(actions,a.button("启动专用热点",a.ui.surface,a.ui.action,()->submit.accept(true)));
+        a.grow(actions,a.button("保存配置",a.ui.surface,a.ui.action,save));
         a.gap(s.body,8);a.block(s.body,actions);
         s.dialog.setOnDismissListener(d->{key.setText("");s.body.removeAllViews();});
     }

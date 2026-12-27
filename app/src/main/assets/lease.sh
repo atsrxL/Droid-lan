@@ -79,4 +79,8 @@ $3=="inet" && $2!="dltap0" && overlap($4) {exit 3}
         *) fail "DHCP 地址或掩码无效";;
     esac
 }
+case "${lease:-}" in
+    ''|*[!0-9]*) rm -f lease-seconds ;;
+    *) echo "$lease" > lease-seconds.tmp && mv lease-seconds.tmp lease-seconds ;;
+esac
 mv offer.tmp offer || fail "无法提交 DHCP 租约"

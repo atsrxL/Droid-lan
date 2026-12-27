@@ -117,8 +117,17 @@ final class HotspotPanel {
         if("expired".equals(s))return "热点已变更 · 需要重连";
         if("isolated".equals(s))return "已停止桥接";
         if("paused".equals(s))return "已暂停转发";
-        if("ready".equals(s))return "等待终端申请地址 · "+r.optString("Detail");
+        if("ready".equals(s))return (r.optBoolean("Verifying")?"等待终端响应验证 · ":"等待终端申请地址 · ")+r.optString("Detail");
         return "等待热点";
+    }
+    static String event(String report){
+        try{
+            JSONObject data=new JSONObject(report);
+            String state=data.optString("State");
+            if("blocked".equals(state)||"expired".equals(state)||"isolated".equals(state))
+                return title(data)+" · "+data.optString("Detail");
+            return title(data);
+        }catch(JSONException ignored){return "状态未知";}
     }
     static boolean ready(String report){
         try{
@@ -155,7 +164,7 @@ final class HotspotPanel {
         boolean pending=!address.isEmpty()&&(bridging()!=wanted||staleOwner&&dedicated);
         apply.setText(retry?"重试桥接":"应用并重连");
         apply.setVisibility((retry||pending)&&!probing&&!restarting?View.VISIBLE:View.GONE);
-        release.setVisibility(busy&&phase.startsWith("热点已隔离")?View.VISIBLE:View.GONE);
+        release.setVisibility(sharedIsolated?View.VISIBLE:View.GONE);
         String label;
         if(staleOwner){
             label=dedicated?"热点已变更 · 需要重连":"专用桥接已停止 · 手机隧道保持连接";

@@ -128,6 +128,7 @@ type linkPort struct {
 	counts          dropCounts
 	ingressFloor    dropCounts
 	verifiedIngress bool
+	probesLeft      int
 }
 
 func (l *linkPort) isolate() {
@@ -136,6 +137,8 @@ func (l *linkPort) isolate() {
 }
 
 func (l *linkPort) closeSockets() {
+	l.verifiedIngress = false
+	l.probesLeft = 0
 	if l.tap >= 0 {
 		unix.Close(l.tap)
 		l.tap = -1
@@ -175,6 +178,13 @@ func (l *linkPort) attach() error {
 	if l.binding != nil {
 		if err := l.binding.check(radio{index: l.Index, name: l.Name}); err != nil {
 			return err
+		}
+		// probe establishes a new counter baseline. Check continuity against
+		// the old one first, before reusing any station lease.
+		if len(l.clients) != 0 {
+			if err := l.checkActive(); err != nil {
+				return err
+			}
 		}
 	}
 	if err := l.probe(&l.counts); err != nil {
@@ -237,6 +247,21 @@ func (l *linkPort) attach() error {
 		return err
 	}
 	return l.checkActive()
+}
+
+// Solicit fresh ingress evidence from idle stations after a verified reopen.
+// Send only our own ARP requests, never a buffered LAN frame. Replies still
+// have to pass admit and advance the pinned TC ingress drop counter in relay.
+func (l *linkPort) solicitIngress() {
+	if l.binding == nil || l.verifiedIngress || l.probesLeft == 0 {
+		return
+	}
+	l.probesLeft--
+	for _, c := range l.clients {
+		if frame := l.arpRequest(c); frame != nil {
+			_ = unix.Sendto(l.ap, frame, 0, &unix.SockaddrLinklayer{Ifindex: l.Index, Protocol: nl.Swap16(unix.ETH_P_ARP)})
+		}
+	}
 }
 
 func (l *linkPort) relay(deadline time.Time, stop <-chan os.Signal) error {
@@ -363,16 +388,20 @@ func exists(file string) bool { _, e := os.Stat(file); return e == nil }
 type report struct {
 	State, Detail string
 	Clients       []*client
-	Guard         int `json:",omitempty"`
+	Guard         int  `json:",omitempty"`
+	Verifying     bool `json:",omitempty"`
 }
 
 func (l *linkPort) publish(state, detail string) {
 	msg := report{State: state, Detail: detail}
 	if state == "ready" || state == "active" {
 		msg.Guard = l.Token
-	}
-	for _, c := range l.clients {
-		msg.Clients = append(msg.Clients, c)
+		for _, c := range l.clients {
+			msg.Clients = append(msg.Clients, c)
+			if state == "ready" && c.IP != "" {
+				msg.Verifying = true
+			}
+		}
 	}
 	sort.Slice(msg.Clients, func(i, j int) bool { return msg.Clients[i].MAC < msg.Clients[j].MAC })
 	raw, _ := json.Marshal(msg)
@@ -502,6 +531,20 @@ func superviseBound(phone net.HardwareAddr, mtu int, scan discover, binding *loc
 	var until, resumeAt, nextCheck time.Time
 	var home string
 	paused, needPair := false, false
+	// Only a short lapse in survey evidence can retain leases. A failed
+	// guard check, replacement radio or shared AP always loses its records.
+	var retainUntil time.Time
+	suspend := func() {
+		port.closeSockets()
+		if binding == nil || port.Token == 0 || port.checkActive() != nil {
+			port.clients = nil
+			return
+		}
+		if retainUntil.IsZero() {
+			retainUntil = time.Now().Add(time.Minute).Round(0)
+		}
+		resumeAt, needPair = time.Now(), true
+	}
 	for parent == os.Getppid() {
 		if locked || !exists("hotspot-on") {
 			if !locked && binding != nil && exists("hotspot-hold") {
@@ -555,6 +598,9 @@ func superviseBound(phone net.HardwareAddr, mtu int, scan discover, binding *loc
 				}
 				if s.err == nil && port.Index != 0 {
 					_, s.err = checkPort(s.radio, port.Token)
+					if s.err != nil {
+						port.isolate()
+					}
 				}
 			} else if port.Index != 0 {
 				changed := s.index != port.Index || s.name != port.Name
@@ -571,7 +617,7 @@ func superviseBound(phone net.HardwareAddr, mtu int, scan discover, binding *loc
 				}
 			}
 			if s.err != nil {
-				port.isolate()
+				suspend()
 				state := "blocked"
 				if errors.Is(s.err, noAP) {
 					state = "waiting"
@@ -594,7 +640,7 @@ func superviseBound(phone net.HardwareAddr, mtu int, scan discover, binding *loc
 				port.isolate()
 				continue
 			}
-			if home != fields[1] {
+			if home != fields[1] || !retainUntil.IsZero() && time.Now().After(retainUntil) {
 				port.clients = nil
 			}
 			home = fields[1]
@@ -624,16 +670,22 @@ func superviseBound(phone net.HardwareAddr, mtu int, scan discover, binding *loc
 				}
 			}
 			if !resumeAt.IsZero() {
+				_, network, err := net.ParseCIDR(home)
 				for _, c := range port.clients {
 					c.requested = false
 					// Also count time spent asleep against the upstream TTL.
-					if !c.expiry.Round(0).After(time.Now()) {
+					if !c.expiry.Round(0).After(time.Now()) || err != nil || !network.Contains(net.ParseIP(c.IP)) {
 						c.IP = ""
 					}
 				}
+				port.probesLeft = 3
+				retainUntil = time.Time{}
 				resumeAt = time.Time{}
 			}
 			port.stations(s.stations)
+			if exists("hotspot-on") {
+				port.solicitIngress()
+			}
 			if !port.verifiedIngress || len(port.clients) == 0 {
 				port.publish("ready", port.Name)
 			} else {
@@ -645,7 +697,7 @@ func superviseBound(phone net.HardwareAddr, mtu int, scan discover, binding *loc
 				continue
 			}
 			if time.Now().After(until) {
-				port.isolate()
+				suspend()
 				port.publish("isolated", "热点状态确认超时，已隔离")
 				continue
 			}
