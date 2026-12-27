@@ -58,7 +58,8 @@ public abstract class LanTile extends TileService {
             if(session==null&&!LocalApService.supported(context))return new State(Action.DISABLED,"需要 Android 17 蜂窝设备");
             if(session!=null&&usesOwner(LocalApService.ownerId())){
                 String detail=address.isEmpty()?phase:HotspotPanel.ready(hotspotReport)?address:HotspotPanel.summary();
-                return new State(Action.STOP_ALL,detail);
+                // Release just the radio reservation, as on the hotspot page.
+                return new State(Action.STOP_AP,detail);
             }
             if(session!=null&&(session.pending||!session.active()))return new State(Action.STOP_AP,"正在启动热点");
             if(session!=null&&session.fromTile&&!session.bridgeError.isEmpty())

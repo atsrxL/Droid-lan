@@ -155,15 +155,39 @@ public final class LiveSettingsTest {
         assertEquals(LanTile.Action.UPGRADE,LanTile.state(a,false).action);
         LanTile.toggle(a,false);deliver(VX_START);waitFor(this::connected);
     }
-    @Test public void combinedTileBridgesRunningApAndStopsBoth()throws Exception{
+    @Test public void combinedTileStopsOnlyRadioAndKeepsPhoneLease()throws Exception{
         prepare(22);rootAp(false);
         assertEquals(2,SystemLink.flags());assertEquals(LanTile.Action.BRIDGE,LanTile.state(a,true).action);
         LanTile.toggle(a,true);
         waitFor(()->shadowOf(a.getApplication()).peekNextStartedService()!=null);
         deliver(START);waitFor(()->connected()&&HotspotPanel.ready(hotspotReport));
-        assertEquals(3,SystemLink.flags());assertEquals(LanTile.Action.STOP_ALL,LanTile.state(a,true).action);
-        LanTile.toggle(a,true);deliver(STOP);waitFor(()->!busy);
-        assertNull(LocalApService.session());assertEquals(0,SystemLink.flags());
+        assertEquals(3,SystemLink.flags());assertEquals(LanTile.Action.STOP_AP,LanTile.state(a,true).action);
+        LeaseInfo before=lease;
+        long started=since;
+        LanTile.toggle(a,true);
+        shadowOf(Looper.getMainLooper()).idle();
+        assertNull(LocalApService.session());assertFalse(bridging());
+        assertNull(shadowOf(a.getApplication()).peekNextStartedService());
+        assertTrue(busy&&connected());assertSame(before,lease);
+        assertEquals(before.address,address);assertEquals(started,since);
+        assertEquals(1,SystemLink.flags());assertEquals(1,logs().split("fixture ",-1).length-1);
+        assertEquals(LanTile.Action.STOP_ALL,LanTile.state(a,false).action);
+        LanTile.toggle(a,false);deliver(STOP);waitFor(()->!busy);
+        assertEquals(0,SystemLink.flags());
+    }
+    @Test public void combinedTileStopDuringDhcpRetryLetsPhoneRenew()throws Exception{
+        hold("ap-loss");hold("ap-lease");
+        connectDedicated(22);
+        long started=since;
+        release("ap-loss");waitFor(()->phase.contains("重新申请地址"));
+        assertEquals(LanTile.Action.STOP_AP,LanTile.state(a,true).action);
+        LanTile.toggle(a,true);
+        assertNull(LocalApService.session());assertTrue(busy&&wgReady);
+        assertNull(shadowOf(a.getApplication()).peekNextStartedService());
+        release("ap-lease");waitFor(this::connected);
+        assertEquals("192.168.123.211/24",address);
+        assertFalse(bridging());assertEquals(started,since);assertEquals(1,SystemLink.flags());
+        assertNull(lossNotice());
     }
     @Test public void quickStartSupportsCancellationAndOneTimeBridgeOverride()throws Exception{
         prepare(22);
@@ -465,6 +489,25 @@ public final class LiveSettingsTest {
         assertTrue(meter.sample(6000,1004,2000000003L));
         assertEquals("↓ 下载 1.0 KB/s    ↑ 上传 2.0 GB/s",meter.text());
     }
+    @Test public void arrowsUseEachFreshDeltaEvenAtConstantSpeed(){
+        TunnelRate meter=new TunnelRate();
+        meter.sample(0,100,200);
+        assertEquals(0,meter.activity());
+        meter.sample(1000,150,200);
+        assertEquals(R.drawable.tunnel_down,TunnelRate.icon(meter.activity()));
+        assertFalse(meter.sample(1200,155,200));
+        assertEquals(0,meter.activity());
+        assertFalse(meter.sample(2000,200,200));
+        assertEquals(TunnelRate.DOWN,meter.activity());
+        meter.sample(3000,200,250);
+        assertEquals(R.drawable.tunnel_up,TunnelRate.icon(meter.activity()));
+        meter.sample(4000,255,300);
+        assertEquals(R.drawable.tunnel_connected,TunnelRate.icon(meter.activity()));
+        meter.sample(5000,255,300);
+        assertEquals(R.drawable.tunnel_idle,TunnelRate.icon(meter.activity()));
+        meter.sample(6000,1,1);
+        assertEquals(0,meter.activity());
+    }
     private Notification tunnelNotification(){
         return shadowOf(a.getSystemService(NotificationManager.class)).getNotification(81);
     }
@@ -473,7 +516,7 @@ public final class LiveSettingsTest {
         start(87);waitFor(()->rx==111&&logs().contains("first sample"));
         shadowOf(Looper.getMainLooper()).idle();
         Notification n=tunnelNotification();
-        assertEquals(R.drawable.tunnel_connected,n.getSmallIcon().getResId());
+        assertEquals(R.drawable.tunnel_idle,n.getSmallIcon().getResId());
         assertEquals("tunnel",n.getChannelId());
         assertTrue((n.flags&Notification.FLAG_ONGOING_EVENT)!=0);
         assertTrue((n.flags&Notification.FLAG_ONLY_ALERT_ONCE)!=0);
@@ -484,16 +527,52 @@ public final class LiveSettingsTest {
         release("stats");
         waitFor(()->rx==112&&tunnelNotification().extras.getString(Notification.EXTRA_TEXT).contains("MB/s"));
         n=tunnelNotification();
+        assertEquals(R.drawable.tunnel_connected,n.getSmallIcon().getResId());
         assertEquals("↓ 下载 2.0 MB/s    ↑ 上传 250 KB/s",n.extras.getString(Notification.EXTRA_TEXT));
         assertEquals(223,tx);
         assertFalse(logs().contains("MB/s"));
         shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(1));
+        assertEquals(R.drawable.tunnel_idle,tunnelNotification().getSmallIcon().getResId());
         release("idle");
         waitFor(()->tunnelNotification().extras.getString(Notification.EXTRA_TEXT).equals("↓ 下载 0 B/s    ↑ 上传 0 B/s"));
         call(STOP);waitFor(()->!busy);
         assertNull(tunnelNotification());
         ui.restart().start().resume();
         call(START);waitFor(()->rx==111&&tunnelNotification().extras.getString(Notification.EXTRA_TEXT).contains("测量"));
+    }
+    private boolean sawFrame(String frame){
+        try{return Files.readString(fixture("icons")).endsWith(frame+"\n");}
+        catch(java.io.IOException e){return false;}
+    }
+    @Test public void trafficPulsesRootAndNotificationWithoutRevivingStoppedTunnel()throws Exception{
+        signal("icons","");hold("down");hold("up");hold("screen");hold("both");
+        start(86);waitFor(()->rx==111&&sawFrame("1"));
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(1));
+        release("down");waitFor(()->sawFrame("5"));
+        assertEquals(R.drawable.tunnel_down,tunnelNotification().getSmallIcon().getResId());
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(410));
+        waitFor(()->sawFrame("1"));
+        assertEquals(R.drawable.tunnel_idle,tunnelNotification().getSmallIcon().getResId());
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(590));
+        release("up");waitFor(()->sawFrame("9"));
+        assertEquals(R.drawable.tunnel_up,tunnelNotification().getSmallIcon().getResId());
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(1));
+        waitFor(()->sawFrame("1"));
+        android.os.PowerManager power=a.getSystemService(android.os.PowerManager.class);
+        shadowOf(power).setIsInteractive(false);
+        String beforeScreen=Files.readString(fixture("icons"));
+        // Elapsed time includes work queued on the Android test clock.
+        release("screen");waitFor(()->rx==114&&rxRate>0&&rxRate==txRate&&
+                tunnelNotification().extras.getString(Notification.EXTRA_TEXT).contains(TunnelRate.formatBps(rxRate)));
+        assertEquals(R.drawable.tunnel_idle,tunnelNotification().getSmallIcon().getResId());
+        assertEquals(beforeScreen,Files.readString(fixture("icons")));
+        shadowOf(power).setIsInteractive(true);
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(1));
+        release("both");waitFor(()->sawFrame("13"));
+        assertEquals(R.drawable.tunnel_connected,tunnelNotification().getSmallIcon().getResId());
+        call(STOP);waitFor(()->!busy);
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(1));
+        assertNull(tunnelNotification());assertEquals(0,SystemLink.flags());
     }
     @Test public void hiddenNotificationsLinkToAppSettings()throws Exception{
         start(22);

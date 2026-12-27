@@ -15,6 +15,8 @@ final class SystemLink {
     private static boolean enabled;
     private static volatile int desired;
     private static Pipe icons;
+    private static int traffic;
+    private static boolean iconUnavailable;
 
     static void settings(MainActivity a,LinearLayout body){
         a.sectionHeader(body,"系统联动",null,null);
@@ -30,11 +32,11 @@ final class SystemLink {
             Profile.index(a).edit().putBoolean(ICONS,on).apply();attach(a);
         });
         a.groupedRow(card,true,"pulse",a.ui.teal,"状态栏连接图标",
-                "通过 Root 分别显示本机 DHCP 和专用热点。部分系统只显示通知图标。",show,show::toggle);
+                "房屋内的箭头随下载和上传闪动，天线表示专用热点。部分系统只显示通知图标。",show,show::toggle);
         a.groupedRow(card,true,"vx",a.ui.primary,"添加「本机 DHCP」磁贴",
                 "在快捷设置中开关本机完整隧道",null,()->LanTile.add(a,false));
         if(LocalApService.supported(a))a.groupedRow(card,true,"hotspot",a.ui.orange,"添加「热点 + 本机 DHCP」磁贴",
-                "同时开关专用热点和本机完整隧道",null,()->LanTile.add(a,true));
+                "开启时连接本机并桥接热点，关闭时仅停止热点，保留本机 DHCP",null,()->LanTile.add(a,true));
         a.block(body,card);
     }
 
@@ -48,14 +50,22 @@ final class SystemLink {
         return (TunnelService.wgReady&&!TunnelService.address.isEmpty()&&!TunnelService.sharedIsolated?1:0)
                 |(s!=null&&s.active()?2:0);
     }
+    static void traffic(int directions){
+        traffic=directions;
+        refreshIcons();
+    }
     static void refreshIcons(){
-        int mask=enabled&&apk!=null?flags():0;
+        int state=enabled&&apk!=null?flags():0;
+        if((state&1)==0)traffic=0;
+        final int mask=state|(traffic<<2);
         if(desired==mask)return;
         desired=mask;
         String source=apk;
         iconWorker.execute(()->{
             if(desired!=mask)return;
-            if(mask==0){closeIcons();return;}
+            if(mask==0){closeIcons();iconUnavailable=false;return;}
+            // An unsupported ROM must not trigger a new su command on every pulse.
+            if(iconUnavailable)return;
             try{
                 if(icons==null||!icons.process.isAlive()){
                     closeIcons();
@@ -65,7 +75,10 @@ final class SystemLink {
                 if(!"OK".equals(icons.read(5000,()->desired==0)))throw new IOException();
             }catch(Exception unavailable){
                 closeIcons();
-                if(desired!=0)TunnelService.log("系统状态栏图标不可用，请查看前台通知");
+                if(desired!=0){
+                    iconUnavailable=true;
+                    TunnelService.log("系统状态栏图标不可用，请查看前台通知");
+                }
             }
         });
     }

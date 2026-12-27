@@ -37,15 +37,19 @@ public final class RootSystem {
         Method add=type.getMethod("setIcon",String.class,String.class,int.class,int.class,String.class);
         Method remove=type.getMethod("removeIcon",String.class);
         String[] slots={"net.droidlan.lease","net.droidlan.ap"};
-        int[] ids={R.drawable.tunnel_connected,R.drawable.ap_connected};
+        int[] shown={-1,-1};
         String[] labels={"Droid LAN 本机 DHCP 已连接","Droid LAN 专用热点已开启"};
         try{
             String line;
-            while((line=input.readLine())!=null&&line.matches("[1-3]")){
+            while((line=input.readLine())!=null&&line.matches("[0-9]{1,2}")){
                 int flags=Integer.parseInt(line);
+                if(flags==0||flags>15||flags>3&&(flags&1)==0)break;
                 for(int i=0;i<slots.length;i++){
-                    if((flags&(1<<i))!=0)add.invoke(bar,slots[i],"net.droidlan",ids[i],0,labels[i]);
+                    int id=(flags&(1<<i))==0?0:i==0?TunnelRate.icon(flags>>2):R.drawable.ap_connected;
+                    if(shown[i]==id)continue;
+                    if(id!=0)add.invoke(bar,slots[i],"net.droidlan",id,0,labels[i]);
                     else remove.invoke(bar,slots[i]);
+                    shown[i]=id;
                 }
                 reply.println("OK");
             }

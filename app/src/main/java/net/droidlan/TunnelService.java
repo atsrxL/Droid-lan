@@ -130,7 +130,7 @@ public final class TunnelService extends Service {
     }
     static synchronized void clear(){ history.clear(); update(); }
     @Override public IBinder onBind(Intent intent){return null;}
-    private Notification notification(String msg,String rates){
+    private Notification notification(String msg,String rates,int directions){
         PendingIntent open=PendingIntent.getActivity(this,0,new Intent(this,MainActivity.class)
                 .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),PendingIntent.FLAG_IMMUTABLE);
         PendingIntent stop=PendingIntent.getService(this,1,new Intent(this,TunnelService.class)
@@ -143,7 +143,7 @@ public final class TunnelService extends Service {
                         sharedIsolated?open:stop).build());
         if(rates==null)return builder.setSmallIcon(R.drawable.notify)
                 .setContentTitle("Droid LAN").setContentText(msg).build();
-        return builder.setSmallIcon(R.drawable.tunnel_connected)
+        return builder.setSmallIcon(TunnelRate.icon(directions))
                 .setContentTitle("Droid LAN · 隧道已连接").setContentText(rates)
                 .setStyle(new Notification.BigTextStyle().bigText(rates+"\n隧道地址  "+address)).build();
     }
@@ -152,13 +152,35 @@ public final class TunnelService extends Service {
     }
     private void announce(String msg){
         phase=msg; log(msg);
-        getSystemService(NotificationManager.class).notify(ID,notification(msg,null));
+        getSystemService(NotificationManager.class).notify(ID,notification(msg,null,0));
     }
-    private void showSpeed(Process session,TunnelRate meter){
+    private Runnable endPulse;
+    private void clearPulse(){
+        if(endPulse!=null){
+            main.removeCallbacks(endPulse);
+            endPulse=null;
+            SystemLink.traffic(0);
+        }
+    }
+    private void showSpeed(Process session,TunnelRate meter,int activity,boolean changed){
         String rates=meter.text(),status=phase;
         main.post(()->{
             if(child!=session||cancelled||address.isEmpty()||!phase.equals(status))return;
-            getSystemService(NotificationManager.class).notify(ID,notification(status,rates));
+            int directions=activity!=0&&getSystemService(PowerManager.class).isInteractive()?activity:0;
+            if(!changed&&directions==0&&endPulse==null)return;
+            if(endPulse!=null)main.removeCallbacks(endPulse);
+            endPulse=null;
+            SystemLink.traffic(directions);
+            NotificationManager manager=getSystemService(NotificationManager.class);
+            manager.notify(ID,notification(status,rates,directions));
+            if(directions==0)return;
+            endPulse=()->{
+                endPulse=null;
+                SystemLink.traffic(0);
+                if(child==session&&!cancelled&&!address.isEmpty()&&phase.equals(status))
+                    manager.notify(ID,notification(status,rates,0));
+            };
+            main.postDelayed(endPulse,400);
         });
     }
     static String connectionProblem(Context context,Profile target){
@@ -215,7 +237,7 @@ public final class TunnelService extends Service {
     private void foreground(String status){
         NotificationManager manager=getSystemService(NotificationManager.class);
         manager.createNotificationChannel(new NotificationChannel(CHANNEL,"隧道状态",NotificationManager.IMPORTANCE_LOW));
-        startForeground(ID,notification(status,null));
+        startForeground(ID,notification(status,null,0));
     }
     private void endTakeover(){
         if(takeover!=null&&takeover==LocalApService.session()&&takeover.pending)
@@ -369,6 +391,7 @@ public final class TunnelService extends Service {
     private void clearLayers(){
         main.removeCallbacks(layerTimeout);
         wgReady=changingLayer=false;
+        clearPulse();
     }
     private void changeLayer(boolean connect){
         Process session=child;
@@ -800,7 +823,7 @@ public final class TunnelService extends Service {
                         if(!renew)since=SystemClock.elapsedRealtime();
                         phase="已连接 · "+address;
                         log(phase);
-                        showSpeed(p,meter);
+                        showSpeed(p,meter,0,true);
                         if(renew){
                             if(reacquiring){
                                 reacquiring=false;
@@ -826,12 +849,9 @@ public final class TunnelService extends Service {
                         rx=Long.parseLong(s[1]);tx=Long.parseLong(s[2]);last=Long.parseLong(s[3]);update();
                         long received=s.length==6?Long.parseLong(s[4]):rx;
                         long sent=s.length==6?Long.parseLong(s[5]):tx;
-                        if(meter.sample(SystemClock.elapsedRealtime(),received,sent)){
-                            recordRate(meter.rxBps(),meter.txBps(),meter.measured());
-                            showSpeed(p,meter);
-                        }else if(meter.measured()){
-                            recordRate(meter.rxBps(),meter.txBps(),true);
-                        }
+                        boolean changed=meter.sample(SystemClock.elapsedRealtime(),received,sent);
+                        if(changed||meter.measured())recordRate(meter.rxBps(),meter.txBps(),meter.measured());
+                        if(changed||meter.activity()!=0)showSpeed(p,meter,meter.activity(),changed);
                     }
                 }
             }

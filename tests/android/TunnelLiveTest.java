@@ -155,7 +155,7 @@ public class TunnelLiveTest {
             assertTrue(lease.startsWith("192.168.125."));
             NotificationManager notifications=a.getSystemService(NotificationManager.class);
             until(()->rx>0&&tx>0&&shadowOf(notifications).getNotification(81)!=null);
-            assertEquals(R.drawable.tunnel_connected,shadowOf(notifications).getNotification(81).getSmallIcon().getResId());
+            assertEquals(R.drawable.tunnel_idle,shadowOf(notifications).getNotification(81).getSmallIcon().getResId());
             // The network runs in real time while the Android test clock is paused.
             Process ping=new ProcessBuilder("busybox","ping","-I","dltap0","-c","1","-W","2","-s","1000","192.168.125.1").start();
             assertEquals(0,ping.waitFor());
@@ -164,6 +164,9 @@ public class TunnelLiveTest {
                 String rates=shadowOf(notifications).getNotification(81).extras.getString(Notification.EXTRA_TEXT);
                 return rates.matches("↓ 下载 [1-9].*B/s +↑ 上传 [1-9].*B/s");
             });
+            assertEquals(R.drawable.tunnel_connected,shadowOf(notifications).getNotification(81).getSmallIcon().getResId());
+            shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(450));
+            assertEquals(R.drawable.tunnel_idle,shadowOf(notifications).getNotification(81).getSmallIcon().getResId());
             assertEquals("198.18.0.2",TunnelService.lease.dns);
             assertEquals("255.255.255.0",TunnelService.lease.mask);
             assertEquals("192.168.125.1",TunnelService.lease.gateway);
