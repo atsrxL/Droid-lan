@@ -1,0 +1,103 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Droid LAN · 专用热点 · 逆时针双箭头</title>
+<style>
+:root {--ink:#16232e;--muted:#63727d;--dark:#14202d;--accent:#5ce4ce;--paper:#f4f7f9;--small:20px}
+*{box-sizing:border-box}
+body{margin:0;background:var(--paper);color:var(--ink);font:15px -apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif}
+main{max-width:760px;margin:auto}
+svg{display:block;width:1em;height:1em;overflow:visible;flex:none}
+.defs{width:0;height:0;position:absolute}
+header{display:flex;align-items:center;justify-content:space-between;color:#fff;padding:0 40px;height:72px}
+h1,h2,p{margin:0}
+h1{font-size:20px;letter-spacing:.2px;font-weight:600}
+.brand{font-size:13px;letter-spacing:1.5px;font-weight:600;color:var(--accent)}
+.hero{color:white;background:var(--dark)}
+.pair{display:grid;grid-template-columns:1fr 1fr;position:relative;padding:21px 32px 34px}
+.pair:after{content:"";position:absolute;left:50%;top:32px;height:165px;width:1px;background:#30414f}
+figure{margin:0;display:grid;justify-items:center;gap:13px}
+figure svg{font-size:168px}
+figure{position:relative}
+figure:after{content:"";position:absolute;top:148.05px;width:164px;border-top:1px dashed #90a7b866;pointer-events:none}
+@media(max-width:540px){figure:after{top:25.55625vw;width:29vw}}
+figcaption{font-size:16px;font-weight:500;letter-spacing:.6px;color:#c4ced7}
+figure:last-child figcaption{color:var(--accent)}
+.options{display:flex;align-items:center;justify-content:center;gap:10px;padding:27px 0}
+button{font:inherit;cursor:pointer;color:#374751;border:1px solid #dce3e8;border-radius:12px;background:#fff;display:flex;align-items:center;justify-content:center;gap:12px;height:56px;width:176px;font-weight:500}
+button svg{font-size:29px}
+button[aria-pressed=true]{color:#006d60;background:#def7f1;border-color:#42ae9c}
+button:focus-visible{outline:3px solid #12b8a5;outline-offset:2px}
+button:hover{border-color:#42ae9c}
+.samples{margin:0 40px;padding-top:23px;border-top:1px solid #dce3e8}
+.heading,.bar,.tray,.sizes,.sample{display:flex;align-items:center}
+.heading{justify-content:space-between;padding-bottom:16px}
+h2{font-size:16px;font-weight:600}
+.sizes{color:var(--muted);font-size:12px;gap:19px;font-variant-numeric:tabular-nums}
+.sample{gap:7px}
+.sample svg{color:var(--ink)}
+.bar{justify-content:space-between;border-radius:12px;background:#fff;height:56px;padding:0 24px;margin-bottom:14px;color:#14191f;box-shadow:inset 0 0 0 1px #e3e8ec}
+.bar.night{background:#131a22;color:white;box-shadow:none}
+time{font-size:17px;font-weight:600;letter-spacing:.2px}
+.tray{gap:5px;font-size:var(--small)}
+.tray .cell{margin-left:3px;font-size:17px}
+.tray .battery{width:28px;height:15px;margin-left:1px}
+@media(max-width:540px){header{padding:0 18px}h1{font-size:17px}.brand{font-size:11px}.pair{padding-inline:6px}.pair:after{height:28vw}figure svg{font-size:29vw}button{font-size:13px;gap:6px;width:30%}button svg{font-size:24px}.options{gap:6px}.samples{margin-inline:16px}.sizes{gap:10px}.heading h2{font-size:14px}.bar{padding:0 17px}}
+</style>
+<link rel="stylesheet" href="tweaks.css">
+</head>
+<body>
+<svg class="defs" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
+<defs>
+<g id="house" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linejoin="round" stroke-linecap="round"><path d="M2 20V10L12 2.5 22 10V20"/></g>
+<symbol id="tunnel" viewBox="0 0 24 24">
+<use href="#house"/><path d="M8.5 10V20L5.5 17M8.5 20L11.5 17M15.5 20V10L12.5 13M15.5 10L18.5 13" stroke="currentColor" stroke-width="2.3" stroke-linejoin="round" stroke-linecap="round" fill="none"/>
+</symbol>
+<g id="waves">
+<path d="M7.5 10.25A6.6 6.6 0 0 0 7.5 19.91M16.5 10.25A6.6 6.6 0 0 1 16.5 19.91M9.56 12.47A3.57 3.57 0 0 0 9.56 17.69M14.44 12.47A3.57 3.57 0 0 1 14.44 17.69" fill="none" stroke="currentColor" stroke-linecap="round" stroke-width="1.78"/>
+<circle cx="12" cy="15.08" r="1.44" fill="currentColor"/>
+</g>
+<path id="tip" d="M17 9.36L13.68 7.85L14.52 10.53L15.77 10.02Z" fill="currentColor" stroke="currentColor" stroke-linejoin="round" stroke-width="0.65"/>
+<use id="lower-tip" href="#tip" transform="rotate(180 12 15.08)"/>
+<g id="ccw"><use href="#waves"/><use href="#tip"/><use href="#lower-tip"/></g>
+<symbol id="previous" viewBox="0 0 24 24"><use href="#house"/><use href="#ccw"/></symbol>
+<symbol id="both" viewBox="0 0 24 24"><use href="#house"/><use href="#ccw" transform="translate(12 14.58) rotate(16.5) scale(.9) translate(-12 -15.08)"/></symbol>
+<symbol id="left" viewBox="0 0 24 24"><use href="#house"/><g transform="translate(12 14.58) rotate(16.5) scale(.9) translate(-12 -15.08)"><use href="#waves"/><use href="#lower-tip"/></g></symbol>
+<symbol id="right" viewBox="0 0 24 24"><use href="#house"/><g transform="translate(12 14.58) rotate(16.5) scale(.9) translate(-12 -15.08)"><use href="#waves"/><use href="#tip"/></g></symbol>
+<symbol id="cell" viewBox="0 0 18 18"><path d="M1 16 16 1V16Z" fill="currentColor" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/></symbol>
+<symbol id="battery" viewBox="0 0 28 15"><rect x=".8" y=".8" width="23" height="13.4" rx="3.5" fill="none" stroke="currentColor" stroke-width="1.5"/><rect x="3" y="3" width="16" height="9" rx="1.6" fill="currentColor"/><path d="M26 5.8V9.2" stroke="currentColor" stroke-width="2.1" stroke-linecap="round"/></symbol>
+</defs>
+</svg>
+<main data-dc-id="icon-preview">
+<section class="hero" data-dc-id="comparison">
+<header><h1 data-dc-id="title">专用热点 · 双波纹</h1><div class="brand">DROID LAN</div></header>
+<div class="pair">
+<figure data-dc-id="original"><svg><use href="#previous"/></svg><figcaption>调整前</figcaption></figure>
+<figure data-dc-id="proposal"><svg><use class="ap" href="#both"/></svg><figcaption id="caption">调整后</figcaption></figure>
+</div>
+</section>
+<nav class="options" aria-label="选择热点图标" data-dc-id="variants">
+<button data-dc-id="select-both" data-symbol="both" aria-pressed="true"><svg><use href="#both"/></svg>逆时针双箭头</button>
+<button data-dc-id="select-left" data-symbol="left" aria-pressed="false"><svg><use href="#left"/></svg>仅左下</button>
+<button data-dc-id="select-right" data-symbol="right" aria-pressed="false"><svg><use href="#right"/></svg>仅右上</button>
+</nav>
+<section class="samples" data-dc-id="status-bars">
+<div class="heading"><h2>状态栏预览</h2>
+<div class="sizes" data-dc-id="size-test">
+<span class="sample"><svg style="font-size:16px"><use class="ap" href="#both"/></svg>16</span>
+<span class="sample"><svg style="font-size:20px"><use class="ap" href="#both"/></svg>20</span>
+<span class="sample"><svg style="font-size:24px"><use class="ap" href="#both"/></svg>24 dp</span></div></div>
+<div class="bar" data-dc-id="light"><time>9:41</time><div class="tray"><svg><use class="ap" href="#both"/></svg><svg class="cell"><use href="#cell"/></svg><svg class="battery"><use href="#battery"/></svg></div></div>
+<div class="bar night" data-dc-id="dark"><time>9:41</time><div class="tray"><svg><use href="#tunnel"/></svg><svg><use class="ap" href="#both"/></svg><svg class="cell"><use href="#cell"/></svg><svg class="battery"><use href="#battery"/></svg></div></div>
+</section>
+</main>
+<script>
+document.querySelectorAll('button[data-symbol]').forEach(btn=>btn.addEventListener('click',()=>{
+ document.querySelectorAll('button[data-symbol]').forEach(other=>other.setAttribute('aria-pressed',String(other===btn)));
+ document.getElementById('caption').textContent=btn.dataset.symbol==='both'?'调整后':btn.textContent;
+ document.querySelectorAll('.ap').forEach(ref=>ref.setAttribute('href','#'+btn.dataset.symbol));
+}));
+</script>
+</body>
+</html>

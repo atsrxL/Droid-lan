@@ -1,0 +1,24 @@
+{
+  "version": 1,
+  "title": "Droid LAN · 专用热点状态栏图标",
+  "kind": "prototype",
+  "description": "双波纹热点与逆时针双箭头的状态栏对比。外圈箭头以热点圆心为中心，呈 180° 旋转对称。",
+  "artboards": [
+    {
+      "id": "preview",
+      "title": "专用热点 · 图标预览",
+      "file": "preview.html",
+      "width": 760,
+      "height": 670
+    },
+    {
+      "id": "arrows",
+      "title": "专用热点 · 逆时针双箭头",
+      "file": "arrows.html",
+      "width": 760,
+      "height": 670,
+      "x": 840,
+      "y": 0
+    }
+  ]
+}

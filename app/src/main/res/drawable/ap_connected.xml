@@ -1,7 +1,42 @@
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
-    android:width="24dp" android:height="24dp" android:viewportWidth="24" android:viewportHeight="24">
-    <path android:strokeColor="#FFFFFFFF" android:strokeWidth="2.1"
-        android:strokeLineJoin="round" android:strokeLineCap="round"
-        android:pathData="M5.2,17.7 A9.5,9.5 0,1 1,18.8 17.7 M8,14.8 A5.5,5.5 0,1 1,16 14.8 M12,11 V20.5 M9,20.5 H15"/>
-    <path android:fillColor="#FFFFFFFF" android:pathData="M10,11 A2,2 0,1 1,14 11 A2,2 0,1 1,10 11"/>
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <!-- Geometry from design/hotspot-status-icon/hotspot-arrows.svg. -->
+    <path
+        android:strokeColor="#FFFFFFFF"
+        android:strokeWidth="2.3"
+        android:strokeLineJoin="round"
+        android:strokeLineCap="round"
+        android:pathData="M2,20 V10 L12,2.5 L22,10 V20" />
+    <group
+        android:pivotX="12"
+        android:pivotY="15.08"
+        android:rotation="16.5"
+        android:scaleX=".9"
+        android:scaleY=".9"
+        android:translateY="-.5">
+        <path
+            android:strokeColor="#FFFFFFFF"
+            android:strokeWidth="1.78"
+            android:strokeLineCap="round"
+            android:pathData="M9.56,12.47 A3.57,3.57 0,0 0,9.56 17.69 M14.44,12.47 A3.57,3.57 0,0 1,14.44 17.69" />
+        <path
+            android:fillColor="#FFFFFFFF"
+            android:pathData="M10.56,15.08 A1.44,1.44 0,1 1,13.44 15.08 A1.44,1.44 0,1 1,10.56 15.08 Z" />
+        <path
+            android:fillColor="#FFFFFFFF"
+            android:fillAlpha="1"
+            android:pathData="@string/ap_direction_path" />
+        <group
+            android:pivotX="12"
+            android:pivotY="15.08"
+            android:rotation="180">
+            <path
+                android:fillColor="#FFFFFFFF"
+                android:fillAlpha="1"
+                android:pathData="@string/ap_direction_path" />
+        </group>
+    </group>
 </vector>

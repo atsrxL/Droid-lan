@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="240" height="240" viewBox="0 0 24 24">
+<g fill="none" stroke="currentColor" stroke-width="2.3" stroke-linejoin="round" stroke-linecap="round"><path d="M2 20V10L12 2.5 22 10V20"/></g>
+<g transform="translate(12 14.58) rotate(16.5) scale(.9) translate(-12 -15.08)">
+<path d="M7.5 10.25A6.6 6.6 0 0 0 7.5 19.91M16.5 10.25A6.6 6.6 0 0 1 16.5 19.91M9.56 12.47A3.57 3.57 0 0 0 9.56 17.69M14.44 12.47A3.57 3.57 0 0 1 14.44 17.69" fill="none" stroke="currentColor" stroke-linecap="round" stroke-width="1.78"/>
+<circle cx="12" cy="15.08" r="1.44" fill="currentColor"/>
+<path id="tip" d="M17 9.36L13.68 7.85L14.52 10.53L15.77 10.02Z" fill="currentColor" stroke="currentColor" stroke-linejoin="round" stroke-width="0.65"/>
+<use href="#tip" transform="rotate(180 12 15.08)"/>
+</g>
+</svg>

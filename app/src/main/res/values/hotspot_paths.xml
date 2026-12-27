@@ -1,0 +1,16 @@
+<resources>
+    <!-- A single fill keeps the dimmed arc and arrow at 28% opacity even where they overlap.
+         The left arrow uses this same outline rotated by 180 degrees around the center dot. -->
+    <string name="ap_direction_path" translatable="false">
+        M17.106535,9.598682
+        A7.49,7.49 0,0 1,17.106535,20.561318
+        A0.89,0.89 0,0 1,15.893465,19.258682
+        A5.71,5.71 0,0 0,15.893465,10.901318
+        A0.89,0.89 0,0 1,17.106535,9.598682 Z
+        M17.134553,9.064161
+        A0.325,0.325 0,0 1,17.153666,9.646377 L15.923666,10.306377
+        A0.325,0.325 0,0 1,15.892774,10.320918 L14.642774,10.830918
+        A0.325,0.325 0,0 1,14.209876,10.627203 L13.369876,7.947203
+        A0.325,0.325 0,0 1,13.814553,7.554161 L17.134553,9.064161 Z
+    </string>
+</resources>

@@ -1,4 +1,4 @@
-<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="net.droidlan" android:versionCode="42" android:versionName="1.0.0-experimental">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="net.droidlan" android:versionCode="43" android:versionName="1.0.1-experimental">
     <uses-sdk android:minSdkVersion="33" android:targetSdkVersion="35"/>
     <permission android:name="net.droidlan.permission.PADMATE_BRIDGE" android:protectionLevel="signature"/>
     <queries><package android:name="cc.atsx.blehotspot.server"/></queries>

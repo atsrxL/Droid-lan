@@ -2,6 +2,7 @@
   "version": 1,
   "agents": {
     "droid-lan-home": "f1a6a23d-eb57-4254-851e-0541781722eb",
-    "droid-lan-surge": "668d1a71-4985-4c69-8747-96684667b4a4"
+    "droid-lan-surge": "668d1a71-4985-4c69-8747-96684667b4a4",
+    "hotspot-status-icon": "dd137d1e-8e9d-40c3-a611-ce741ba3d06a"
   }
 }

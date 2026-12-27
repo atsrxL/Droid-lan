@@ -20,6 +20,7 @@ public class LocalApService extends Service {
     private static long pendingLoad;
     static String failure="";
     static Runnable listener;
+    static Runnable refreshSpeedIcon;
     private Session owned;
 
     static final class Config {
@@ -191,6 +192,7 @@ public class LocalApService extends Service {
             if(this!=current)return;
             securityLabel=label;
             owner=id;
+            if(refreshSpeedIcon!=null)refreshSpeedIcon.run();
         }
         String errorFor(String profile){
             return target.equals(profile)?bridgeError:"";
@@ -282,11 +284,13 @@ public class LocalApService extends Service {
         void finish(String cause){
             if(this!=current)return;
             cancelProbe();
+            boolean wasActive=active();
             owner="";current=null;failure=cause;
             if(client!=null)client.stop();
             if(padMate!=null)padMate.ended(cause,worker);
             if(ended!=null)ended.run();
             changed();
+            if(wasActive&&refreshSpeedIcon!=null)refreshSpeedIcon.run();
         }
     }
 
@@ -323,7 +327,7 @@ public class LocalApService extends Service {
         PendingIntent stop=PendingIntent.getService(this,ID,new Intent(this,LocalApService.class)
                 .setAction(STOP),PendingIntent.FLAG_IMMUTABLE);
         startForeground(ID,new Notification.Builder(this,CHANNEL)
-                .setSmallIcon(owned!=null&&owned.active()?R.drawable.ap_connected:R.drawable.notify).setContentTitle("Droid LAN · 专用热点")
+                .setSmallIcon(owned!=null&&owned.active()?R.drawable.ap_idle:R.drawable.notify).setContentTitle("Droid LAN · 专用热点")
                 .setContentText(status).setContentIntent(open).setOngoing(true).setOnlyAlertOnce(true)
                 .addAction(new Notification.Action.Builder(null,"停止热点",stop).build()).build());
     }

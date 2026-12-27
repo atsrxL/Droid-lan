@@ -31,31 +31,35 @@ public final class RootSystem {
         }
         return "BLOCKED";
     }
+    static int statusIcon(int flags){
+        if(flags<=0||flags>15||flags>3&&(flags&1)==0)return 0;
+        return TunnelRate.icon(flags>>2,(flags&2)!=0);
+    }
     private static void icons(BufferedReader input,PrintStream reply)throws Exception{
         Class<?> type=Class.forName("com.android.internal.statusbar.IStatusBarService");
         Object bar=service("statusbar",type);
         Method add=type.getMethod("setIcon",String.class,String.class,int.class,int.class,String.class);
         Method remove=type.getMethod("removeIcon",String.class);
-        String[] slots={"net.droidlan.lease","net.droidlan.ap"};
-        int[] shown={-1,-1};
-        String[] labels={"Droid LAN 本机 DHCP 已连接","Droid LAN 专用热点已开启"};
+        String slot="net.droidlan.lease";
+        int shown=0;
         try{
+            // The two modes share one slot. Clear the separate slot used by older builds.
+            remove.invoke(bar,"net.droidlan.ap");
             String line;
             while((line=input.readLine())!=null&&line.matches("[0-9]{1,2}")){
                 int flags=Integer.parseInt(line);
-                if(flags==0||flags>15||flags>3&&(flags&1)==0)break;
-                for(int i=0;i<slots.length;i++){
-                    int id=(flags&(1<<i))==0?0:i==0?TunnelRate.icon(flags>>2):R.drawable.ap_connected;
-                    if(shown[i]==id)continue;
-                    if(id!=0)add.invoke(bar,slots[i],"net.droidlan",id,0,labels[i]);
-                    else remove.invoke(bar,slots[i]);
-                    shown[i]=id;
+                int id=statusIcon(flags);
+                if(id==0)break;
+                if(shown!=id){
+                    String label=(flags&2)!=0?"Droid LAN 专用热点已开启":"Droid LAN 本机 DHCP 已连接";
+                    add.invoke(bar,slot,"net.droidlan",id,0,label);
+                    shown=id;
                 }
                 reply.println("OK");
             }
         }finally{
-            // EOF is also how an app process death releases our icon slots.
-            for(String slot:slots)try{remove.invoke(bar,slot);}catch(ReflectiveOperationException ignored){}
+            // EOF also releases the slot on app process death.
+            try{remove.invoke(bar,slot);}catch(ReflectiveOperationException ignored){}
         }
     }
     public static void main(String[] args){

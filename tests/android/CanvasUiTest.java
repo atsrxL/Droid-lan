@@ -30,6 +30,29 @@ import static net.droidlan.TunnelService.*;
 @Config(sdk=35,qualifiers="w430dp-h932dp-mdpi")
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 public final class CanvasUiTest {
+    @Test public void hotspotWavesPulseIndependentlyInsideTheHouse(){
+        int[] frames={R.drawable.ap_idle,R.drawable.ap_down,R.drawable.ap_up,R.drawable.ap_connected};
+        Bitmap bitmap=Bitmap.createBitmap(240,240,Bitmap.Config.ARGB_8888);
+        try{
+            for(int i=0;i<frames.length;i++){
+                android.graphics.drawable.Drawable icon=RuntimeEnvironment.getApplication().getDrawable(frames[i]);
+                bitmap.eraseColor(0);
+                icon.setBounds(0,0,240,240);
+                icon.draw(new Canvas(bitmap));
+                assertEquals(255,bitmap.getPixel(20,140)>>>24); // house
+                assertEquals(255,bitmap.getPixel(120,146)>>>24); // center
+                assertEquals(255,bitmap.getPixel(152,146)>>>24); // inner wave
+                int down=(i&TunnelRate.DOWN)!=0?255:71,up=(i&TunnelRate.UP)!=0?255:71;
+                assertEquals(down,bitmap.getPixel(61,146)>>>24,2);
+                assertEquals(down,bitmap.getPixel(76,189)>>>24,2);
+                assertEquals(up,bitmap.getPixel(179,146)>>>24,2);
+                assertEquals(up,bitmap.getPixel(164,103)>>>24,2);
+                for(int y=212;y<240;y++)for(int x=0;x<240;x++)
+                    assertEquals(0,bitmap.getPixel(x,y)>>>24);
+            }
+        }finally{bitmap.recycle();}
+    }
+
     private Profile setup(int appearance){
         dataHardware(true);
         Context app=RuntimeEnvironment.getApplication();

@@ -161,10 +161,13 @@ public final class LiveSettingsTest {
     @Test public void combinedTileStopsOnlyRadioAndKeepsPhoneLease()throws Exception{
         prepare(22);rootAp(false);
         assertEquals(2,SystemLink.flags());assertEquals(LanTile.Action.BRIDGE,LanTile.state(a,true).action);
+        assertEquals(R.drawable.ap_idle,shadowOf(a.getSystemService(NotificationManager.class))
+                .getNotification(83).getSmallIcon().getResId());
         LanTile.toggle(a,true);
         waitFor(()->shadowOf(a.getApplication()).peekNextStartedService()!=null);
         deliver(START);waitFor(()->connected()&&HotspotPanel.ready(hotspotReport));
         assertEquals(3,SystemLink.flags());assertEquals(LanTile.Action.STOP_AP,LanTile.state(a,true).action);
+        assertEquals(R.drawable.ap_idle,tunnelNotification().getSmallIcon().getResId());
         LeaseInfo before=lease;
         long started=since;
         LanTile.toggle(a,true);
@@ -173,6 +176,7 @@ public final class LiveSettingsTest {
         assertNull(shadowOf(a.getApplication()).peekNextStartedService());
         assertTrue(busy&&connected());assertSame(before,lease);
         assertEquals(before.address,address);assertEquals(started,since);
+        assertEquals(R.drawable.tunnel_idle,tunnelNotification().getSmallIcon().getResId());
         assertEquals(1,SystemLink.flags());assertEquals(1,logs().split("fixture ",-1).length-1);
         assertEquals(LanTile.Action.STOP_ALL,LanTile.state(a,false).action);
         LanTile.toggle(a,false);deliver(STOP);waitFor(()->!busy);
@@ -497,17 +501,17 @@ public final class LiveSettingsTest {
         meter.sample(0,100,200);
         assertEquals(0,meter.activity());
         meter.sample(1000,5100,200);
-        assertEquals(R.drawable.tunnel_down,TunnelRate.icon(meter.activity()));
+        assertEquals(R.drawable.tunnel_down,TunnelRate.icon(meter.activity(),false));
         assertFalse(meter.sample(1200,5500,200));
         assertEquals(0,meter.activity());
         assertFalse(meter.sample(2000,10100,200));
         assertEquals(TunnelRate.DOWN,meter.activity());
         meter.sample(3000,10100,5200);
-        assertEquals(R.drawable.tunnel_up,TunnelRate.icon(meter.activity()));
+        assertEquals(R.drawable.tunnel_up,TunnelRate.icon(meter.activity(),false));
         meter.sample(4000,15100,10200);
-        assertEquals(R.drawable.tunnel_connected,TunnelRate.icon(meter.activity()));
+        assertEquals(R.drawable.tunnel_connected,TunnelRate.icon(meter.activity(),false));
         meter.sample(5000,15100,10200);
-        assertEquals(R.drawable.tunnel_idle,TunnelRate.icon(meter.activity()));
+        assertEquals(R.drawable.tunnel_idle,TunnelRate.icon(meter.activity(),false));
         meter.sample(6000,1,1);
         assertEquals(0,meter.activity());
     }
@@ -571,8 +575,57 @@ public final class LiveSettingsTest {
         call(START);waitFor(()->rx==111&&tunnelNotification().extras.getString(Notification.EXTRA_TEXT).contains("测量"));
     }
     private boolean sawFrame(String frame){
-        try{return Files.readString(fixture("icons")).endsWith(frame+"\n");}
+        try{return ("\n"+Files.readString(fixture("icons"))).endsWith("\n"+frame+"\n");}
         catch(java.io.IOException e){return false;}
+    }
+    @Test public void hotspotReplacesTheLeaseIconInEveryTrafficFrame(){
+        assertEquals(0,RootSystem.statusIcon(0));
+        assertEquals(R.drawable.ap_idle,RootSystem.statusIcon(2));
+        assertEquals(0,RootSystem.statusIcon(2|(TunnelRate.UP<<2))); // No lease, no pulse.
+        int[] phone={R.drawable.tunnel_idle,R.drawable.tunnel_down,R.drawable.tunnel_up,R.drawable.tunnel_connected};
+        int[] hotspot={R.drawable.ap_idle,R.drawable.ap_down,R.drawable.ap_up,R.drawable.ap_connected};
+        for(int traffic=0;traffic<4;traffic++){
+            assertEquals(phone[traffic],RootSystem.statusIcon(1|(traffic<<2)));
+            assertEquals(hotspot[traffic],RootSystem.statusIcon(3|(traffic<<2)));
+        }
+    }
+    @Test public void radioSwitchReusesTheCurrentPulseAndItsDeadline()throws Exception{
+        signal("icons","");hold("down");hold("up");hold("screen");hold("both");
+        start(86);waitFor(()->rx==111&&sawFrame("1"));
+        // Keep Activity animations from advancing the simulated clock during the pulse.
+        ui.pause().stop();
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(1));
+        release("down");waitFor(()->sawFrame("5"));
+        assertEquals(R.drawable.tunnel_down,tunnelNotification().getSmallIcon().getResId());
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(200));
+        rootAp(false);waitFor(()->sawFrame("7"));
+        assertEquals(R.drawable.ap_down,tunnelNotification().getSmallIcon().getResId());
+        assertEquals("断开",tunnelNotification().actions[0].title);
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(210));
+        waitFor(()->sawFrame("3"));
+        assertEquals(R.drawable.ap_idle,tunnelNotification().getSmallIcon().getResId());
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(590));
+        release("up");waitFor(()->sawFrame("11"));
+        assertEquals(R.drawable.ap_up,tunnelNotification().getSmallIcon().getResId());
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(1));
+        waitFor(()->sawFrame("3"));
+        android.os.PowerManager power=a.getSystemService(android.os.PowerManager.class);
+        shadowOf(power).setIsInteractive(false);
+        release("screen");waitFor(()->rx==114&&rxRate==txRate&&rxRate>0);
+        shadowOf(Looper.getMainLooper()).idle();
+        assertEquals(R.drawable.ap_idle,tunnelNotification().getSmallIcon().getResId());
+        shadowOf(power).setIsInteractive(true);
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(1));
+        release("both");waitFor(()->sawFrame("15"));
+        assertEquals(R.drawable.ap_connected,tunnelNotification().getSmallIcon().getResId());
+        LocalApService.stop(a);waitFor(()->sawFrame("13"));
+        assertEquals(R.drawable.tunnel_connected,tunnelNotification().getSmallIcon().getResId());
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(410));
+        waitFor(()->sawFrame("1"));
+        assertEquals(R.drawable.tunnel_idle,tunnelNotification().getSmallIcon().getResId());
+        call(STOP);waitFor(()->!busy);
+        assertNull(LocalApService.refreshSpeedIcon);
+        assertNull(tunnelNotification());
     }
     @Test public void trafficPulsesRootAndNotificationWithoutRevivingStoppedTunnel()throws Exception{
         signal("icons","");hold("down");hold("up");hold("screen");hold("both");

@@ -1,0 +1,42 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <!-- Geometry from design/hotspot-status-icon/hotspot-arrows.svg. -->
+    <path
+        android:strokeColor="#FFFFFFFF"
+        android:strokeWidth="2.3"
+        android:strokeLineJoin="round"
+        android:strokeLineCap="round"
+        android:pathData="M2,20 V10 L12,2.5 L22,10 V20" />
+    <group
+        android:pivotX="12"
+        android:pivotY="15.08"
+        android:rotation="16.5"
+        android:scaleX=".9"
+        android:scaleY=".9"
+        android:translateY="-.5">
+        <path
+            android:strokeColor="#FFFFFFFF"
+            android:strokeWidth="1.78"
+            android:strokeLineCap="round"
+            android:pathData="M9.56,12.47 A3.57,3.57 0,0 0,9.56 17.69 M14.44,12.47 A3.57,3.57 0,0 1,14.44 17.69" />
+        <path
+            android:fillColor="#FFFFFFFF"
+            android:pathData="M10.56,15.08 A1.44,1.44 0,1 1,13.44 15.08 A1.44,1.44 0,1 1,10.56 15.08 Z" />
+        <path
+            android:fillColor="#FFFFFFFF"
+            android:fillAlpha="1"
+            android:pathData="@string/ap_direction_path" />
+        <group
+            android:pivotX="12"
+            android:pivotY="15.08"
+            android:rotation="180">
+            <path
+                android:fillColor="#FFFFFFFF"
+                android:fillAlpha=".28"
+                android:pathData="@string/ap_direction_path" />
+        </group>
+    </group>
+</vector>

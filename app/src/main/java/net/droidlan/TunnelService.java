@@ -144,7 +144,7 @@ public final class TunnelService extends Service {
                         sharedIsolated?open:stop).build());
         if(rates==null)return builder.setSmallIcon(R.drawable.notify)
                 .setContentTitle("Droid LAN").setContentText(msg).build();
-        return builder.setSmallIcon(TunnelRate.icon(directions))
+        return builder.setSmallIcon(TunnelRate.icon(directions,!LocalApService.ownerId().isEmpty()))
                 .setContentTitle("Droid LAN · 隧道已连接").setContentText(rates)
                 .setStyle(new Notification.BigTextStyle().bigText(rates+"\n隧道地址  "+address)).build();
     }
@@ -157,6 +157,7 @@ public final class TunnelService extends Service {
     }
     private Runnable endPulse;
     private void clearPulse(){
+        LocalApService.refreshSpeedIcon=null;
         if(endPulse!=null){
             main.removeCallbacks(endPulse);
             endPulse=null;
@@ -173,15 +174,22 @@ public final class TunnelService extends Service {
             endPulse=null;
             SystemLink.traffic(directions);
             NotificationManager manager=getSystemService(NotificationManager.class);
-            manager.notify(ID,notification(status,rates,directions));
-            if(directions==0)return;
-            endPulse=()->{
-                endPulse=null;
-                SystemLink.traffic(0);
+            // A radio transition can happen between samples, even while the rate text
+            // stays unchanged. Redraw the current frame without extending its pulse.
+            Runnable redraw=()->{
                 if(child==session&&!cancelled&&!address.isEmpty()&&phase.equals(status))
-                    manager.notify(ID,notification(status,rates,0));
+                    manager.notify(ID,notification(status,rates,endPulse==null?0:directions));
             };
-            main.postDelayed(endPulse,400);
+            LocalApService.refreshSpeedIcon=redraw;
+            if(directions!=0){
+                endPulse=()->{
+                    endPulse=null;
+                    SystemLink.traffic(0);
+                    redraw.run();
+                };
+                main.postDelayed(endPulse,400);
+            }
+            redraw.run();
         });
     }
     static String connectionProblem(Context context,Profile target){

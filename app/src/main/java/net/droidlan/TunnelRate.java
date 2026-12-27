@@ -9,12 +9,12 @@ final class TunnelRate {
     private static final int MIN_ARROW_BPS=4_000,DOMINANT_RATIO=4;
     private int activity;
     int activity(){return activity;}
-    static int icon(int directions){
+    static int icon(int directions,boolean hotspot){
         switch(directions){
-            case DOWN:return R.drawable.tunnel_down;
-            case UP:return R.drawable.tunnel_up;
-            case DOWN|UP:return R.drawable.tunnel_connected;
-            default:return R.drawable.tunnel_idle;
+            case DOWN:return hotspot?R.drawable.ap_down:R.drawable.tunnel_down;
+            case UP:return hotspot?R.drawable.ap_up:R.drawable.tunnel_up;
+            case DOWN|UP:return hotspot?R.drawable.ap_connected:R.drawable.tunnel_connected;
+            default:return hotspot?R.drawable.ap_idle:R.drawable.tunnel_idle;
         }
     }
     private static final String[] UNITS={"B/s","KB/s","MB/s","GB/s"};
