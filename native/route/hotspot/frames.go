@@ -37,7 +37,7 @@ func (p *switchPort) stations(macs []string) {
 		if c == nil {
 			c = &client{MAC: mac}
 		}
-		if !c.expiry.After(time.Now()) {
+		if !c.expiry.After(time.Now()) || c.IP == p.phoneIP {
 			c.IP = ""
 		}
 		next[mac] = c

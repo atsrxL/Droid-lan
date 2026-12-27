@@ -518,6 +518,24 @@ public final class LiveSettingsTest {
         assertTrue(localSelected(new Profile(a)));
         assertFalse(logs().contains("1234:56789"));
     }
+    @Test public void dedicatedLeaseLossKeepsReservationAndWaitsForNewRadioCheck()throws Exception{
+        hold("ap-loss");hold("ap-lease");hold("ap-verified");
+        connectDedicated(22);
+        String owner=LocalApService.ownerId();
+        long started=since;
+        release("ap-loss");waitFor(()->phase.contains("重新申请地址"));
+        assertTrue(busy&&wgReady&&changingLayer&&address.isEmpty());
+        assertTrue(boundTo(owner));assertNull(lossNotice());
+        a.refresh();assertFalse(view(a,"连接二维码").isEnabled());
+        assertEquals("已暂停转发",HotspotPanel.summary());
+        release("ap-lease");waitFor(this::connected);
+        assertEquals("192.168.123.211/24",address);
+        a.refresh();assertFalse(view(a,"连接二维码").isEnabled());
+        release("ap-verified");waitFor(()->HotspotPanel.ready(hotspotReport));
+        a.refresh();assertTrue(view(a,"连接二维码").isEnabled());
+        assertEquals(started,since);assertEquals(owner,LocalApService.ownerId());
+        assertNull(lossNotice());
+    }
     @Test public void dedicatedAutoConnectsFromIdleAfterRotation()throws Exception{
         start(22);call(STOP);waitFor(()->!busy);
         view(a,"热点桥接").performClick();

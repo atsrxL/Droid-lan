@@ -66,4 +66,6 @@ test -e lease-lost && test -s offer || exit 5
 rm lease-lost
 sh "$d/hook" nak
 test -e lease-lost && test ! -e offer || exit 6
+sh "$d/hook" deconfig
+grep -qx nak lease-lost
 echo 'DHCP validation, gateway, resolver order and atomic renewals OK'

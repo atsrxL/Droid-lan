@@ -87,6 +87,7 @@ Root 模式通过标准输入把本次凭据交给独立进程，核对凭据和
 - 通过 nl80211 核实 AP 角色、接口索引和[嵌套的授权标志](https://github.com/torvalds/linux/blob/v6.6/net/wireless/nl80211.c#L6261-L6265)。核对 Android 当前热点角色、上行与 WireGuard 端点路由。拒绝活动 STA、冲突无线角色、已入桥接口、非蜂窝上行、XDP、已有 TC 过滤器、TCX 挂载及不确定的卸载状态。系统报告参考 AOSP 的 [BPF 协调器](https://android.googlesource.com/platform/packages/modules/Connectivity/+/refs/heads/main/Tethering/src/com/android/networkstack/tethering/BpfCoordinator.java)和[硬件卸载控制器](https://android.googlesource.com/platform/packages/modules/Connectivity/+/5760d14c085cbf226c9af605b036074198ee53a6/Tethering/src/com/android/networkstack/tethering/OffloadController.java)。ROM 输出可能不同。
 - SoftAP 不直接加入内核网桥。先检查 TC 双向过滤器与动作标识，用发往自身的实验以太类型探测系统发送是否被拒绝，并核实丢包计数。允许 EAPOL 密钥交换，常规系统收发丢弃。专用 AF_PACKET 通道负责审核并传递以太帧。首次接收放行前还要确认 TC 入口丢包计数。客户端只通过独占、非持久的 dlap0 接入桥。
 - 只转发未打标签的 ARP 和 IPv4，包括广播、组播与双向单播。终端必须在授权列表中。DHCP 核对方向、客户端 MAC 和事务号，源地址依据有有效期限的 RFC 1918 租约限制。禁止下游 DHCP 服务器、IPv6（含 RA、DHCPv6）、VLAN 及分片的内层 UDP。没有静态 IP 接入，无法用这个功能转发其他以太类型。列表的上下行字节数是本次关联中成功写入对侧端口的以太帧计数，未归属单台终端的广播不分摊。终端身份和计数只在内存中使用。
+- 仅专用热点在手机 DHCP 失租后保留原预约，最长等待 60 秒。先关闭无线转发套接字并移除 dlap0，确认暂停后撤销手机旧地址，保留 TC 隔离。重新获取租约后，丢弃暂停前的状态快照，重新采样两次，检查预约、接口、上行、授权和隔离规则，再挂回 dlap0。终端仍需通过入口计数验证。跨网段、已过期、与手机新地址冲突或不再授权的终端地址不予沿用。超时按隧道失效处理。
 - 定期复查角色、上行、授权和 TC。发现变化或确认超时后关闭转发端口。普通共享模式可重新识别重建的接口。专用模式要求重新确认。隧道失效时先撤出 dlap0，再清理手机路由、DNS 转发和链路。有隔离记录时等待显式停止或控制管道关闭。正常退出和辅助进程崩溃后的清理使用私有会话记录、桥别名与 TC 动作标识。已有空 clsact 和其他程序的规则保留。
 - 检测有时间窗口。设备固件、驱动内部转发、客户端之间的同热点直连和第三方特权程序均可能绕过软件路径。无法保证厂商实现无旁路。所有 Root 进程同时被强杀可能遗留接口或 TC，需关闭热点并核查残留。故障检测沿用会话握手时限，无法即时识别静默断网。
 
@@ -116,10 +117,11 @@ bash tests/host.sh
 bash tests/android.sh
 bash tests/tunnel.sh
 bash tests/tunnel.sh --hotspot
+bash tests/tunnel.sh --local-lease
 bash tests/routes.sh
 bash tests/tunnel.sh --android
 ```
 
-专用模式使用独立进程模拟预约，使用真实 /proc 身份、接口及 TC。Android 状态、无线授权名单和蜂窝出口为模拟值。验证了预约进程死亡后移除本会话过滤器、保持手机可达、拒绝接管新进程与同名新接口。多终端实验覆盖 MAC 学习、续租、双向访问、双 DHCP、家庭 DHCP 故障、伪造控制报文、移动网绕行、热点重建、卸载状态变化、TC 冲突、保留外来规则与 SIGKILL 后清理。会话验证时应分别核对手机与终端的 DHCP 租约、家庭网关和 DNS，检查桥接失败后的清理及租约失效后的隔离状态。界面测试使用 Robolectric 和模拟 Root 管道。
+`--local-lease` 在模拟无线后端运行真实会话和 DHCP 客户端，检查 45 秒租约丢包、重复撤销与超时隔离。`tests/hotspot.sh --local` 另行验证两台已授权终端在连续两轮暂停后无需重新申请地址即可通信。专用模式使用独立进程模拟预约，使用真实 /proc 身份、接口及 TC。Android 状态、无线授权名单和蜂窝出口为模拟值。验证了预约进程死亡后移除本会话过滤器、保持手机可达、拒绝接管新进程与同名新接口。多终端实验覆盖 MAC 学习、续租、双向访问、双 DHCP、家庭 DHCP 故障、伪造控制报文、移动网绕行、热点重建、卸载状态变化、TC 冲突、保留外来规则与 SIGKILL 后清理。会话验证时应分别核对手机与终端的 DHCP 租约、家庭网关和 DNS，检查桥接失败后的清理及租约失效后的隔离状态。界面测试使用 Robolectric 和模拟 Root 管道。
 
 **仍需隔离实机验证**　X70 无线驱动和授权标志、ROM 的热点管理及卸载报告、SELinux 权限、真实蜂窝数据计费、热点休眠与频段切换、RB5009 对多 MAC 和下行分片的实际处理、客户端网关与 DNS 的真实可达性。未在手机上安装，也未修改生产路由器。

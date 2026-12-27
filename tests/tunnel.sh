@@ -81,7 +81,7 @@ both_dns(){
 }
 probe(){ both_dns probe "$@"; }
 leaseSeconds=120
-if [ "$suite" = --short-lease ];then leaseSeconds=45;fi
+if [ "$suite" = --short-lease ] || [ "$suite" = --local-lease ];then leaseSeconds=45;fi
 cat > dhcp.conf <<EOF
 start 192.168.125.50
 end 192.168.125.60
@@ -153,6 +153,7 @@ vxargs="210 4789 1360 $mac"
 payload(){
     echo "$BIN"
     echo "$1"
+    if [ "$1" = start-bridge-local ];then echo 2:1;fi
     base="10.20.20.210 10.20.20.1 198.51.100.1 12121 $("$wg" pubkey <home.key)"
     if [ "$1" = start-wg ]; then
         echo "$base 10.20.20.0/24${ranges:+ $ranges}"
@@ -253,8 +254,15 @@ if [ "$suite" = --routes ];then
     source "$BASE/tests/routes.sh"
     exit 0
 fi
-if [ "$suite" = --short-lease ];then
-    begin start
+if [ "$suite" = --short-lease ] || [ "$suite" = --local-lease ];then
+    if [ "$suite" = --local-lease ];then
+        # Simulate only the radio backend here. tests/hotspot.sh --local
+        # exercises the actual owner, station and filter checks with veth.
+        sed -i 's/--hotspot-local /--hotspot /' session
+        begin start-bridge-local
+    else
+        begin start
+    fi
     await_line '^WG_READY$'
     idx=$(cat /sys/class/net/dlwg0/ifindex)
     check_online
@@ -268,6 +276,11 @@ if [ "$suite" = --short-lease ];then
         sleep 1
     done
     await_line '^DHCP_RETRY$'
+    if [ "$suite" = --local-lease ];then
+        test -e "$dir/hotspot-quiet" && test -e "$dir/hotspot-hold" || exit 1
+        test ! -e "$dir/hotspot-on"
+        test -e /sys/class/net/dlvx0
+    fi
     test ! -f "$dir/lease"
     test -z "$(ip -4 -o addr show dev dltap0)"
     if ip route get 93.184.216.34 uid 10080 2>/dev/null;then exit 1;fi
@@ -280,6 +293,38 @@ if [ "$suite" = --short-lease ];then
     probe restored.test 93.184.216.34
     if grep -Eq '^(LINK_LOST|ERROR|CLOSED)' output;then exit 1;fi
     echo '45s DHCP lease loss and recovery on the same WG and TAP OK'
+    if [ "$suite" = --local-lease ];then
+        for cycle in 2 3;do
+            test -e "$dir/hotspot-on"
+            test ! -e "$dir/hotspot-quiet"
+            sh "$dir/hook" nak
+            sh "$dir/hook" deconfig
+            await_line '^DHCP_RETRY$' "$cycle"
+            test -e "$dir/hotspot-quiet"
+            test ! -e "$dir/hotspot-on"
+            ip=192.168.125.75 router=192.168.125.1 subnet=255.255.255.0 dns=198.18.0.2 sh "$dir/hook" bound
+            await_line '^RENEW ' "$cycle"
+            test -e "$dir/hotspot-on"
+            test ! -e "$dir/hotspot-hold"
+            test "$tap" = "$(cat /sys/class/net/dltap0/ifindex)"
+        done
+        if grep -Eq '^(HOTSPOT_LOST|LINK_LOST|ERROR|CLOSED)' output;then exit 1;fi
+        echo 'Dedicated bridge repeated DHCP recovery OK'
+        # Simulate a populated guard journal, as in the shared bridge test.
+        echo '{}' > "$dir/hotspot-guard"
+        router iptables -I INPUT -i rwg -p udp --dport 4789 -j DROP
+        sh "$dir/hook" nak
+        await_line '^DHCP_RETRY$' 4
+        for i in $(seq 1 64);do grep -qx HOTSPOT_LOST output && break; sleep 1;done
+        await_line '^ERROR DHCP .*超时'
+        await_line '^HOTSPOT_LOST$'
+        test -e "$dir/hotspot-quiet"
+        test ! -e "$dir/hotspot-on"
+        echo STOP >&8
+        finish
+        echo 'Dedicated bridge timeout stays isolated until STOP and cleans up OK'
+        exit 0
+    fi
     router iptables -I INPUT -i rwg -p udp --dport 4789 -j DROP
     sh "$dir/hook" nak
     await_line '^DHCP_RETRY$' 2

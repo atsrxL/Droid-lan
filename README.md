@@ -4,9 +4,9 @@
 
 [下载签名 APK 或查看发布说明](https://github.com/atsrxL/Droid-lan/releases) · ARM64 · Android 13 及以上
 
-## 连接家庭网络 · 0.11.4-experimental
+## 连接家庭网络 · 0.11.5-experimental
 
-当前实验版的 `versionCode` 为 `35`。应用采用参考 Surge 手机版设计的底部标签栏与分组列表界面（[Surge 重构画板](design/droid-lan-surge/home-surge-light.html)），在外部网络上点首页主控卡片的 **「连接家庭网络」**，或直接点三段模式切换条中的 **「完整隧道」**，即可依次建立 WireGuard（WG）、VXLAN 并通过 DHCP 获取家庭地址。完整连接后点「断开连接」或切回「断开直连」，确认后同时断开两层隧道。
+当前实验版的 `versionCode` 为 `36`。应用采用参考 Surge 手机版设计的底部标签栏与分组列表界面（[Surge 重构画板](design/droid-lan-surge/home-surge-light.html)），在外部网络上点首页主控卡片的 **「连接家庭网络」**，或直接点三段模式切换条中的 **「完整隧道」**，即可依次建立 WireGuard（WG）、VXLAN 并通过 DHCP 获取家庭地址。完整连接后点「断开连接」或切回「断开直连」，确认后同时断开两层隧道。
 
 首页主控卡片内置三段式隧道模式切换与实时隧道速率波形图：
 
@@ -106,7 +106,9 @@ Android 界面参考 Surge 手机版重新设计，与 [Surge 设计画板](desi
 
 连接页显示本次 VXLAN 的 IPv4 地址、子网掩码、家庭网关和 DHCP 下发的 DNS 列表。续租时同步更新，断开 VXLAN 后移除租约信息。家庭 DHCP 需提供同一网段内的有效网关，家庭路由器需支持转发和公网访问。
 
-从 0.11.4 起，本机完整隧道在 DHCP 客户端撤销租约时保留 WireGuard 和 VXLAN，最多等待 24 秒重新获取地址。等待时撤下旧 IPv4 地址、暂停家庭网络流量和 DNS 解析，界面显示「正在重新申请地址」。收到有效租约后恢复转发，即使地址不变也会重新应用租约。若持续收不到应答，才提示断线并按原模式重连。热点桥接仍会在租约失效时立即隔离终端。
+从 0.11.4 起，本机完整隧道在 DHCP 客户端撤销租约时保留 WireGuard 和 VXLAN，最多等待 24 秒重新获取地址。等待时撤下旧 IPv4 地址、暂停家庭网络流量和 DNS 解析，界面显示「正在重新申请地址」。收到有效租约后恢复转发，即使地址不变也会重新应用租约。若持续收不到应答，才提示断线并按原模式重连。
+
+从 0.11.5 起，专用热点桥接在手机租约失效时先暂停终端转发，保留热点和隧道，最多等待 60 秒重新获取地址。恢复后，应用再次检查热点身份、蜂窝出口、隔离规则和终端授权。同一网段内仍有效的终端租约可以继续使用。超时或隧道失效时仍停止本次专用热点。系统共享桥接仍按原流程隔离并停止隧道。
 
 - 本机应用和 Android 系统解析器发起的普通 UDP / TCP 53 查询统一由 Droid LAN 接管，包括由 UID 0 发起的查询。转发器给自己的上游套接字设置标记，经 `dltap0` 发给可用的家庭 DNS。有多个地址时，按下发顺序尝试。若缺少可用地址或全部失败，查询会失败，不会回落到运营商 DNS。系统私人 DNS 和应用内 DoH / DoT 可能使用自己的解析服务。应用和浏览器缓存也会影响已有域名的解析结果。
 - 本机隧道提供 IPv4 访问。VXLAN 连接期间阻止公网 IPv6 和标准 NAT64 前缀绕行，保留链路本地、组播和本地 ULA 通信。若系统无法转发普通 IPv6 DNS，将阻止这类查询直接外发。
@@ -237,7 +239,7 @@ java -cp build/ros-tests net.droidlan.RouterConfigTest
 - 在支持网络命名空间、内核 WireGuard、VXLAN 和 TAP 的隔离 Linux 构建机上，以 Root 运行 `bash tests/tunnel.sh`。通过临时密钥和 BusyBox DHCP 服务检查完整连接、WG 单独运行、反复连接与断开 VXLAN、连接失败后保留 WG、隧道入口和断开清理。先运行 `bash tests/android.sh` 准备测试类后，可用 `bash tests/tunnel.sh --android` 将 Robolectric 界面接入隔离网络。测试环境不包含 Android 的 netd、SELinux 或实际家庭路由器。
 - 在同一隔离环境运行 `bash tests/routes.sh`，核对系统与普通应用的家庭 DNS 转发、链路本地 DNS 切换、物理出口计数、续租时地址与网关变化、DNS 失效、IPv6 防绕行和中断清理。测试还模拟系统服务重启后部分规则消失、重复清理和删除失败后重试，检查其他服务的规则是否保留。需要 iproute2、iptables、util-linux 和 Python 3。
 - 在同一隔离环境运行 `bash tests/tunnel.sh --short-lease`，用 45 秒租约模拟续租丢包，检查原接口恢复、断流期间的路由和 DNS、超时清理。
-- 在隔离 Linux 主机运行 `bash tests/hotspot.sh --local` 和 `bash tests/hotspot.sh`，检查专用热点及系统共享模式的多终端和双 DHCP 场景。用 `bash tests/tunnel.sh --hotspot` 核对桥接期间的租约、计数和异常隔离。依赖和限制见[热点实验说明](docs/hotspot-bridge.md)。
+- 在隔离 Linux 主机运行 `bash tests/hotspot.sh --local` 和 `bash tests/hotspot.sh`，检查专用热点及系统共享模式的多终端和双 DHCP 场景。用 `bash tests/tunnel.sh --hotspot` 核对桥接期间的租约、计数和异常隔离。用 `bash tests/tunnel.sh --local-lease` 验证专用模式下的短租约丢包、反复失租和超时清理。依赖和限制见[热点实验说明](docs/hotspot-bridge.md)。
 - `bash tests/preview.sh` 在单独的构建目录生成 `net.droidlan.preview` 测试包。它校验密钥与表单，绘制自己的 Activity 视图并退出。只在测试设备安装该包，验证后卸载。
 - 以下两项为 0.8.0 之前的实机记录。2026-12-15 在 Y700 上用当时的安装包和 KernelSU 授权完成界面联调。对端为隔离的 Linux 网络命名空间，提供 WireGuard、内核 VXLAN 和 DHCP。平板从界面连接两次，均拿到 172.25.233.22/24，90 秒租约自动续租成功。平板退到后台时，平板到网关的 3 次 ping 和反向的 2 次 ping 都收到响应。另测了 3 个总长 1360 字节的 IPv4 包，全部成功。
 - 两次点击断开后均确认专用接口、策略路由和前台服务退出。临时配置和测试网络已清除，平板原有密钥和 MAC 未变。以上结果不覆盖实际家庭 RouterOS 网桥、锁屏长时间保活或具体投屏应用的发现功能。

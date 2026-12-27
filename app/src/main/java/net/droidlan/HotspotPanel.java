@@ -116,6 +116,7 @@ final class HotspotPanel {
         if("blocked".equals(s))return "已拒绝桥接";
         if("expired".equals(s))return "热点已变更 · 需要重连";
         if("isolated".equals(s))return "已停止桥接";
+        if("paused".equals(s))return "已暂停转发";
         if("ready".equals(s))return "等待终端申请地址 · "+r.optString("Detail");
         return "等待热点";
     }

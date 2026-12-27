@@ -159,6 +159,14 @@ elif [ "$mode" = start-bridge-local ] && [ "$host" = 203.0.113.91 ];then
     echo 'HOTSPOT {"State":"blocked","Detail":"隔离未通过"}'
 elif [ "$mode" = start-bridge-local ];then
     echo 'HOTSPOT {"State":"active","Guard":4711,"Detail":"root-test","Clients":[{"MAC":"02:77:02:00:00:03","IP":"192.168.123.66","Up":128,"Down":256}]}'
+    if [ -e "$fixture.hold-ap-loss" ];then
+        hold ap-loss
+        echo DHCP_RETRY
+        hold ap-lease
+        echo "RENEW 192.168.123.211/24 192.168.123.0/24 192.168.123.254 198.18.0.2 255.255.255.0"
+        hold ap-verified
+        echo 'HOTSPOT {"State":"ready","Guard":4711,"Detail":"root-test"}'
+    fi
 elif [ "$mode" = start-bridge ];then
     echo 'HOTSPOT {"State":"active","Detail":"ap-test","Clients":[{"MAC":"02:77:02:00:00:01","IP":"192.168.123.56","Up":128,"Down":256},{"MAC":"02:77:02:00:00:02","IP":"","Up":0,"Down":0}]}'
 fi

@@ -664,6 +664,10 @@ public final class TunnelService extends Service {
                     if(line.equals("DHCP_RETRY")){
                         // Keep leased=true for full-tunnel recovery if this attempt times out.
                         reacquiring=true;changingLayer=true;
+                        if(!owner.isEmpty()){
+                            hotspotReport="{\"State\":\"paused\",\"Detail\":\"等待手机重新取得地址并复核热点隔离\"}";
+                            setup.acquire(65000L);
+                        }
                         lease=LeaseInfo.EMPTY;address=subnet=dnsWarning="";
                         meter=new TunnelRate();clearRates();
                         step("DHCP 续租中断，正在重新申请地址");
@@ -687,6 +691,7 @@ public final class TunnelService extends Service {
                             if(reacquiring){
                                 reacquiring=false;
                                 changingLayer=false;
+                                if(setup.isHeld())setup.release();
                             }
                             log("DHCP 租约已更新");
                             main.post(()->{if(child==p&&watch!=null&&!cancelled)watch.refresh();});

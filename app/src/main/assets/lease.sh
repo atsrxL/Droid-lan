@@ -11,7 +11,10 @@ case "$1" in
         # to DISCOVER itself, possibly publishing a new offer immediately.
         if [ -f lease ] || [ -f offer ] || [ -f renewal ]; then
             rm -f offer
-            : > lease-lost
+            # A NAK may be followed immediately by deconfig. Keep the reason.
+            if [ "$1" = nak ] || [ ! -e lease-lost ]; then
+                echo "$1" > lease-lost.tmp && mv lease-lost.tmp lease-lost
+            fi
         fi
         exit 0 ;;
     bound|renew) ;;

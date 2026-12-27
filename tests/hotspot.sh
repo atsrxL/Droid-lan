@@ -213,6 +213,27 @@ router bridge fdb show dev rvx |grep '^02:77' |sort -u
 bridge fdb show dev dlap0 |grep '^02:77'|sort -u
 for j in "$a" "$b" "$c";do server ping -q -c 2 -W 1 "$j" |grep 'packets transmitted';done
 for j in "$client1" "$client2"; do client "$j" ping -q -c 2 -W 1 192.168.125.254|grep 'packets transmitted';done
+if [ "$DROIDLAN_OWNED" = 1 ];then
+ cp hotspot-guard original-guard
+ for cycle in 1 2;do
+  touch hotspot-hold
+  rm hotspot-on
+  wait_for test -e hotspot-quiet
+  mv lease withdrawn
+  test ! -e /sys/class/net/dlap0
+  tc filter show dev softap ingress |grep 'gact action drop' >/dev/null
+  tc filter show dev softap egress |grep 'gact action drop' >/dev/null
+  if client "$client1" ping -q -c 1 -W .3 192.168.125.254 >/dev/null;then exit 1;fi
+  mv withdrawn lease
+  rm hotspot-hold hotspot-quiet
+  touch hotspot-on
+  wait_for test -e /sys/class/net/dlap0
+  cmp original-guard hotspot-guard
+  for j in "$client1" "$client2";do client "$j" ping -q -c 2 -W 1 192.168.125.254 >/dev/null;done
+  server ping -q -c 1 -W 1 "$b" >/dev/null
+ done
+ echo 'Dedicated pause keeps TC and recovers two authorized stations without new DHCP OK'
+fi
 probe_udp(){
 python3 - "$client1" "$lan" "$a" "$gw" <<'PYPROBE'
 import socket,sys,os,ctypes,time

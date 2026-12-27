@@ -131,6 +131,11 @@ type linkPort struct {
 }
 
 func (l *linkPort) isolate() {
+	l.clients = nil
+	l.closeSockets()
+}
+
+func (l *linkPort) closeSockets() {
 	if l.tap >= 0 {
 		unix.Close(l.tap)
 		l.tap = -1
@@ -139,7 +144,6 @@ func (l *linkPort) isolate() {
 		unix.Close(l.ap)
 		l.ap = -1
 	}
-	l.clients = nil
 }
 
 func (l *linkPort) checkActive() error {
@@ -495,10 +499,23 @@ func superviseBound(phone net.HardwareAddr, mtu int, scan discover, binding *loc
 		port.publish("expired", err.Error())
 		return true
 	}
-	var until time.Time
+	var until, resumeAt, nextCheck time.Time
+	var home string
+	paused, needPair := false, false
 	for parent == os.Getppid() {
 		if locked || !exists("hotspot-on") {
-			port.isolate()
+			if !locked && binding != nil && exists("hotspot-hold") {
+				// Keep only this reservation's station leases in memory. Neither
+				// socket can forward while the phone has no address.
+				port.closeSockets()
+				paused = true
+				if time.Now().After(nextCheck) {
+					lockLost(binding.check(radio{index: binding.index, name: binding.name}))
+					nextCheck = time.Now().Add(500 * time.Millisecond)
+				}
+			} else if !paused || locked {
+				port.isolate()
+			}
 			if exists("hotspot-hold") && !exists("hotspot-quiet") {
 				if err := os.WriteFile("hotspot-quiet", []byte("1"), 0600); err != nil {
 					return err
@@ -511,11 +528,18 @@ func superviseBound(phone net.HardwareAddr, mtu int, scan discover, binding *loc
 				continue
 			}
 		}
+		if paused {
+			paused, needPair = false, true
+			resumeAt = time.Now()
+		}
 		select {
 		case <-stop:
 			return nil
 		case s := <-updates:
 			if lockLost(s.err) {
+				continue
+			}
+			if s.at.Before(resumeAt) {
 				continue
 			}
 			if time.Since(s.at) > 3*time.Second {
@@ -557,6 +581,24 @@ func superviseBound(phone net.HardwareAddr, mtu int, scan discover, binding *loc
 				port.publish(state, s.err.Error())
 				continue
 			}
+			// The scanner may have cached its first sample before the pause.
+			// Require a second post-resume inventory before reopening the port.
+			if needPair {
+				needPair = false
+				port.stations(s.stations)
+				continue
+			}
+			raw, err := os.ReadFile("lease")
+			fields := strings.Fields(string(raw))
+			if err != nil || len(fields) < 2 {
+				port.isolate()
+				continue
+			}
+			if home != fields[1] {
+				port.clients = nil
+			}
+			home = fields[1]
+			port.phoneIP = strings.SplitN(fields[0], "/", 2)[0]
 			if port.Index == 0 {
 				g, e := protect(s.radio, binding)
 				if e != nil {
@@ -581,8 +623,15 @@ func superviseBound(phone net.HardwareAddr, mtu int, scan discover, binding *loc
 					continue
 				}
 			}
-			if raw, err := os.ReadFile("lease"); err == nil {
-				port.phoneIP = strings.SplitN(string(raw), "/", 2)[0]
+			if !resumeAt.IsZero() {
+				for _, c := range port.clients {
+					c.requested = false
+					// Also count time spent asleep against the upstream TTL.
+					if !c.expiry.Round(0).After(time.Now()) {
+						c.IP = ""
+					}
+				}
+				resumeAt = time.Time{}
 			}
 			port.stations(s.stations)
 			if !port.verifiedIngress || len(port.clients) == 0 {

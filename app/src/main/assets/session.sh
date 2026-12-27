@@ -34,6 +34,7 @@ if [ "$mode" = check ]; then
     exit 0
 fi
 bridge=0
+rebindLimit=24
 wgRanges=
 owner=
 mac=
@@ -42,6 +43,7 @@ case "$mode" in
     start|start-wg) ;;
     start-bridge) bridge=1 ;;
     start-bridge-local)
+        rebindLimit=60
         read -r owner
         case "$owner" in ''|*[!0-9:]*|:*|*:|*:*:*) fail "专用热点身份无效";; *:*) bridge=1;; *) fail "未取得专用热点预约";; esac ;;
     *) fail "未知连接模式" ;;
@@ -497,6 +499,7 @@ remove_lookup() {
 }
 isolate_hotspot() {
     [ -n "${hp:-}" ] || return 0
+    rm -f hotspot-quiet
     : > hotspot-hold
     rm -f hotspot-on
     j=0
@@ -887,9 +890,22 @@ take_over() {
 }
 
 reacquire_lease() {
-    # A bridge must quarantine its stations immediately. Only a handset
-    # can keep the same WG/TAP and wait for udhcpc's next bound event.
-    [ "$bridge" = 0 ] && [ "$phase" = online ] || link_lost "DHCP 租约已失效"
+    # A second deconfig must neither tear down the session nor extend its deadline.
+    if [ "$phase" = rebind ]; then rm -f lease-lost; return 0; fi
+    [ "$phase" = online ] || link_lost "DHCP 租约已失效"
+    if grep -qx nak lease-lost; then
+        echo "LOG DHCP 服务器拒绝续租 (NAK)"
+    else
+        echo "LOG DHCP 客户端撤销租约 (deconfig)"
+    fi
+    if [ "$bridge" = 1 ]; then
+        # Only a dedicated AP has a pinned owner and radio. Close both
+        # forwarding sockets and confirm isolation before withdrawing the IP.
+        [ -n "$owner" ] || link_lost "DHCP 租约已失效"
+        isolate_hotspot
+        [ -f hotspot-quiet ] && kill -0 "$hp" 2>/dev/null || link_lost "无法确认专用热点已暂停转发"
+        echo "LOG 专用热点已暂停转发，保留热点和隧道"
+    fi
     read -r expiredAddress expiredHome other < lease || link_lost "无法读取原 DHCP 租约"
     # Do not fall through to the physical default, serve stale DNS, or
     # continue using an address the server may already have reassigned.
@@ -935,6 +951,11 @@ apply_lease() {
         echo "LEASE $leased $home $gateway $dnsList $mask"
         if [ "$bridge" = 1 ]; then : > hotspot-on; fi
     else
+        if [ "$phase" = rebind ] && [ "$bridge" = 1 ]; then
+            issue="无法恢复专用热点检查"
+            rm -f hotspot-hold hotspot-quiet && : > hotspot-on || return 1
+            echo "LOG 已重新取得地址，正在复核专用热点和隔离规则"
+        fi
         phase=online
         echo "RENEW $leased $home $gateway $dnsList $mask"
     fi
@@ -1002,12 +1023,12 @@ while :; do
             vx_failure "VXLAN 转发已停止 $(cat vx-error)" transient
         elif ! kill -0 "$dh" 2>/dev/null; then
             vx_failure "DHCP 客户端已退出，请检查 VTEP、VNI 和网桥" transient
+        elif [ "$phase" = rebind ] && [ $(($(date +%s)-start)) -ge "$rebindLimit" ]; then
+            link_lost "DHCP 续租失败，重新申请地址超时"
         elif [ -f lease-lost ]; then
             reacquire_lease
         elif [ -s offer ]; then
             apply_lease || vx_failure "$issue"
-        elif [ "$phase" = rebind ] && [ $(($(date +%s)-start)) -ge 24 ]; then
-            link_lost "DHCP 续租失败，重新申请地址超时"
         elif [ "$phase" = dhcp ] && [ $(($(date +%s)-start)) -ge 24 ]; then
             vx_failure "未获得 DHCP 地址，请检查 VTEP、VNI 和网桥" transient
         fi
