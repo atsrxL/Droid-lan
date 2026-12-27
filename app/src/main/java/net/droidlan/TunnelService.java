@@ -114,6 +114,7 @@ public final class TunnelService extends Service {
     static final String CLEANUP_PENDING="cleanupPending";
     static void update(){
         main.post(()->{
+            PadMateSession.refresh();
             LanTile.refresh();SystemLink.refreshIcons();
             Runnable task=listener;if(task!=null)task.run();
         });
@@ -240,9 +241,20 @@ public final class TunnelService extends Service {
         startForeground(ID,notification(status,null,0));
     }
     private void endTakeover(){
+        if(takeover!=null&&takeover.padMate!=null)takeover.padMate.handover=null;
         if(takeover!=null&&takeover==LocalApService.session()&&takeover.pending)
             takeover.result("自动桥接已取消，请重新尝试。");
         takeover=null;phone=null;phoneWG=null;
+    }
+    private void settleTakeover(boolean ready){
+        if(ready){endTakeover();return;}
+        // The AP can be revoked while a leased but unverified VXLAN is still healthy.
+        // Stop it first. The worker's cleanup result gates the one-shot phone restore.
+        if(!running||cancelled||restarting||sharedIsolated)return;
+        requestedOwner="";
+        restarting=true;
+        cancel();
+        update();
     }
     @Override public int onStartCommand(Intent intent,int flags,int startId){
         SystemLink.attach(this);
@@ -298,7 +310,8 @@ public final class TunnelService extends Service {
                     &&(claimed&&!p.sharedBridge()||replace&&localSelected(p));
             if(!valid||!p.cellular&&(owner!=null||shared!=null||target!=null)
                     ||replace&&(changingLayer||restarting||cancelled&&(!pauseAfter||auto))
-                    ||auto&&(!claimed||replace!=busy||checking)){
+                    ||auto&&(!claimed||replace!=busy||checking
+                    ||replace&&s.padMate!=null&&(active==null||transportChanged(this,p)))){
                 if(claimed)s.result("连接条件已变化，请重试桥接。");
                 log("专用热点或隧道配置已变化，已取消本次连接");
                 if(!busy){
@@ -308,14 +321,20 @@ public final class TunnelService extends Service {
                 return START_NOT_STICKY;
             }
             if(start&&busy)return START_NOT_STICKY;
-            checkVpn=Profile.index(this).getBoolean(SystemLink.VPN,false);
+            checkVpn=!(s!=null&&s.padMate!=null&&owner!=null)&&Profile.index(this).getBoolean(SystemLink.VPN,false);
             if(start){recovered();onlyWG=WG_START.equals(action);}
             endTakeover();
             requestedOwner=owner==null?"":owner;
             sharedProfile=shared;
             if(auto){
                 takeover=s;
-                if(replace&&active!=null&&!active.hotspot&&active.id.equals(target)){
+                // A cold start can wait for HomeWatch before launch installs a worker.
+                // Only this reservation owns that wait. Launch or replacement detaches it.
+                if(start&&s.padMate!=null)s.padMate.handover=ready->{
+                    if(!ready&&takeover==s&&s.pending&&!running)finishService();
+                };
+                // Once its reservation has gone, a previous local bridge is a phone tunnel again.
+                if(replace&&active!=null&&!bridging()&&active.id.equals(target)){
                     phone=active;phoneWG=activeWG;phoneOnlyWG=onlyWG;
                 }
             }
@@ -356,7 +375,8 @@ public final class TunnelService extends Service {
     static boolean localSelected(Profile p){
         LocalApService.Session s=LocalApService.session();
         return s!=null&&active!=null&&active.localBridge&&active.id.equals(p.id)
-                &&boundTo(LocalApService.ownerId())&&(p.localBridge||s.awaitingReady(p.id));
+                &&boundTo(LocalApService.ownerId())&&(p.localBridge||s.awaitingReady(p.id)
+                ||s.padMate!=null&&s.profileId.equals(p.id));
     }
     static boolean bridging(){
         return active!=null&&active.hotspot&&(!active.localBridge||boundTo(LocalApService.ownerId()));
@@ -364,11 +384,19 @@ public final class TunnelService extends Service {
     static boolean transportChanged(Context ctx,Profile p){
         if(active==null)return false;
         boolean disabling=bridging()&&(active.localBridge?!localSelected(p):!p.sharedBridge());
-        return disabling||wgChanged(ctx,p)||(wgOnly()?!active.wgRoutes.equals(p.wgRoutes):!Arrays.equals(active.v,p.v));
+        return disabling||modeChanged(ctx,active,activeWG,wgOnly(),p);
+    }
+    private static boolean modeChanged(Context ctx,Profile original,String network,boolean standalone,Profile p){
+        // Routes belong to standalone WG. VXLAN edits are inactive until the next upgrade.
+        return wgChanged(ctx,original,network,p)||(standalone?!original.wgRoutes.equals(p.wgRoutes)
+                :!Arrays.equals(original.v,p.v));
     }
     static boolean wgChanged(Context ctx,Profile p){
-        if(!active.id.equals(p.id)||!activeWG.equals(Profile.network(p,ctx)))return true;
-        for(int i=0;i<5;i++)if(!active.v[i].equals(p.v[i]))return true;
+        return wgChanged(ctx,active,activeWG,p);
+    }
+    private static boolean wgChanged(Context ctx,Profile original,String network,Profile p){
+        if(!original.id.equals(p.id)||!network.equals(Profile.network(p,ctx)))return true;
+        for(int i=0;i<5;i++)if(!original.v[i].equals(p.v[i]))return true;
         return false;
     }
     private void reconnect(){
@@ -451,7 +479,8 @@ public final class TunnelService extends Service {
             selected=new Profile(this);
             boolean restoring=false;
             if(takeover!=null){
-                if(!selected.id.equals(takeover.target)||selected.hotspot&&!selected.localBridge){
+                if(!selected.id.equals(takeover.target)||selected.hotspot&&!selected.localBridge
+                        ||phone!=null&&takeover.padMate!=null&&modeChanged(this,phone,phoneWG,phoneOnlyWG,selected)){
                     log("隧道配置已切换，已取消自动桥接");finishService();return;
                 }
                 if(takeover==LocalApService.session()&&requestedOwner.equals(LocalApService.ownerId())){
@@ -459,6 +488,7 @@ public final class TunnelService extends Service {
                 }else if(phone!=null){
                     // Only a confirmed shutdown of this phone session may reach launch again.
                     selected=phone;onlyWG=phoneOnlyWG;restoring=true;requestedOwner="";
+                    selected.hotspot=selected.localBridge=false;
                     log("专用热点已停止，恢复原手机隧道");
                 }else{
                     log("专用热点已停止，已取消自动桥接");finishService();return;
@@ -472,8 +502,12 @@ public final class TunnelService extends Service {
             activeOwner=selected.localBridge?requestedOwner:"";
             active=selected;
             activeWG=restoring?phoneWG:Profile.network(selected,this);
-            if(takeover!=null&&!restoring)takeover.launched();
-            endTakeover();
+            if(takeover!=null&&!restoring){
+                // Commit the handover only when PadMate can actually receive a guarded AP and lease.
+                if(phone!=null&&takeover.padMate!=null)takeover.padMate.handover=this::settleTakeover;
+                takeover.launched();
+                if(phone==null||takeover.padMate==null)endTakeover();
+            }else endTakeover();
         }
         running=true;waiting=false;cancelled=false;pauseAfter=false;
         rx=tx=last=since=0;clearRates();
@@ -719,7 +753,8 @@ public final class TunnelService extends Service {
                             stoppingRadio=true;
                             hotspotReport="{\"State\":\"isolated\",\"Detail\":\"隧道中断，正在停止专用热点\"}";
                             step("隧道中断，正在停止专用热点");
-                            main.post(()->{if(child==p)LocalApService.stopBound(owner,()->RootPipe.disconnect(p));});
+                            main.post(()->{if(child==p)LocalApService.stopBound(owner,
+                                    "隧道中断，已停止专用热点",()->RootPipe.disconnect(p));});
                             continue;
                         }
                         sharedIsolated=true;
@@ -882,7 +917,8 @@ public final class TunnelService extends Service {
             else if(!completed && fault.isEmpty())log("已断开");
             boolean confirmed=closed&&cleanupError.isEmpty()&&(checking?repairing&&completed:started);
             // EOF alone cannot establish that the shell left the kernel alone.
-            if(confirmed||!checking&&noSession&&!started&&!wasPending&&cleanupError.isEmpty()){
+            boolean clean=confirmed||!checking&&noSession&&!started&&!wasPending&&cleanupError.isEmpty();
+            if(clean){
                 Profile.index(this).edit().putBoolean(CLEANUP_PENDING,false).commit();
                 autoRepairTried=false;
             }
@@ -907,7 +943,16 @@ public final class TunnelService extends Service {
                 else if(hadLease)ResolverFlush.request(this,confirmed?"Droid LAN 已结束本次 DNS 会话":"未确认 Droid LAN 会话清理结果");
                 running=false;lease=LeaseInfo.EMPTY;hotspotReport="";dns6=ipv6=dnsWarning="";address="";subnet="";
                 LocalApService.Session s=LocalApService.session();
-                if(s!=null&&s.awaitingReady(config.id)){
+                boolean padMate=takeover!=null&&takeover.padMate!=null;
+                boolean safe=clean||p==null&&!Profile.index(this).getBoolean(CLEANUP_PENDING,false);
+                if(restarting&&padMate&&!safe){
+                    restarting=false;
+                    if(fault.isEmpty())fault="未确认旧连接已清理，请检查日志后重新连接";
+                }
+                boolean rollback=config.localBridge&&phone!=null&&padMate
+                        &&!cancelled&&!restarting&&!sharedIsolated&&watch!=null&&safe
+                        &&config.id.equals(Profile.selected(this));
+                if(s!=null&&(s.awaitingReady(config.id)||s==takeover&&config.localBridge&&boundTo(LocalApService.ownerId()))){
                     s.clearBridge();
                     if(!restarting)s.result(fault.isEmpty()?"隧道未就绪，请重新尝试。":fault);
                 }
@@ -918,6 +963,13 @@ public final class TunnelService extends Service {
                 boolean detached=config.localBridge&&!radioLoss&&!owner.equals(LocalApService.ownerId());
                 boolean retry=retryable&&!cancelled&&watch!=null&&(!config.hotspot||detached)
                         &&(full||keepWG()||away)&&config.id.equals(Profile.selected(this));
+                if(rollback){
+                    // Re-enter the normal home/network checks. launch() consumes the backup once.
+                    requestedOwner="";fault="";waiting=false;
+                    selected=new Profile(this);
+                    watch.refresh();
+                    return;
+                }
                 if(!checking&&!fault.isEmpty()&&(!cancelled||!confirmed))
                     reportLoss(fault,retry);
                 if(restarting&&fault.isEmpty()&&watch!=null){

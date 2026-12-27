@@ -1,5 +1,7 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android" package="net.droidlan" android:versionCode="41" android:versionName="0.11.10-experimental">
     <uses-sdk android:minSdkVersion="33" android:targetSdkVersion="35"/>
+    <permission android:name="net.droidlan.permission.PADMATE_BRIDGE" android:protectionLevel="signature"/>
+    <queries><package android:name="cc.atsx.blehotspot.server"/></queries>
     <uses-feature android:name="android.hardware.wifi" android:required="false"/>
     <uses-permission android:name="android.permission.INTERNET"/>
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/>
@@ -29,6 +31,7 @@
             <intent-filter><action android:name="android.service.quicksettings.action.QS_TILE"/></intent-filter>
             <meta-data android:name="android.service.quicksettings.TOGGLEABLE_TILE" android:value="true"/>
         </service>
+        <service android:name=".PadMateService" android:exported="true" android:permission="net.droidlan.permission.PADMATE_BRIDGE"/>
         <service android:name=".LocalApService" android:foregroundServiceType="connectedDevice" android:exported="false"/>
         <service android:name=".TunnelService" android:foregroundServiceType="specialUse" android:exported="false">
             <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE" android:value="User-controlled WireGuard and VXLAN tunnel with a DHCP client on a rooted tablet"/>

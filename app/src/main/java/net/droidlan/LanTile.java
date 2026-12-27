@@ -64,7 +64,7 @@ public abstract class LanTile extends TileService {
                 // Release just the radio reservation, as on the hotspot page.
                 return new State(Action.STOP_AP,detail);
             }
-            if(session!=null&&(session.pending||!session.active()))return new State(Action.STOP_AP,"正在启动热点");
+            if(session!=null&&(session.pending||!session.active()||session.padMate!=null))return new State(Action.STOP_AP,"正在启动热点");
             if(session!=null&&session.fromTile&&!session.bridgeError.isEmpty())
                 return new State(Action.STOP_AP,"桥接失败，点按关闭热点");
             if(busy&&!waiting&&!wgOnly()&&address.isEmpty())return new State(Action.DISABLED,"请等待本机连接");

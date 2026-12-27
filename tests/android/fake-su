@@ -127,6 +127,12 @@ if [ -e "$fixture.stale" ] && [ "$host" = 203.0.113.42 ];then
     exit 1
 fi
 echo WG_READY
+if [ "$mode" = start-bridge-local ] && [ -e "$fixture.bridge-fail" ];then
+    hold bridge-fail
+    echo 'ERROR 专用热点检查失败'
+    if [ ! -e "$fixture.unclean" ];then echo CLOSED;fi
+    exit 1
+fi
 if [ -e "$fixture.hold-timeout" ];then
     hold timeout
     echo WG_TIMEOUT

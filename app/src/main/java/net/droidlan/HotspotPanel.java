@@ -163,10 +163,11 @@ final class HotspotPanel {
         boolean refused=canRetry(session);
         boolean retry=refused;
         toggle.setChecked(wanted||probing);
-        toggle.setEnabled(!probing&&(session==null||session.active())&&!checking&&!restarting&&(!busy||waiting||!address.isEmpty()));
+        boolean padMate=session!=null&&session.padMate!=null;
+        toggle.setEnabled(!padMate&&!probing&&(session==null||session.active())&&!checking&&!restarting&&(!busy||waiting||!address.isEmpty()));
         boolean pending=!address.isEmpty()&&(bridging()!=wanted||staleOwner&&dedicated);
         apply.setText(retry?"重试桥接":"应用并重连");
-        apply.setVisibility((retry||pending)&&!probing&&!restarting?View.VISIBLE:View.GONE);
+        apply.setVisibility(!padMate&&(retry||pending)&&!probing&&!restarting?View.VISIBLE:View.GONE);
         release.setVisibility(sharedIsolated?View.VISIBLE:View.GONE);
         String label;
         if(staleOwner){

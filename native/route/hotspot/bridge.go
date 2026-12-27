@@ -388,6 +388,7 @@ func exists(file string) bool { _, e := os.Stat(file); return e == nil }
 type report struct {
 	State, Detail string
 	Clients       []*client
+	ApBytes       *uint64 `json:",omitempty"`
 	Guard         int  `json:",omitempty"`
 	Verifying     bool `json:",omitempty"`
 }
@@ -396,6 +397,15 @@ func (l *linkPort) publish(state, detail string) {
 	msg := report{State: state, Detail: detail}
 	if state == "ready" || state == "active" {
 		msg.Guard = l.Token
+		// Station counters disappear on disconnect. Sample the bound AP itself
+		// so PadMate's idle policy can compare totals across station changes.
+		if link, err := netlink.LinkByIndex(l.Index); err == nil {
+			a := link.Attrs()
+			if a.Name == l.Name && a.HardwareAddr.String() == l.MAC && a.Statistics != nil {
+				total := a.Statistics.RxBytes + a.Statistics.TxBytes
+				msg.ApBytes = &total
+			}
+		}
 		for _, c := range l.clients {
 			msg.Clients = append(msg.Clients, c)
 			if state == "ready" && c.IP != "" {

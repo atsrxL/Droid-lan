@@ -199,6 +199,7 @@ get_addr wifi1 nsenter -t "$client1" -n
 get_addr wifi2 nsenter -t "$client2" -n
 wait "$capture";wait "$watchlan"
 wait_for grep active bridge.log
+wait_for grep -E '"ApBytes":[1-9][0-9]*' bridge.log
 grep -q '^offer 192.168.125.1$' offers
 ! grep -v '^offer 192.168.125.1$' offers || exit 1
 ! grep -v '^offer 192.168.125.1$' landump || exit 1

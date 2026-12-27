@@ -63,6 +63,29 @@ final class LocalApPanel {
         a.click(configRow,this::configure);
         a.block(box,configRow);
 
+        if(LocalApService.supported(a)){
+            Switch allow=a.switchControl();
+            allow.setContentDescription("允许 PadMate 调用");
+            allow.setChecked(PadMateService.allowed(a));
+            allow.setOnCheckedChangeListener((v,checked)->{
+                boolean before=PadMateService.allowed(a);
+                if(checked==before)return;
+                allow.setChecked(before);
+                if(before){
+                    allow.setChecked(PadMateService.setAllowed(a,false));
+                    return;
+                }
+                a.confirm("允许 PadMate 自动桥接？",
+                        "同签名的 PadMate 服务端可在后台创建 Y700 专属热点，通过当前配置接入隔离测试网。"
+                        +"手机隧道可能重连，停止热点后手机保持连接。关闭授权会停止本次专属热点。",
+                        "取消","允许",()->{
+                            allow.setChecked(PadMateService.setAllowed(a,true));
+                            if(!allow.isChecked())a.toast("无法保存 PadMate 授权");
+                        });
+            });
+            a.groupedRow(box,true,"hotspot",a.ui.teal,"允许 PadMate 调用",
+                    "为 Y700 临时创建桥接热点，使用独立名称和密码。",allow,allow::performClick);
+        }
         a.line(box);
         LinearLayout actions=a.row();
         actions.setPadding(a.dp(a.cardPad),a.dp(12),a.dp(a.cardPad),a.dp(13));
@@ -110,7 +133,8 @@ final class LocalApPanel {
         wasLoading=loading;
         boolean pending=session!=null&&session.pending;
         boolean blocked=session!=null&&!session.errorFor(Profile.selected(a)).isEmpty();
-        share.setEnabled(!pending&&!blocked&&(!localBridge||bridgeReady));
+        boolean padMate=session!=null&&session.padMate!=null;
+        share.setEnabled(!padMate&&!pending&&!blocked&&(!localBridge||bridgeReady));
         share.setAlpha(share.isEnabled()?1f:.45f);
         if(!share.isEnabled()&&credentials!=null)credentials.dialog.dismiss();
         if(displayed!=session){
@@ -118,8 +142,8 @@ final class LocalApPanel {
             displayed=session;
         }
         boolean active=session!=null&&session.active();
-        share.setVisibility(active?View.VISIBLE:View.GONE);
-        shareGap.setVisibility(active?View.VISIBLE:View.GONE);
+        share.setVisibility(active&&!padMate?View.VISIBLE:View.GONE);
+        shareGap.setVisibility(active&&!padMate?View.VISIBLE:View.GONE);
         boolean available=Build.VERSION.SDK_INT>=37&&wifi&&!systemBridge;
         primary.setEnabled(!loading&&(session!=null||available));
         primary.setAlpha(primary.isEnabled()?1f:.48f);
@@ -134,7 +158,8 @@ final class LocalApPanel {
         if(session!=null){
             note=session.config.name+"  ·  "+session.config.bandLabel()+(active?"  ·  "+session.securityLabel():"")
                     +"  ·  Root";
-            if(active&&pending)note+="\n正在检查热点身份和隔离条件，请稍候。";
+            if(padMate)note+="\nPadMate · Y700 专属 · "+(bridgeReady?"已就绪，由 PadMate 通知平板连接。":"正在等待桥接就绪。");
+            else if(active&&pending)note+="\n正在检查热点身份和隔离条件，请稍候。";
             else if(blocked)note+="\n未桥接 · "+session.bridgeError;
             else if(localBridge){
                 if(bridgeReady)note+="\n桥接已就绪。已连接的终端请重连 Wi-Fi 获取新地址。";
@@ -291,7 +316,7 @@ final class LocalApPanel {
     }
     private void share(){
         LocalApService.Session session=LocalApService.session();
-        if(session==null||!session.active())return;
+        if(session==null||session.padMate!=null||!session.active())return;
         Config c=session.config;
         Sheet s=credentials=a.sheet("连接专用热点");
         s.dialog.getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);

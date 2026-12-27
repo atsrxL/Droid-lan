@@ -80,6 +80,7 @@ public class LocalApService extends Service {
         return s==null?"":s.owner;
     }
     static void changed(){
+        PadMateSession.refresh();
         LanTile.refresh();
         SystemLink.refreshIcons();
         if(listener!=null)listener.run();
@@ -120,6 +121,9 @@ public class LocalApService extends Service {
 
     // Credentials never enter an Intent, a Bundle, a log, a notification or profile storage.
     static void enqueue(Context context,Config config,boolean autoBridge){
+        enqueue(context,config,autoBridge,null);
+    }
+    static void enqueue(Context context,Config config,boolean autoBridge,PadMateSession padMate){
         if(!Profile.hasCellular(context)||current!=null)return;
         pendingLoad=0;
         if(!config.problem().isEmpty()){failure=config.problem();changed();return;}
@@ -129,6 +133,7 @@ public class LocalApService extends Service {
             failure="请先停用家庭桥接并完成待应用的重连。";changed();return;
         }
         failure="";current=new Session(config,p.id,autoBridge);
+        current.padMate=padMate;
         try{
             if(context.startForegroundService(new Intent(context,LocalApService.class))==null){
                 current=null;failure="未能启动专用热点服务。";
@@ -158,6 +163,7 @@ public class LocalApService extends Service {
     static final class Session {
         final Config config;
         final String profileId;
+        PadMateSession padMate;
         private RootApClient client;
         private Runnable ended;
         private String securityLabel="";
@@ -218,7 +224,7 @@ public class LocalApService extends Service {
         void confirmed(Context app,String profile){
             if(!target.equals(profile)||!profile.equals(Profile.selected(app)))return;
             Profile p=new Profile(app);
-            if(granting&&!p.localBridge&&!p.saveBridge(true,true)){
+            if(padMate==null&&granting&&!p.localBridge&&!p.saveBridge(true,true)){
                 TunnelService.log("桥接已就绪，未能保存开关，本次连接仍有效");
                 android.widget.Toast.makeText(app,"桥接已就绪，未能保存开关",android.widget.Toast.LENGTH_LONG).show();
             }
@@ -229,6 +235,7 @@ public class LocalApService extends Service {
         // reservation and both directions of isolation before admitting clients.
         void bridge(Context context,String target){
             if(this!=current||!active()||probe!=null||ticket!=0)return;
+            if(padMate!=null&&!profileId.equals(target)){finish("隧道配置已切换");return;}
             this.target=target;
             Context app=context.getApplicationContext();
             if(!target.equals(Profile.selected(app))){result("隧道配置已切换，请重新启用桥接。");return;}
@@ -277,6 +284,7 @@ public class LocalApService extends Service {
             cancelProbe();
             owner="";current=null;failure=cause;
             if(client!=null)client.stop();
+            if(padMate!=null)padMate.ended(cause,worker);
             if(ended!=null)ended.run();
             changed();
         }
@@ -285,9 +293,14 @@ public class LocalApService extends Service {
     // Release only the Binder reservation used by this tunnel. Keep the native
     // quarantine until the owner pipe has closed, without blocking the UI.
     static void stopBound(String id,Runnable done){
+        stopBound(id,"",done);
+    }
+    static void stopBound(String id,String reason,Runnable done){
         Session s=current;
         if(s==null||id.isEmpty()||!s.owner.equals(id)){done.run();return;}
-        s.finish("");
+        // TunnelService is already unwinding this worker. Do not start a second disconnect.
+        if(s.padMate!=null)s.padMate.handover=null;
+        s.finish(reason);
         new Thread(()->{
             try{if(s.worker!=null)s.worker.join(4000);}catch(InterruptedException e){Thread.currentThread().interrupt();}
             done.run();

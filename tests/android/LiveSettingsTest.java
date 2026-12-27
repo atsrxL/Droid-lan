@@ -5,6 +5,7 @@ import android.app.Notification;
 import android.app.NotificationManager;
 import android.content.Context;
 import android.content.Intent;
+import android.os.Build;
 import android.os.Looper;
 import android.view.View;
 import android.widget.EditText;
@@ -24,6 +25,8 @@ import org.robolectric.android.controller.ActivityController;
 import org.robolectric.android.controller.ServiceController;
 import org.robolectric.annotation.Config;
 import org.robolectric.shadows.ShadowAlertDialog;
+import org.robolectric.util.ReflectionHelpers;
+import net.droidlan.ipc.PadMateProtocol;
 import static net.droidlan.UiTestSupport.*;
 import static net.droidlan.TunnelService.*;
 import static org.junit.Assert.*;
@@ -719,6 +722,125 @@ public final class LiveSettingsTest {
         assertEquals(1,Files.readAllLines(fixture("local-count")).size());
         assertFalse(new Profile(a).localBridge);
         assertFalse(view(a,"连接二维码").isEnabled());
+    }
+    private String attachPadMate(String owner)throws Exception{
+        String id=java.util.UUID.randomUUID().toString();
+        PadMateService.setAllowed(a,true);
+        shadowOf(a.getPackageManager()).setSystemFeature(android.content.pm.PackageManager.FEATURE_WIFI,true);
+        int sdk=Build.VERSION.SDK_INT;
+        try{
+            ReflectionHelpers.setStaticField(Build.VERSION.class,"SDK_INT",37);
+            PadMateProtocol.Result r=PadMateSession.handle(a,PadMateProtocol.REQUEST,id,0,PadMateProtocol.listener(()->{}));
+            assertEquals(r.error,PadMateProtocol.PENDING,r.state);
+        }finally{ReflectionHelpers.setStaticField(Build.VERSION.class,"SDK_INT",sdk);}
+        assertNotNull(shadowOf(a.getApplication()).getNextStartedService());
+        LocalApService.Session s=LocalApService.session();
+        s.started("WPA2",owner);
+        s.bridge(a,p.id);
+        waitFor(()->shadowOf(a.getApplication()).peekNextStartedService()!=null);
+        deliver(busy?RECONNECT:START);
+        return id;
+    }
+    @Test public void cancelledPadMateColdStartReleasesHomeWaitAndAcceptsNextRequest()throws Exception{
+        prepare(22);
+        p.home=new HomeNetwork("Home","192.168.123.0/24");
+        p.homeEnabled=p.resumeAway=true;p.save();
+        HomeWatch watch=HomeWatch.get(a);watch.internet=true;
+        for(boolean expire:new boolean[]{false,true}){
+            watch.state=HomeNetwork.State.HOME;
+            String id=attachPadMate("1234:56789");
+            assertTrue(busy&&waiting);
+            if(expire){
+                shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(61));
+                assertEquals(PadMateProtocol.FAILED,PadMateSession.handle(a,PadMateProtocol.STATUS,id,0,null).state);
+            }else assertEquals(PadMateProtocol.IDLE,PadMateSession.handle(a,PadMateProtocol.STOP,id,0,null).state);
+            assertNull(LocalApService.session());assertFalse(busy);assertFalse(waiting);
+        }
+    }
+    @Test public void padMateColdStartAfterLaunchKeepsConnectedPhone()throws Exception{
+        prepare(22);
+        String id=attachPadMate("1234:56789");
+        waitFor(()->connected()&&bridging()&&!LocalApService.session().granting);
+        assertEquals(PadMateProtocol.IDLE,PadMateSession.handle(a,PadMateProtocol.STOP,id,0,null).state);
+        assertTrue(connected());assertFalse(bridging());
+    }
+    @Test public void failedPadMateBeforeLeaseRestoresPhoneOnce()throws Exception{
+        start(22);signal("bridge-fail","");
+        String id=attachPadMate("1234:56789");
+        waitFor(()->connected()&&logs().contains("恢复原手机隧道"));
+        assertNull(LocalApService.session());assertFalse(effective(p).hotspot);
+        assertEquals(PadMateProtocol.FAILED,PadMateSession.handle(a,PadMateProtocol.STATUS,id,0,null).state);
+        assertNull(lossNotice());
+    }
+    @Test public void failedPadMateRestoresWgOnly()throws Exception{
+        prepare(22);call(WG_START);awaitWG();
+        signal("bridge-fail","");attachPadMate("1234:56789");
+        waitFor(()->wgOnly()&&logs().contains("恢复原手机隧道"));
+        assertFalse(effective(p).hotspot);assertNull(LocalApService.session());
+    }
+    @Test public void unusedWgRouteEditsDoNotAbortFullPhoneTakeover()throws Exception{
+        start(22);
+        assertTrue(p.saveWGOptions(false,"172.19.0.0/16"));
+        assertFalse(transportChanged(a,new Profile(a)));
+        attachPadMate("1234:56789");
+        waitFor(()->connected()&&bridging()&&!LocalApService.session().granting);
+        LocalApService.stop(a);
+        assertTrue(connected());assertFalse(bridging());
+        assertEquals("172.19.0.0/16",new Profile(a).wgRoutes);
+    }
+    @Test public void repeatedUnverifiedBridgeStopsReturnToWgDespiteVxlanEdits()throws Exception{
+        prepare(91);call(WG_START);awaitWG();
+        p.v[5]="317";p.v[6]="4788";p.v[7]="1300";p.save();
+        assertFalse(transportChanged(a,new Profile(a)));
+        for(String owner:new String[]{"1234:56789","2234:77789"}){
+            if(owner.startsWith("2"))signal("second-owner","");
+            String id=attachPadMate(owner);
+            waitFor(()->connected()&&bridging()&&hotspotReport.contains("blocked"));
+            assertEquals("317",effective(p).v[5]);
+            assertEquals(PadMateProtocol.IDLE,PadMateSession.handle(a,PadMateProtocol.STOP,id,0,null).state);
+            waitFor(TunnelService::wgOnly);
+            assertNull(LocalApService.session());assertFalse(effective(p).hotspot);
+            assertEquals("317",new Profile(a).v[5]);
+        }
+        assertEquals(2,logs().split("恢复原手机隧道",-1).length-1);
+    }
+    @Test public void timedOutUnverifiedBridgeRestoresWgOnly()throws Exception{
+        prepare(91);call(WG_START);awaitWG();
+        String id=attachPadMate("1234:56789");
+        waitFor(()->connected()&&bridging()&&hotspotReport.contains("blocked"));
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(61));
+        waitFor(TunnelService::wgOnly);
+        assertEquals(PadMateProtocol.FAILED,PadMateSession.handle(a,PadMateProtocol.STATUS,id,0,null).state);
+        assertNull(LocalApService.session());assertFalse(effective(p).hotspot);
+    }
+    @Test public void cancellingSecondPadMateDuringReconnectRestoresDetachedPhone()throws Exception{
+        start(22);attachPadMate("1234:56789");
+        waitFor(()->connected()&&bridging()&&!LocalApService.session().granting);
+        LocalApService.stop(a);
+        assertFalse(bridging());assertTrue(effective(p).hotspot);
+        signal("second-owner","");
+        attachPadMate("2234:77789");LocalApService.stop(a);
+        waitFor(()->connected()&&logs().contains("恢复原手机隧道"));
+        assertFalse(effective(p).hotspot);
+    }
+    @Test public void unconfirmedPadMateCleanupCannotRestartPhone()throws Exception{
+        start(22);signal("bridge-fail","");signal("unclean","");
+        attachPadMate("1234:56789");waitFor(()->!busy);
+        assertFalse(logs().contains("恢复原手机隧道"));
+        assertTrue(Profile.index(a).getBoolean(CLEANUP_PENDING,false));
+    }
+    @Test public void explicitTunnelStopCancelsPadMateRollback()throws Exception{
+        start(22);signal("bridge-fail","");hold("bridge-fail");
+        attachPadMate("1234:56789");waitFor(()->bridging()&&wgReady);
+        call(STOP);release("bridge-fail");waitFor(()->!busy);
+        assertFalse(logs().contains("恢复原手机隧道"));
+    }
+    @Test public void padMateLossAfterReadyReturnsFailureWithoutRollback()throws Exception{
+        hold("loss");start(92);String id=attachPadMate("1234:56789");
+        waitFor(()->connected()&&bridging()&&!LocalApService.session().granting);
+        release("loss");waitFor(()->!busy);
+        assertFalse(logs().contains("恢复原手机隧道"));
+        assertEquals(PadMateProtocol.FAILED,PadMateSession.handle(a,PadMateProtocol.STATUS,id,0,null).state);
     }
     private void connectDedicated(int endpoint)throws Exception{
         start(endpoint);
