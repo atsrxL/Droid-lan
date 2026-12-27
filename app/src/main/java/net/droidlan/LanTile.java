@@ -48,6 +48,9 @@ public abstract class LanTile extends TileService {
         }
     }
     static State state(Context context,boolean ap){
+        return state(context,ap,null);
+    }
+    static State state(Context context,boolean ap,Profile saved){
         if(checking||restarting)return new State(Action.DISABLED,"请稍候");
         if(sharedIsolated)return new State(Action.DISABLED,"请先结束隔离");
         Profile live=effective(null);
@@ -68,7 +71,7 @@ public abstract class LanTile extends TileService {
         }else if(busy&&!wgOnly()){
             return new State(Action.STOP_ALL,bridging()?"关闭时同时停止热点":address.isEmpty()?phase:address);
         }
-        Profile p=new Profile(context);
+        Profile p=saved==null?new Profile(context):saved;
         if(ap&&p.sharedBridge())return new State(Action.DISABLED,"请先停用系统共享桥接");
         if(!connectionProblem(context,p).isEmpty())return new State(Action.DISABLED,"请先检查隧道配置");
         if(ap)return new State(session==null?Action.START_AP:Action.BRIDGE,
@@ -98,7 +101,9 @@ public abstract class LanTile extends TileService {
         if(isLocked())unlockAndRun(toggle);else toggle.run();
     }
     static void toggle(Context context,boolean ap){
-        State next=state(context,ap);
+        perform(context,state(context,ap));
+    }
+    static void perform(Context context,State next){
         switch(next.action){
             case CONNECT:send(context,START);break;
             case UPGRADE:send(context,VX_START);break;

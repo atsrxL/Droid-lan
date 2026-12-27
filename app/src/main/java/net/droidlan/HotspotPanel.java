@@ -15,6 +15,7 @@ final class HotspotPanel {
     private final Switch toggle;
     private final TextView state,info,devices,empty,apply,release,inspect;
     private final LinearLayout rows;
+    private final HotspotCheck.Clients inventory=new HotspotCheck.Clients();
     private String rendered="";
 
     HotspotPanel(MainActivity activity,Profile profile,LinearLayout parent){
@@ -77,7 +78,7 @@ final class HotspotPanel {
         a.block(box,diagRow);
         a.block(parent,box);
 
-        TextView foot=a.text("首页连接只供本机使用。启动专用热点时默认自动检查并桥接。",12,a.ui.muted,false);
+        TextView foot=a.text("概览页的圆形按钮连接本机。点「启动桥接热点」可直接创建专用热点并桥接。",12,a.ui.muted,false);
         a.pad(foot,4,6);a.block(parent,foot);
 
         LinearLayout clientsHead=a.row();clientsHead.setPadding(a.dp(4),a.dp(10),a.dp(4),a.dp(6));
@@ -87,7 +88,7 @@ final class HotspotPanel {
         LinearLayout clients=a.groupCard();
         empty=a.text("",13,a.ui.sub,false);a.pad(empty,14,13);a.block(clients,empty);
         rows=a.column();a.block(clients,rows);
-        inspect=a.button("读取终端 · Root",a.ui.action,a.ui.soft,local::inspectClients);
+        inspect=a.button("读取终端 · Root",a.ui.action,a.ui.soft,()->inventory.inspect(a));
         LinearLayout.LayoutParams lp=a.lp(MainActivity.FULL,MainActivity.AUTO,0);
         lp.setMargins(a.dp(14),0,a.dp(14),a.dp(12));clients.addView(inspect,lp);
         a.block(parent,clients);
@@ -130,10 +131,12 @@ final class HotspotPanel {
         }catch(JSONException ignored){return "状态未知";}
     }
     static boolean ready(String report){
-        try{
-            String state=new JSONObject(report).optString("State");
-            return "ready".equals(state)||"active".equals(state);
-        }catch(JSONException e){return false;}
+        try{return ready(new JSONObject(report));}
+        catch(JSONException e){return false;}
+    }
+    static boolean ready(JSONObject data){
+        String state=data.optString("State");
+        return "ready".equals(state)||"active".equals(state);
     }
     static String summary(){
         if(hotspotReport.isEmpty())return "等待检查";
@@ -198,16 +201,17 @@ final class HotspotPanel {
         }
         info.setText(note);
         JSONArray list=live||ready?data.optJSONArray("Clients"):null;
-        boolean standalone=session!=null&&session.active()&&!probing&&!localMode&&!wanted;
+        boolean standalone=session!=null&&session.active()&&!probing&&!localMode&&!wanted&&!usesOwner(owner);
+        inventory.bind(standalone?session:null);
         inspect.setVisibility(standalone?View.VISIBLE:View.GONE);
-        inspect.setEnabled(!local.reading);
-        inspect.setText(local.reading?"正在读取…":local.inventory==null?"读取终端 · Root":"刷新终端 · Root");
-        if(standalone)list=local.inventory==null?null:local.inventory.optJSONArray("Clients");
+        inspect.setEnabled(!inventory.reading);
+        inspect.setText(inventory.action());
+        if(standalone)list=inventory.data==null?null:inventory.data.optJSONArray("Clients");
         int count=list==null?0:list.length();
         devices.setText(list!=null?"关联终端 · "+count:"关联终端");
         empty.setVisibility(count==0?View.VISIBLE:View.GONE);
         empty.setText(list!=null?"暂无关联终端。":standalone?
-                (local.inventory==null?"按需读取当前终端和无线流量，仅在此页显示。":local.inventory.optString("Error","无法读取，请检查 Root 授权。")):
+                (inventory.data==null?"按需读取当前终端和无线流量，仅在此页显示。":inventory.data.optString("Error","无法读取，请检查 Root 授权。")):
                 staleOwner?"原专用热点已变更，重新桥接后可查看终端。":
                 "桥接后可查看终端 IP、MAC 和转发流量。");
         String key=list==null?"":(standalone?"local":"bridge")+list;

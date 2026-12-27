@@ -76,6 +76,13 @@ final class Artwork extends View {
             case "trash":
                 shape(c,3,6,21,6);shape(c,5,6,6,20,8,21,16,21,18,20,19,6);
                 shape(c,9,5,10,3,14,3,15,5);shape(c,10,10,10,17);shape(c,14,10,14,17);break;
+            case "start":
+                fill(ink);
+                Path play=new Path();
+                play.moveTo(5,5);play.quadTo(5,1,8.5f,3);play.lineTo(20,10);
+                play.quadTo(23,12,20,14);play.lineTo(8.5f,21);play.quadTo(5,23,5,19);
+                play.close();c.drawPath(play,pen);break;
+            case "stop":fill(ink);c.drawRoundRect(4,4,20,20,3,3,pen);break;
             case "play":shape(c,6,4,19,12,6,20,6,4);break;
             case "pause":stroke(ink,2.5f);shape(c,8,5,8,19);shape(c,16,5,16,19);break;
             case "x":shape(c,6,6,18,18);shape(c,18,6,6,18);break;

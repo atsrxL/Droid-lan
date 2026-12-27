@@ -4,6 +4,8 @@ import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.content.ActivityNotFoundException;
 import android.content.Intent;
+import android.graphics.Canvas;
+import android.graphics.Paint;
 import android.graphics.Typeface;
 import android.net.ConnectivityManager;
 import android.net.LinkProperties;
@@ -17,16 +19,16 @@ import java.util.Locale;
 import static net.droidlan.MainActivity.*;
 import static net.droidlan.TunnelService.*;
 
-/** Surge 01A dashboard: master control card + 3-way mode segment + live sparkline + grouped stack. */
+/** Live tunnel controls, bridge clients and network details. */
 final class Dashboard {
     private final MainActivity a;
     private final LinearLayout body;
     private final Palette ui;
     private final Profile p;
     private final HomeWatch watch;
-    private final TextView[] readings=new TextView[3];
-    private TextView speedDown,speedUp;
+    private TextView elapsed,received,sent,speedDown,speedUp;
     private SparklineView sparkline;
+    private DashboardHotspot hotspot;
     private String rendered;
     private HomeNetwork observed;
     private LeaseInfo displayed;
@@ -46,19 +48,26 @@ final class Dashboard {
         ConnectivityManager cm=a.getSystemService(ConnectivityManager.class);
         LinkProperties link=up?cm.getLinkProperties(cm.getActiveNetwork()):null;
         encrypted=link!=null&&link.isPrivateDnsActive();
+        boolean showDial=!home&&!conflict&&!waiting&&!sharedIsolated;
         String key=watch.state+"|"+watch.address+"|"+watch.network+"|"+busy+"|"+checking+"|"+waiting
                 +"|"+address+"|"+phase+"|"+fault+"|"+valid+"|"+p.publicKey().isEmpty()
                 +"|"+wgReady+"|"+changingLayer+"|"+restarting+"|"+ipv6+"|"+dns6+"|"+dnsWarning+"|"+encrypted
-                +"|"+transportChanged(a,p)+"|"+(bridging()?HotspotPanel.summary():"")+"|"+p.keepWG+"|"+p.wgRoutes;
+                +"|"+transportChanged(a,p)+"|"+bridging()+"|"+sharedIsolated+"|"+wgOnly()+"|"+p.keepWG+"|"+p.wgRoutes;
         if(!key.equals(rendered)||observed!=watch.observed||displayed!=lease){
             if(up&&displayed!=lease)checkNotificationSettings();
             displayed=lease;
             rendered=key;observed=watch.observed;body.removeAllViews();
             sparkline=null;speedDown=null;speedUp=null;
 
-            masterCard();
-
-            if(!home&&!conflict&&!waiting)sparklineCard();
+            hotspot=null;
+            if(showDial){
+                dial();
+                if(p.cellular){
+                    hotspot=new DashboardHotspot(a,p);
+                    a.block(body,hotspot);
+                }
+            }else notice();
+            alerts();
             if(up&&notificationSettings!=null){
                 a.gap(body,10);
                 TextView tip=a.button("状态栏图标不可见 · 设置隧道通知 ›",ui.caution,ui.amber,()->{
@@ -72,15 +81,17 @@ final class Dashboard {
                 summary();
             }else{
                 path();
+                if(showDial)sparklineCard();
                 if(up)egress();
                 if(home)summary();
             }
         }
-        if(!home&&!conflict&&!waiting){
+        if(hotspot!=null)hotspot.refresh();
+        if(showDial){
             long seconds=Math.max(0,(SystemClock.elapsedRealtime()-since)/1000);
-            setIfChanged(readings[0],up?String.format(Locale.US,"%02d:%02d:%02d",seconds/3600,seconds/60%60,seconds%60):"—");
-            setIfChanged(readings[1],up?bytes(rx):"—");
-            setIfChanged(readings[2],up?bytes(tx):"—");
+            if(elapsed!=null)setIfChanged(elapsed,String.format(Locale.US,"%02d:%02d:%02d",seconds/3600,seconds/60%60,seconds%60));
+            setIfChanged(received,up?bytes(rx):"—");
+            setIfChanged(sent,up?bytes(tx):"—");
             if(speedDown!=null){
                 setIfChanged(speedDown,up?"↓ "+TunnelRate.formatBps(rxRate):wgOnly()?"↓ 0 B/s":"↓ —");
                 setIfChanged(speedUp,up?"↑ "+TunnelRate.formatBps(txRate):wgOnly()?"↑ 0 B/s":"↑ —");
@@ -121,20 +132,56 @@ final class Dashboard {
         return shown;
     }
 
-    private void masterCard(){
+    private void dial(){
+        modeSegmented(body);
+        a.gap(body,a.sh<740?10:16);
+        Profile live=effective(p);
+        boolean wg=wgOnly(),connecting=busy&&!up&&!wg;
+        String status=up?(restarting?"正在重连":changingLayer?"正在断开 VXLAN":"隧道已连接"):
+                wg?"WG 已连接":connecting?(checking?"检测中":"连接中"):"未连接";
+        String label=up&&!restarting?"断开连接":connecting||restarting?"取消":
+                !valid?"配置隧道":p.publicKey().isEmpty()?"生成密钥":"连接家庭网络";
+        String ip=up?address.split("/")[0]:"";
+        ConnectionDial dial=new ConnectionDial(a,up,connecting,status,ip,label);
+        elapsed=dial.elapsed;
+        LinearLayout.LayoutParams params=(LinearLayout.LayoutParams)dial.getLayoutParams();
+        params.gravity=Gravity.CENTER_HORIZONTAL;
+        body.addView(dial);
+        a.gap(body,7);
+
+        LinearLayout line=a.row();line.setGravity(Gravity.CENTER);
+        View dot=new View(a);
+        dot.setBackground(a.bg(up?ui.active:wg?ui.teal:connecting?ui.primary:ui.muted,4,0));
+        a.add(line,dot,7,7);a.gap(line,6);
+        String mode=up?"WireGuard + VXLAN":connecting?phase:
+                !wg&&!fault.isEmpty()?"连接未就绪":status;
+        TextView caption=a.text(mode,12,ui.sub,true);
+        caption.setMaxLines(2);caption.setEllipsize(TextUtils.TruncateAt.END);
+        line.addView(caption);
+        if(!connecting){
+            String extra=up?(live.v[0].isEmpty()?"":live.v[0]+":"+live.v[2]):
+                    wg&&!live.wgRoutes.isEmpty()?live.wgRoutes.split(",").length+" 个网段走 WG":
+                    valid?"当前网络直连":"配置隧道后连接";
+            if(!extra.isEmpty()){
+                a.gap(line,6);
+                TextView detail=a.text(extra,12,ui.sub,false);
+                detail.setSingleLine();detail.setEllipsize(TextUtils.TruncateAt.END);
+                line.addView(detail);
+            }
+        }
+        a.block(body,line);
+    }
+
+    private void notice(){
         boolean isolated=sharedIsolated;
         int border=conflict?ui.orange:isolated?ui.negative:home?ui.primary:ui.stroke;
         LinearLayout card=a.column();
         card.setBackground(a.bg(ui.surface,14,border));
         a.pad(card,a.cardPad,13);
 
-        int dotColor=home?ui.primary:conflict?ui.orange:isolated?ui.negative:
-                wgOnly()?ui.teal:up?ui.active:waiting?ui.teal:ui.muted;
+        int dotColor=home?ui.primary:conflict?ui.orange:isolated?ui.negative:ui.teal;
         String mode,status,detail,label;
         int btnFg,btnBg;
-        Profile running=effective(p);
-        String ep=running.v[0].isEmpty()?"":running.v[0]+":"+running.v[2];
-
         if(home){
             mode="Wi-Fi 直连"+(p.home!=null?" · "+p.home.ssid:"");status="已在家庭网络";
             detail=watch.address;
@@ -147,29 +194,11 @@ final class Dashboard {
             mode="系统共享桥接 · 安全隔离中";status="热点已隔离";
             detail="请先关闭系统热点";
             label="结束隔离";btnFg=0xffffffff;btnBg=ui.negative;
-        }else if(wgOnly()){
-            mode=p.keepWG?"仅 WireGuard · 后台保持":"仅 WireGuard";
-            status="WG 已连接";
-            detail=running.wgRoutes.isEmpty()?"当前网络直连":running.wgRoutes.split(",").length+" 个网段走 WG";
-            label="连接家庭网络";btnFg=ui.surface;btnBg=ui.action;
-        }else if(up){
-            mode="WireGuard + VXLAN";
-            status=restarting?"正在重连":changingLayer?"正在断开 VXLAN":"隧道已连接";
-            detail=address.split("/")[0];
-            label=restarting?"取消":"断开连接";
-            btnFg=ui.negative;btnBg=ui.negativeBg;
-        }else if(waiting){
+        }else{
             mode=recoveringWG?"后台保持在线 · 自动重试":recoveringFull?"完整隧道 · 自动重试":"离家自动恢复已安排";
             status="等待恢复";
             detail=phase.isEmpty()?"网络可用后自动恢复隧道":phase;
             label="取消恢复";btnFg=ui.negative;btnBg=ui.negativeBg;
-        }else{
-            mode=busy?"WireGuard + VXLAN":"隧道未连接 · 当前网络直连";
-            status=busy?(checking?"检测中":"连接中"):!fault.isEmpty()?"连接未就绪":"未连接";
-            detail=busy?phase:!fault.isEmpty()?"查看运行日志":valid?"当前网络直连":"配置隧道后连接";
-            label=busy?"取消":!valid?"配置隧道":p.publicKey().isEmpty()?"生成密钥":"连接家庭网络";
-            btnFg=busy?ui.negative:ui.surface;
-            btnBg=busy?ui.negativeBg:ui.action;
         }
 
         LinearLayout top=a.row();
@@ -185,18 +214,10 @@ final class Dashboard {
         a.fit(titleView,14,a.tablet?22:19);
         a.block(info,titleView);a.gap(info,3);
 
-        LinearLayout subRow=a.row();
         TextView detailView=a.text(detail,12,ui.sub,false);
-        if(home||conflict||up)detailView.setTypeface(Typeface.MONOSPACE);
-        detailView.setMaxLines(busy&&!up?2:1);detailView.setEllipsize(TextUtils.TruncateAt.END);
-        subRow.addView(detailView);
-        if(up&&!ep.isEmpty()){
-            TextView epView=a.text(" · "+ep,11,ui.muted,false);
-            epView.setTypeface(Typeface.MONOSPACE);
-            epView.setSingleLine();epView.setEllipsize(TextUtils.TruncateAt.END);
-            a.grow(subRow,epView);
-        }
-        a.block(info,subRow);
+        if(home||conflict)detailView.setTypeface(Typeface.MONOSPACE);
+        detailView.setMaxLines(2);detailView.setEllipsize(TextUtils.TruncateAt.END);
+        a.block(info,detailView);
 
         a.grow(top,info);a.gap(top,10);
         TextView actionBtn=a.pillButton(label,btnFg,btnBg,a::toggle);
@@ -205,13 +226,6 @@ final class Dashboard {
         top.addView(actionBtn);
         a.block(card,top);
 
-        // Surge 3-way Tunnel Mode Segmented Control (hidden on home, conflict, waiting, or isolated)
-        if(!home&&!conflict&&!waiting&&!isolated){
-            a.gap(card,12);
-            modeSegmented(card);
-        }
-
-        // Inline contextual banners inside Master Card
         if(home){
             a.gap(card,10);
             homeResumeBanner(card);
@@ -226,27 +240,29 @@ final class Dashboard {
             inlineBanner(card,"为防止终端静默使用移动数据，系统热点转发已被隔离。请先关闭系统热点再结束隔离。",ui.negative,ui.negativeBg,null,null);
         }
 
+        a.block(body,card);
+    }
+
+    private void alerts(){
         if(!checking&&!changingLayer&&!restarting&&transportChanged(a,p)){
-            a.gap(card,10);
-            inlineBanner(card,"隧道配置已修改，重连后生效","应用新配置并重连",ui.action,ui.soft,a::confirmApply);
+            a.gap(body,10);
+            inlineBanner(body,"隧道配置已修改，重连后生效","应用新配置并重连",ui.action,ui.soft,a::confirmApply);
         }
 
         if(!fault.isEmpty()){
-            a.gap(card,10);
+            a.gap(body,10);
             LinearLayout err=a.row();err.setBackground(a.bg(ui.negativeBg,10,0));a.pad(err,11,9);
             TextView tip=a.text(fault+"  ›",12,ui.negative,true);
             a.grow(err,tip);a.click(err,()->a.navigate(2));
-            a.block(card,err);
+            a.block(body,err);
         }
-
-        a.block(body,card);
     }
 
     private void modeSegmented(LinearLayout parent){
         boolean idle=!changingLayer&&!checking&&!restarting;
         boolean lockedWg=up&&bridging();
         LinearLayout track=a.row();
-        track.setBackground(a.bg(ui.surface2,10,0));
+        track.setBackground(a.bg(ui.pick(0xffe3e5ec,ui.surface2),12,0));
         a.pad(track,3,3);
 
         int activeIdx=up?2:wgOnly()?1:0;
@@ -336,63 +352,86 @@ final class Dashboard {
         a.gap(card,8);a.line(card);a.gap(card,8);
 
         LinearLayout stats=a.row();
-        String[] titles={"连接时长","接收","发送"};
-        for(int i=0;i<3;i++){
-            LinearLayout cell=a.column();
-            a.block(cell,a.text(titles[i],11,ui.muted,false));a.gap(cell,2);
-            readings[i]=a.text("—",14,up?ui.ink:ui.sub,true);
-            readings[i].setTypeface(Typeface.MONOSPACE);
-            a.fit(readings[i],10,14);
-            a.block(cell,readings[i]);
-            stats.addView(cell,a.lp(0,AUTO,1));
-        }
+        received=stat(stats,"接收");
+        sent=stat(stats,"发送");
         a.block(card,stats);
         a.block(body,card);
     }
 
+    private TextView stat(LinearLayout stats,String title){
+        LinearLayout cell=a.column();
+        a.block(cell,a.text(title,11,ui.muted,false));a.gap(cell,2);
+        TextView value=a.text("—",14,up?ui.ink:ui.sub,true);
+        value.setTypeface(Typeface.MONOSPACE);a.fit(value,10,14);
+        a.block(cell,value);a.grow(stats,cell);
+        return value;
+    }
+
     private void path(){
         a.sectionHeader(body,"连接路径","编辑配置",a::openConnection);
-        LinearLayout card=a.groupCard();
         boolean ready=up||changingLayer&&phase.contains("DHCP");
         Profile running=effective(p),vx=wgOnly()?p:running;
-        String homeLease=watch.address;
-        int slash=watch.network.indexOf('/');
-        if(slash>=0)homeLease+=watch.network.substring(slash);
-        int[] badgeColors={ui.teal,ui.indigo,ui.primary};
-
+        int[] colors={ui.teal,ui.indigo,ui.primary};
+        String vni="VNI "+vx.v[5];
+        if(a.widthAvailable()>=350&&vx.v[5].length()<=5)vni+="  ·  UDP "+vx.v[6];
+        String[] info={home?"本地 Wi-Fi":running.validWG()?running.v[3]:"填写隧道配置",
+                home?"无需隧道":vni,home?watch.address:up?address.split("/")[0]:"家庭 IPv4"};
+        LinearLayout card=new PathRow(a,!home&&(wgReady||up),!home&&ready);
+        card.setBackground(a.bg(ui.surface,16,ui.stroke));
+        a.pad(card,6,12);
         for(int i=0;i<names.length;i++){
-            if(i>0)a.insetLine(card,53);
-            LinearLayout stage=a.row();a.pad(stage,14,11);
-            a.add(stage,a.iconBadge(icons[i],home&&i<2?ui.muted:badgeColors[i]),28,28);
-            a.gap(stage,11);
-
             int target=i==0?WG_PAGE:VX_PAGE;
-            LinearLayout desc=a.column();
-            TextView stageName=a.text(names[i],14,ui.ink,true);
-            stageName.setOnClickListener(x->a.navigate(target));
-            a.block(desc,stageName);a.gap(desc,2);
-            String info=i==0?(home?"使用本地 Wi-Fi":running.validWG()?running.v[3]:"填写隧道配置"):
-                    i==1?(home?"无需建立二层隧道":"VNI "+vx.v[5]+"  ·  UDP "+vx.v[6]):
-                    home?homeLease:up?address:wgOnly()?"仅 WG 模式无家庭租约":"连接后获取家庭 IP 地址";
-            TextView value=a.text(info,12,ui.sub,false);
-            value.setTypeface(Typeface.MONOSPACE);
-            value.setSingleLine();value.setEllipsize(TextUtils.TruncateAt.END);
-            a.block(desc,value);
-            a.grow(stage,desc);a.gap(stage,6);
-
+            LinearLayout stage=a.column();
+            stage.setGravity(Gravity.CENTER);
+            a.add(stage,a.iconBadge(icons[i],home&&i<2?ui.muted:colors[i]),32,32);
+            a.gap(stage,5);
+            TextView name=a.text(names[i],14,ui.ink,true);
+            name.setGravity(Gravity.CENTER);a.fit(name,10,14);
+            name.setOnClickListener(x->a.navigate(target));
+            a.add(stage,name,FULL,20);
+            TextView detail=a.text(info[i],11,ui.sub,false);
+            detail.setGravity(Gravity.CENTER);a.fit(detail,9,11);
+            a.add(stage,detail,FULL,17);
+            a.gap(stage,4);
             boolean done=home?i==2:up||i==0&&wgReady||i==1&&ready;
             String state=home?(i==2?"本地分配":"已跳过"):done?(i==2?"已分配":i==1?"转发中":"已握手"):
                     busy&&!checking&&!waiting&&!wgOnly()?(i==0||i==1&&wgReady?"连接中":i==2&&ready?"请求中":"等待"):
                     i==0&&!p.validWG()?"待配置":"待连接";
-            int fg=done?(wgOnly()&&i==0?ui.teal:ui.positive):ui.sub;
-            int bg=done?(wgOnly()&&i==0?ui.tealBg:ui.mint):ui.tint;
-            stage.addView(a.badge(state,fg,bg));
-            a.gap(stage,5);
-            a.add(stage,a.icon("right",ui.muted),12,12);
+            a.add(stage,a.badge(state,done?ui.positive:ui.sub,done?ui.mint:ui.tint),AUTO,AUTO);
             a.click(stage,()->a.navigate(target));
-            a.block(card,stage);
+            a.grow(card,stage);
         }
         a.block(body,card);
+    }
+
+    /** Anchor the arrows to the badge centers, even in narrow or split windows. */
+    private static final class PathRow extends LinearLayout {
+        private final Paint pen=new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final int[] links;
+        private final float unit;
+        PathRow(MainActivity a,boolean first,boolean second){
+            super(a);
+            setLayoutDirection(LAYOUT_DIRECTION_LTR);
+            setWillNotDraw(false);
+            int idle=a.ui.pick(0xffb5bdca,0xff60636e);
+            links=new int[]{first?a.ui.teal:idle,second?a.ui.teal:idle};
+            unit=a.getResources().getDisplayMetrics().density;
+            pen.setStrokeWidth(1.65f*unit);
+            pen.setStrokeCap(Paint.Cap.ROUND);
+        }
+        @Override protected void onDraw(Canvas c){
+            super.onDraw(c);
+            for(int i=0;i<links.length;i++){
+                View left=getChildAt(i),right=getChildAt(i+1);
+                float x=left.getLeft()+left.getWidth()/2f+26*unit;
+                float end=right.getLeft()+right.getWidth()/2f-26*unit;
+                float y=left.getTop()+16*unit;
+                pen.setColor(links[i]);
+                c.drawLine(x,y,end,y,pen);
+                c.drawLine(end-5*unit,y-4*unit,end,y,pen);
+                c.drawLine(end-5*unit,y+4*unit,end,y,pen);
+            }
+        }
     }
 
     private void egress(){
@@ -403,7 +442,6 @@ final class Dashboard {
         kvRow(card,true,"DHCP DNS",displayed.dns,true);
         kvRow(card,true,"IPv6","limited".equals(ipv6)?"已限制公网直连":"open".equals(ipv6)?"未限制公网直连":"限制状态待确认",false);
         if("blocked".equals(dns6))kvRow(card,true,"IPv6 DNS","已阻止直连",false);
-        if(bridging())kvRow(card,true,"热点桥接",HotspotPanel.summary(),false);
         if(encrypted||!dnsWarning.isEmpty()){
             String warning=dnsWarning;
             if(encrypted)warning+=(warning.isEmpty()?"":"\n")+"系统私人 DNS 已启用，可能跳过 DHCP 下发的 DNS。";

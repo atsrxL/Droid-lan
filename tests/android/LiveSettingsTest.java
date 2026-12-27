@@ -1528,4 +1528,60 @@ public final class LiveSettingsTest {
         assertTrue(hotspotReport.isEmpty());
         assertEquals(starts,logs().split("fixture ",-1).length-1);
     }
+    private boolean hasVisibleText(View v,String text){
+        if(!v.isShown())return false;
+        if(v instanceof android.widget.TextView&&((android.widget.TextView)v).getText().toString().contains(text))return true;
+        if(v instanceof android.view.ViewGroup){
+            android.view.ViewGroup group=(android.view.ViewGroup)v;
+            for(int i=0;i<group.getChildCount();i++)if(hasVisibleText(group.getChildAt(i),text))return true;
+        }
+        return false;
+    }
+    @Test public void dashboardShowsHotspotClientsRefreshesIpAndStopsApOnly()throws Exception{
+        connectDedicated(22);
+        String leaseAddress=address;
+        a.show(0);
+        shadowOf(Looper.getMainLooper()).idle();
+        assertTrue(hasVisibleText(a.getWindow().getDecorView(),"热点终端"));
+        assertTrue(hasVisibleText(a.getWindow().getDecorView(),"192.168.123.66"));
+        assertTrue(view(a,"停止桥接热点").isShown());
+        assertNull(find(a.getWindow().getDecorView(),"启动桥接热点"));
+
+        // Same client count with an updated IP must re-render the dashboard client list.
+        hotspotReport="{\"State\":\"active\",\"Guard\":4711,\"Detail\":\"root-test\","
+                +"\"Clients\":[{\"MAC\":\"02:77:02:00:00:03\",\"IP\":\"192.168.123.88\",\"Up\":512,\"Down\":1024}]}";
+        a.refresh();
+        assertTrue(hasVisibleText(a.getWindow().getDecorView(),"热点终端"));
+        assertTrue(hasVisibleText(a.getWindow().getDecorView(),"192.168.123.88"));
+        assertFalse("stale client IP remained after refresh",hasText(a.getWindow().getDecorView(),"192.168.123.66"));
+
+        View stopBtn=view(a,"停止桥接热点");
+        while(!stopBtn.isClickable()&&stopBtn.getParent() instanceof View)stopBtn=(View)stopBtn.getParent();
+        assertTrue(stopBtn.isClickable()&&stopBtn.isEnabled());
+        assertTrue(stopBtn.performClick());
+        shadowOf(Looper.getMainLooper()).idle();
+        AlertDialog confirm=ShadowAlertDialog.getLatestAlertDialog();
+        assertTrue("stopping bridged hotspot from dashboard must not ask for confirmation",
+                confirm==null||!confirm.isShowing());
+        assertNull(LocalApService.session());
+        assertFalse(bridging());
+        assertTrue(connected());
+        assertEquals(leaseAddress,address);
+        assertEquals(leaseAddress,lease.address);
+        assertNull(shadowOf(a.getApplication()).peekNextStartedService());
+
+        a.refresh();
+        assertFalse("hotspot client section remained after stopping AP",
+                hasText(a.getWindow().getDecorView(),"热点终端"));
+        assertFalse("stale client IP remained after stopping AP",
+                hasText(a.getWindow().getDecorView(),"192.168.123.88"));
+        assertFalse(hasText(a.getWindow().getDecorView(),"192.168.123.66"));
+        assertNull(find(a.getWindow().getDecorView(),"停止桥接热点"));
+        assertEquals(LanTile.Action.DISABLED,LanTile.state(a,true).action);
+        View startBtn=view(a,"启动桥接热点");
+        assertTrue(startBtn.isShown());
+        while(!startBtn.isClickable()&&startBtn.getParent() instanceof View)startBtn=(View)startBtn.getParent();
+        assertFalse("API 35 must not allow starting a new dedicated AP",startBtn.isEnabled());
+        call(STOP);waitFor(()->!busy);
+    }
 }

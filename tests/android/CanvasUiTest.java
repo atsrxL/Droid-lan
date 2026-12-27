@@ -4,6 +4,7 @@ import android.app.AlertDialog;
 import android.content.Context;
 import android.graphics.Bitmap;
 import android.graphics.Canvas;
+import android.graphics.Rect;
 import android.os.Looper;
 import android.os.SystemClock;
 import android.view.*;
@@ -42,7 +43,87 @@ public final class CanvasUiTest {
         p.homeEnabled=true;p.resumeAway=true;p.keepWG=true;p.wgRoutes="10.60.0.0/16,172.18.8.0/24";p.save();
         return p;
     }
+    private static void setActive(Profile value){
+        try{
+            java.lang.reflect.Field field=TunnelService.class.getDeclaredField("active");
+            field.setAccessible(true);
+            field.set(null,value);
+        }catch(ReflectiveOperationException e){throw new AssertionError(e);}
+    }
+    private static void seedRates(){
+        clearRates();
+        long[][] samples={
+            {640000,110000},{920000,145000},{1380000,210000},{1150000,185000},
+            {1840000,290000},{2420000,360000},{2150000,310000},{1720000,260000},
+            {2680000,405000},{3240000,490000},{2950000,430000},{2310000,340000},
+            {2580000,375000},{3100000,465000},{2620000,390000},{2800000,418000}
+        };
+        for(long[] pair:samples)recordRate(pair[0],pair[1],true);
+    }
+    private static TextView findVisibleText(View root,String needle){
+        if(!root.isShown())return null;
+        if(root instanceof TextView&&((TextView)root).getText().toString().contains(needle))return (TextView)root;
+        if(root instanceof ViewGroup){
+            ViewGroup group=(ViewGroup)root;
+            for(int i=0;i<group.getChildCount();i++){
+                TextView hit=findVisibleText(group.getChildAt(i),needle);
+                if(hit!=null)return hit;
+            }
+        }
+        return null;
+    }
+    private static TextView requireVisibleText(MainActivity a,String needle){
+        TextView v=findVisibleText(a.getWindow().getDecorView(),needle);
+        assertNotNull("missing visible "+needle,v);
+        assertTrue(needle+" has zero bounds",v.getWidth()>0&&v.getHeight()>0);
+        return v;
+    }
+    private static void assertSeparate(View first,View second){
+        int[] p1=new int[2],p2=new int[2];
+        first.getLocationOnScreen(p1);second.getLocationOnScreen(p2);
+        Rect r1=new Rect(p1[0],p1[1],p1[0]+first.getWidth(),p1[1]+first.getHeight());
+        Rect r2=new Rect(p2[0],p2[1],p2[0]+second.getWidth(),p2[1]+second.getHeight());
+        assertFalse("views overlap: "+r1+" vs "+r2,Rect.intersects(r1,r2));
+    }
+    private void bridgeScene(MainActivity a,String id)throws Exception{
+        Profile bridged=new Profile(a);
+        boolean oldHotspot=bridged.hotspot,oldLocal=bridged.localBridge;
+        try{
+            assertTrue(bridged.saveBridge(true,false));
+            setActive(bridged);
+            activeWG=Profile.network(bridged,a);
+            hotspotReport="{\"State\":\"active\",\"Detail\":\"wlan0\",\"Clients\":["
+                    +"{\"MAC\":\"02:77:02:00:00:01\",\"IP\":\"192.168.123.56\",\"Up\":1840000,\"Down\":14200000},"
+                    +"{\"MAC\":\"02:77:02:00:00:02\",\"IP\":\"192.168.123.57\",\"Up\":420000,\"Down\":3650000}]}";
+            assertNotNull(LocalApService.listener);
+            LocalApService.listener.run();
+            assertTrue(bridging());
+            assertFalse(transportChanged(a,new Profile(a)));
+            ((ScrollView)view(a,ScrollView.class)).scrollTo(0,0);
+            picture(a.getWindow(),id);
+            assertNull("unexpected pending-apply banner in "+id,
+                    findVisibleText(a.getWindow().getDecorView(),"隧道配置已修改"));
+            assertNull("unexpected pending-apply action in "+id,
+                    findVisibleText(a.getWindow().getDecorView(),"应用新配置并重连"));
+            TextView heading=requireVisibleText(a,"热点终端");
+            TextView firstClient=requireVisibleText(a,"192.168.123.56");
+            TextView secondClient=requireVisibleText(a,"192.168.123.57");
+            assertNotSame(heading,firstClient);
+            assertNotSame(firstClient,secondClient);
+            assertSeparate(heading,firstClient);
+            assertSeparate(firstClient,secondClient);
+        }finally{
+            setActive(null);activeWG="";hotspotReport="";
+            bridged.saveBridge(oldHotspot,oldLocal);
+            if(LocalApService.listener!=null)LocalApService.listener.run();
+            else a.refresh();
+        }
+        assertFalse(bridging());
+        assertEquals(oldHotspot,new Profile(a).hotspot);
+        assertNull(findVisibleText(a.getWindow().getDecorView(),"热点终端"));
+    }
     @After public void end(){
+        setActive(null);activeWG="";hotspotReport="";
         lease=LeaseInfo.EMPTY;wgReady=changingLayer=false;ipv6="";
         busy=waiting=checking=false;address=subnet=fault=phase="";rx=tx=since=0;clearRates();history.clear();
     }
@@ -72,7 +153,9 @@ public final class CanvasUiTest {
             MainActivity a=ui.get();
             HomeWatch w=HomeWatch.get(a);
             picture(a.getWindow(),size+"-offline");
+            view(a,ConnectionDial.class);
             labelFits(a,"连接家庭网络");
+            assertTrue(control(a.getWindow().getDecorView(),"连接家庭网络").isEnabled());
             labelFits(a,"断开直连");labelFits(a,"仅 WG");labelFits(a,"完整隧道");
             assertTrue(view(a,"连接 WG").isEnabled());assertTrue(view(a,"完整隧道").isEnabled());
             view(a,SparklineView.class);
@@ -89,7 +172,8 @@ public final class CanvasUiTest {
             assertTrue(view(a,"断开 WG").isEnabled());
             assertTrue(view(a,"连接 VXLAN").isEnabled());
 
-            a.show(MainActivity.WG_PAGE);picture(a.getWindow(),size+"-wg-page");
+            control(a.getWindow().getDecorView(),"WireGuard").performClick();
+            picture(a.getWindow(),size+"-wg-page");
             labelFits(a,"后台保持在线");view(a,"＋ 添加 IP 网段");
 
             a.show(0);
@@ -97,19 +181,31 @@ public final class CanvasUiTest {
             lease=new LeaseInfo(new String[]{"LEASE",address,subnet,"192.168.123.254","198.18.0.2,192.168.123.2","255.255.255.0"});
             phase="已连接 · "+address;ipv6="limited";
             rx=86400000;tx=12800000;
-            recordRate(2800000,418000,true);
+            seedRates();
             a.refresh();
             picture(a.getWindow(),size+"-away");
+            view(a,ConnectionDial.class);
+            assertTrue(control(a.getWindow().getDecorView(),"断开连接").isEnabled());
             for(String label:new String[]{"隧道已连接","断开连接","192.168.123.210","WireGuard + VXLAN","断开直连","仅 WG","完整隧道"})labelFits(a,label);
             for(String value:new String[]{"子网掩码","家庭网关","DHCP DNS","192.168.123.254","255.255.255.0","连接时长","接收","发送","00:42:18"})labelFits(a,value);
             labelFits(a,String.format(java.util.Locale.getDefault(),"%.1f MB",86.4));
             labelFits(a,String.format(java.util.Locale.getDefault(),"%.1f MB",12.8));
             TextView servers=(TextView)view(a,"198.18.0.2\n192.168.123.2");
             assertEquals(2,servers.getLineCount());
+            int[] wgPos=new int[2],vxPos=new int[2],dhcpPos=new int[2];
+            view(a,"WireGuard").getLocationOnScreen(wgPos);
+            view(a,"VXLAN").getLocationOnScreen(vxPos);
+            view(a,"DHCP").getLocationOnScreen(dhcpPos);
+            assertTrue("path stages should align horizontally",wgPos[0]<vxPos[0]&&vxPos[0]<dhcpPos[0]);
+            assertTrue(control(a.getWindow().getDecorView(),"VXLAN").isEnabled());
+            assertTrue(control(a.getWindow().getDecorView(),"DHCP").isEnabled());
             ((ScrollView)view(a,ScrollView.class)).fullScroll(View.FOCUS_DOWN);
             picture(a.getWindow(),size+"-lease");
 
-            a.show(MainActivity.VX_PAGE);picture(a.getWindow(),size+"-vx-page");
+            bridgeScene(a,size+"-bridge");
+
+            control(a.getWindow().getDecorView(),"DHCP").performClick();
+            picture(a.getWindow(),size+"-vx-page");
             labelFits(a,"DHCP 租约");view(a,"192.168.123.254");
 
             a.show(3);picture(a.getWindow(),size+"-live");
@@ -162,6 +258,25 @@ public final class CanvasUiTest {
         }
     }
     @Test public void phone()throws Exception{scenes("phone",0);}
+    @Test public void phoneDarkConnected()throws Exception{
+        setup(2);
+        try(ActivityController<MainActivity> ui=Robolectric.buildActivity(MainActivity.class).setup()){
+            MainActivity a=ui.get();
+            assertTrue(a.ui.dark);
+            busy=wgReady=true;
+            address="192.168.123.210/24";subnet="192.168.123.0/24";since=SystemClock.elapsedRealtime()-2538000;
+            lease=new LeaseInfo(new String[]{"LEASE",address,subnet,"192.168.123.254","198.18.0.2,192.168.123.2","255.255.255.0"});
+            phase="已连接 · "+address;ipv6="limited";
+            rx=86400000;tx=12800000;
+            seedRates();
+            a.refresh();
+            picture(a.getWindow(),"phone-dark-away");
+            view(a,ConnectionDial.class);
+            labelFits(a,"断开连接");
+
+            bridgeScene(a,"phone-dark-bridge");
+        }
+    }
     @Test @Config(qualifiers="w320dp-h680dp-mdpi")
     public void narrow()throws Exception{scenes("small",2);}
     @Test @Config(qualifiers="w834dp-h1194dp-mdpi")

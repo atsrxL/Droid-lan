@@ -62,7 +62,7 @@ public class LocalApTest {
         LocalApService.stop(context);LocalApService.failure="";
     }
     private void assertNoHotspot(MainActivity a){
-        for(String label:new String[]{"热点桥接","热点配置","创建专用热点","启用热点桥接","热点桥接预检","关联终端"})
+        for(String label:new String[]{"热点桥接","热点配置","创建专用热点","启用热点桥接","热点桥接预检","关联终端","启动桥接热点","热点终端"})
             assertNull(label,find(a.getWindow().getDecorView(),label));
     }
     @Test public void noDataHardwareIgnoresSavedBridgeAndNotification(){
@@ -245,6 +245,63 @@ public class LocalApTest {
         assertFalse(saved.prefs.getAll().containsValue("1234:56789"));
         saved.hotspot=false;saved.save();
         assertFalse(new Profile(context).localBridge);
+    }
+    private void configureTunnel(){
+        Profile p=new Profile(context);
+        p.v[0]="home.example.org";p.v[3]="10.20.20.210";p.v[4]="10.20.20.1";
+        byte[] key=new byte[32];key[0]=55;p.v[1]=Profile.b64(key);p.v[5]="210";p.save();
+    }
+    @Test public void overviewStartsDedicatedBridgeWithoutChangingSavedPreference()throws Exception{
+        configureTunnel();
+        shadowOf(context.getPackageManager()).setSystemFeature(PackageManager.FEATURE_WIFI,true);
+        new LocalApSettings(config,false).save(LocalApSettings.prefs(context));
+        try(ActivityController<MainActivity> ui=Robolectric.buildActivity(MainActivity.class).setup()){
+            MainActivity a=ui.get();
+            int original=android.os.Build.VERSION.SDK_INT;
+            assertFalse(view(a,"启动桥接热点").isEnabled());
+            try{
+                // Exercise only the API-level gate. The test runtime never operates a radio.
+                org.robolectric.util.ReflectionHelpers.setStaticField(android.os.Build.VERSION.class,"SDK_INT",37);
+                a.refresh();
+                tap(a,"启动桥接热点");
+                assertTrue(LocalApService.loading());
+                view(a,"取消启动");
+            }finally{
+                org.robolectric.util.ReflectionHelpers.setStaticField(android.os.Build.VERSION.class,"SDK_INT",original);
+            }
+            waitFor(()->!LocalApService.loading());
+            LocalApService.Session radio=LocalApService.session();
+            assertNotNull(radio);assertTrue(radio.pending);
+            assertEquals(config.name,radio.config.name);
+            assertFalse(LocalApSettings.load(LocalApSettings.prefs(a)).autoBridge);
+            AlertDialog dialog=ShadowAlertDialog.getLatestAlertDialog();
+            assertTrue(dialog==null||!dialog.isShowing());
+            Intent request=shadowOf(a.getApplication()).getNextStartedService();
+            assertEquals(LocalApService.class.getName(),request.getComponent().getClassName());
+            assertNull(request.getExtras());
+            assertNull(shadowOf(a.getApplication()).peekNextStartedService());
+        }
+    }
+    @Test public void overviewReadsStandaloneClientsOnlyOnDemandAndReusesRadio()throws Exception{
+        configureTunnel();
+        LocalApService.Session running=start();running.started("WPA2","1234:56789");service.get().ready.run();
+        try(ActivityController<MainActivity> ui=Robolectric.buildActivity(MainActivity.class).setup()){
+            MainActivity a=ui.get();
+            view(a,"热点终端");
+            assertNull(find(a.getWindow().getDecorView(),"192.168.44.3"));
+            tap(a,"读取终端 · Root");
+            waitFor(()->find(a.getWindow().getDecorView(),"192.168.44.3")!=null);
+            view(a,"刷新终端 · Root");
+            tap(a,"启动桥接热点");
+            assertTrue(running.pending);
+            assertSame(running,LocalApService.session());
+            assertNull(find(a.getWindow().getDecorView(),"192.168.44.3"));
+            assertNull(find(a.getWindow().getDecorView(),"刷新终端 · Root"));
+            assertNull(shadowOf(a.getApplication()).peekNextStartedService());
+            tap(a,"取消启动");
+            assertNull(LocalApService.session());
+            assertNull(find(a.getWindow().getDecorView(),"热点终端"));
+        }
     }
     @Test public void shareInspectAndStop()throws Exception{
         LocalApService.Session running=start();running.started("WPA2","1234:56789");service.get().ready.run();

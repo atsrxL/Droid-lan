@@ -10,7 +10,6 @@ import android.widget.*;
 import com.google.zxing.*;
 import com.google.zxing.common.BitMatrix;
 import com.google.zxing.qrcode.QRCodeWriter;
-import org.json.JSONObject;
 import java.util.Collections;
 import static net.droidlan.LocalApService.Config;
 
@@ -26,8 +25,6 @@ final class LocalApPanel {
     private LocalApSettings savedSettings;
     private boolean summaryLoaded,summaryUnreadable,wasLoading;
     private int requestedRevision=-1,summarySerial;
-    JSONObject inventory;
-    boolean reading;
 
     LocalApPanel(MainActivity activity,LinearLayout parent){
         a=activity;
@@ -118,7 +115,7 @@ final class LocalApPanel {
         if(!share.isEnabled()&&credentials!=null)credentials.dialog.dismiss();
         if(displayed!=session){
             if(credentials!=null)credentials.dialog.dismiss();
-            displayed=session;inventory=null;reading=false;
+            displayed=session;
         }
         boolean active=session!=null&&session.active();
         share.setVisibility(active?View.VISIBLE:View.GONE);
@@ -317,17 +314,5 @@ final class LocalApPanel {
         s.paragraph("二维码含本次热点密码，请只向可信设备展示。");
         s.dialog.setOnDismissListener(d->{s.body.removeAllViews();if(credentials==s)credentials=null;});
         s.show();
-    }
-    void inspectClients(){
-        LocalApService.Session session=displayed;
-        if(localBridge||reading||session==null||!session.active())return;
-        reading=true;a.refresh();
-        new Thread(()->{
-            JSONObject snapshot=HotspotCheck.read(a,true);
-            a.runOnUiThread(()->{
-                if(a.isDestroyed()||session!=LocalApService.session())return;
-                reading=false;inventory=snapshot!=null?snapshot:new JSONObject();a.refresh();
-            });
-        },"local-ap-clients").start();
     }
 }

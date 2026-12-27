@@ -15,6 +15,37 @@ final class HotspotCheck {
 
     private HotspotCheck(){}
 
+    /** A manual, page-local snapshot. Discard even a late reply when the radio or mode changes. */
+    static final class Clients {
+        private LocalApService.Session session;
+        private int revision;
+        boolean reading;
+        JSONObject data;
+
+        void bind(LocalApService.Session standalone){
+            if(session==standalone)return;
+            session=standalone;revision++;
+            reading=false;data=null;
+        }
+        String action(){
+            return reading?"正在读取…":data==null?"读取终端 · Root":"刷新终端 · Root";
+        }
+        void inspect(MainActivity a){
+            if(reading||session==null||session!=LocalApService.session()||!session.active()||
+                    session.pending||usesOwner(LocalApService.ownerId()))return;
+            int request=revision;
+            reading=true;a.refresh();
+            new Thread(()->{
+                JSONObject result=read(a,true);
+                a.runOnUiThread(()->{
+                    if(a.isDestroyed()||request!=revision||session!=LocalApService.session())return;
+                    reading=false;data=result==null?new JSONObject():result;
+                    a.refresh();
+                });
+            },"local-ap-clients").start();
+        }
+    }
+
     private static int liveGuard(){
         if(address.isEmpty()||hotspotReport.isEmpty())return 0;
         try{return new JSONObject(hotspotReport).optInt("Guard",0);}
